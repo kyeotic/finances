@@ -1,6 +1,7 @@
 mod auth;
 mod http;
 mod internal_tls;
+mod plaid;
 mod secrets;
 mod snapshot;
 mod sqlexec;
@@ -24,8 +25,8 @@ struct Cli {
 enum Cmd {
     /// Run the server: the HTTP API and the UI.
     Serve(ServeArgs),
-    /// Secrets in env files: generate ours (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY), or
-    /// store one from stdin.
+    /// Secrets in env files: generate ours (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY,
+    /// PLAID_TOKEN_KEY), or store one from stdin.
     Secrets {
         #[command(subcommand)]
         cmd: SecretsCmd,
@@ -49,6 +50,8 @@ struct ServeArgs {
     auth: AuthArgs,
     #[command(flatten)]
     internal: InternalArgs,
+    #[command(flatten)]
+    plaid: plaid::PlaidArgs,
     #[arg(long, env = "BIND", default_value = "0.0.0.0:8080")]
     bind: String,
     /// Directory with the built UI (index.html + assets). Unset = API only.
@@ -277,11 +280,16 @@ async fn serve(args: ServeArgs) -> Result<()> {
         data,
         auth: auth_args,
         internal,
+        plaid,
         bind,
         ui_dir,
     } = args;
     // Check the settings before touching the database.
     let internal = internal.checked()?;
+    let plaid = plaid.checked(auth_args.public_url.as_deref())?;
+    if let Some(p) = &plaid {
+        tracing::info!(environment = p.environment(), "Plaid is on");
+    }
     let oidc = match auth_args.auth_mode.as_str() {
         "oidc" => Some(auth_args.oidc()?),
         "none" => {
@@ -317,7 +325,11 @@ async fn serve(args: ServeArgs) -> Result<()> {
             local_user: db.local_user().await?,
         },
     };
-    let state = http::AppState { auth, db };
+    let state = http::AppState {
+        auth,
+        db,
+        plaid: plaid.map(std::sync::Arc::new),
+    };
     // The internal listener acts as the owner, the first user.
     let internal_app = match internal {
         Some(Internal {

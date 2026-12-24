@@ -57,7 +57,7 @@ prod-backup name:
 api target method path *body:
     scripts/api {{target}} {{method}} {{path}} {{body}}
 
-# Fill in SESSION_KEY, INTERNAL_API_KEY and INTERNAL_TLS_KEY in an env file
+# Fill in the secrets we generate (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY, PLAID_TOKEN_KEY) in an env file
 secrets env_file:
     cargo run -q -p finances-server -- secrets init --env-file {{env_file}}
 

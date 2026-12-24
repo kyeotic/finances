@@ -2,7 +2,10 @@
 //! session cookie (`auth`), or is the one local user with `AUTH_MODE=none`. The internal listener
 //! ([`internal_router`]) serves the same `/api` to a bearer key.
 
+mod plaid;
+
 use crate::auth::{self, Auth};
+use crate::plaid::Plaid;
 use crate::store::Database;
 use axum::Router;
 use axum::extract::{FromRequestParts, Query, State};
@@ -13,12 +16,15 @@ use axum::routing::{get, post};
 use finances_api as api;
 use serde::Deserialize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
 pub struct AppState {
     pub auth: Auth,
     pub db: Database,
+    /// `None`: Plaid is off.
+    pub plaid: Option<Arc<Plaid>>,
 }
 
 /// The `/api` routes, shared by both listeners (the auth in `AppState` decides who's calling).
@@ -26,6 +32,7 @@ pub struct AppState {
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/me", get(me))
+        .nest("/plaid", plaid::routes())
         .fallback(|| async { err(StatusCode::NOT_FOUND, "no such API route") })
         .layer(axum::middleware::from_fn(auth::require_csrf_header))
 }
@@ -446,7 +453,14 @@ mod tests {
         let db = Database::in_memory().await;
         let local_user = db.local_user().await.unwrap();
         let auth = Auth::None { local_user };
-        let app = router(AppState { auth, db }, None);
+        let app = router(
+            AppState {
+                auth,
+                db,
+                plaid: None,
+            },
+            None,
+        );
         for path in ["/healthz", "/readyz", "/api/me"] {
             let res = send(app.clone(), "GET", path).await;
             assert_eq!(res.status(), StatusCode::OK, "{path}");
@@ -475,7 +489,14 @@ mod tests {
         .unwrap();
         let db = Database::in_memory().await;
         let auth = Auth::Oidc(std::sync::Arc::new(oidc));
-        let app = router(AppState { auth, db }, None);
+        let app = router(
+            AppState {
+                auth,
+                db,
+                plaid: None,
+            },
+            None,
+        );
         for path in ["/", "/api/me", "/auth/login"] {
             let res = send(app.clone(), "GET", path).await;
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path}");
@@ -495,7 +516,11 @@ mod tests {
             key: key.clone(),
             user,
         };
-        let app = internal_router(AppState { auth, db });
+        let app = internal_router(AppState {
+            auth,
+            db,
+            plaid: None,
+        });
         let res = send(app.clone(), "GET", "/api/me").await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
         let req = Request::get("/api/me")

@@ -31,6 +31,7 @@ just dev     # http://127.0.0.1:18080, local database, no login
 |---|---|
 | `crates/ui` | the UI (Leptos, client-side rendered, built by trunk) |
 | `crates/server` | the server: `http.rs` (routes), `auth.rs` (login), `store.rs` (database) |
+| `crates/server/src/plaid.rs` | linking banks through Plaid ([`docs/plaid.md`](docs/plaid.md)) |
 | `crates/api` | JSON types shared by the server and the UI |
 | `crates/sql`, `crates/crypto` | a small SQL layer; authenticated encryption |
 | `migrations/` | SQLite migrations, applied at startup |

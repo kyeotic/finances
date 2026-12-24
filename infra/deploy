@@ -79,6 +79,7 @@ from_litestream=(              # the same, but only with TF_VAR_litestream=true
 )
 from_env=(SESSION_KEY INTERNAL_API_KEY INTERNAL_TLS_KEY)   # copied from the admin .env
 # Settings that aren't secret (INTERNAL_BIND) are written in infra/compose.yaml itself.
+from_env+=(PLAID_CLIENT_ID PLAID_SANDBOX_SECRET PLAID_TOKEN_KEY)   # docs/plaid.md
 
 allowed="$(printf '%s\n' "${from_terraform[@]%%=*}" "${from_litestream[@]%%=*}" "${from_env[@]}" | sort)"
 # ${NAME} but not the escaped $${NAME}, plus the secrets' `environment: NAME`; grep -E
@@ -100,7 +101,7 @@ bin="${root}/target/debug/finances"
 # stack's file can always be rebuilt. Deploying never makes one: `just secrets .env` does.
 load_env
 for v in "${from_env[@]}"; do
-  [[ -n "${!v:-}" ]] || { echo "missing ${v} in .env: run \`just secrets .env\` (then vault-sync push finances)" >&2; exit 1; }
+  [[ -n "${!v:-}" ]] || { echo "missing ${v} in .env: run \`just secrets .env\` (then vault-sync push finances), or for Plaid's client id and secret see docs/plaid.md" >&2; exit 1; }
 done
 
 tmp="${out}.new"

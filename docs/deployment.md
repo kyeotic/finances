@@ -18,6 +18,7 @@ gets nothing but the health checks.
    single sign-on across them. In the dashboard, its **Allowed Callback URLs** must include
    `https://*.kye.dev/auth/callback`. Nothing else is needed per app.
 2. **The admin `.env`.** `vault-sync sync` fetches it from Bitwarden: see [Secrets](#secrets).
+   It also needs the Plaid credentials: see [`plaid.md`](plaid.md).
 3. **Other credentials.** `CLOUDFLARE_API_TOKEN` (Tunnel, Access and DNS: Edit) and
    `CLOUDFLARE_ACCOUNT_ID` in your shell, an AWS session for the Terraform state
    (`aws-login`), the registry password in `~/.registry-push`, and the Docker host in `~/.stack-sync.toml`.
@@ -91,11 +92,15 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `INTERNAL_BIND` | unset (off) | the internal API's listener |
 | `INTERNAL_API_KEY` | required with `INTERNAL_BIND` | its bearer key |
 | `INTERNAL_TLS_KEY` | required unless `INTERNAL_BIND` is loopback | its TLS key, which clients pin |
+| `PLAID_ENV` | unset (Plaid is off) | `sandbox` or `production`; needs `PUBLIC_URL` too |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET` | required with `PLAID_ENV` | Plaid's credentials for that environment |
+| `PLAID_TOKEN_KEY` | required with `PLAID_ENV` | seals the Plaid access tokens in the database |
 | `LOG_FORMAT`, `RUST_LOG` | `json`, `info` in the image | |
 
 To rotate a generated secret:
 `cargo run -p finances-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
 `just deploy-env` and `just redeploy`. Rotating `SESSION_KEY` logs everyone out.
+`PLAID_TOKEN_KEY` can't be rotated: the bank logins stored under it would have to be linked again.
 
 ## The stack
 

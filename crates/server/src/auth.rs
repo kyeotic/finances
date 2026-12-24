@@ -109,7 +109,7 @@ fn random_token() -> String {
     B64.encode(b)
 }
 
-fn nonce24() -> [u8; finances_crypto::NONCE_LEN] {
+pub fn nonce24() -> [u8; finances_crypto::NONCE_LEN] {
     let mut n = [0u8; finances_crypto::NONCE_LEN];
     getrandom::fill(&mut n).expect("OS RNG");
     n
@@ -1035,6 +1035,7 @@ mod tests {
         let state = crate::http::AppState {
             auth: Auth::Oidc(Arc::new(oidc)),
             db: db.clone(),
+            plaid: None,
         };
         let app = crate::http::router(state, Some(dir.clone()));
         let open = |path: &'static str, accept: &'static str, cookie: &str| {

@@ -1,0 +1,26 @@
+//! `/api/plaid`: linking bank logins through Plaid.
+
+use serde::{Deserialize, Serialize};
+
+/// `POST /api/plaid/link`: a new Link session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStarted {
+    /// Plaid's page, to send the browser to. It comes back to `/accounts`.
+    pub url: String,
+}
+
+/// `POST /api/plaid/link/finish`: what the user's open Link sessions brought.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkFinished {
+    /// How many bank logins were stored just now. 0 when the user cancelled.
+    pub linked: usize,
+}
+
+/// `GET /api/plaid/items` lists these: a linked bank login (a Plaid Item).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkedItem {
+    pub id: String,
+    /// The bank's name, if Plaid gave one.
+    pub institution: Option<String>,
+    pub linked_at: String,
+}

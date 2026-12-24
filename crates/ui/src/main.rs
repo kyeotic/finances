@@ -1,3 +1,4 @@
+mod accounts;
 mod api;
 
 use leptos::prelude::*;
@@ -15,6 +16,7 @@ fn App() -> impl IntoView {
         <Router>
             <Routes fallback=|| view! { <main>"Not found"</main> }>
                 <Route path=path!("/") view=Home />
+                <Route path=path!("/accounts") view=accounts::Accounts />
             </Routes>
         </Router>
     }
@@ -22,5 +24,12 @@ fn App() -> impl IntoView {
 
 #[component]
 fn Home() -> impl IntoView {
-    view! { <main><h1>"KyFy"</h1></main> }
+    view! {
+        <main>
+            <div>
+                <h1>"KyFy"</h1>
+                <p><a href="/accounts">"Accounts"</a></p>
+            </div>
+        </main>
+    }
 }

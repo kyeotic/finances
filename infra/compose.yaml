@@ -35,6 +35,7 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:?err}
       ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:?err}
       ACCESS_AUD: ${ACCESS_AUD:?err}
+      PLAID_ENV: sandbox   # made-up banks; docs/plaid.md says how to switch to production
     # Secrets are files in /run/secrets, not env vars, so `docker inspect` never shows
     # them; finances reads each into the env var of its name in upper case. Compose warns that uid
     # and mode are Swarm-only, but it applies them to these copied-in secrets (checked).
@@ -42,6 +43,9 @@ services:
       - { source: session_key, uid: "65532", mode: 0400 }
       - { source: internal_api_key, uid: "65532", mode: 0400 }
       - { source: internal_tls_key, uid: "65532", mode: 0400 }
+      - { source: plaid_client_id, uid: "65532", mode: 0400 }
+      - { source: plaid_secret, uid: "65532", mode: 0400 }
+      - { source: plaid_token_key, uid: "65532", mode: 0400 }
     networks:
       - default      # the tunnel reaches http://finances:8080 here
       - monitoring   # Uptime Kuma checks http://finances:8080/readyz (no port, no auth, no Access token)
@@ -92,6 +96,9 @@ secrets:
   session_key: { environment: SESSION_KEY }
   internal_api_key: { environment: INTERNAL_API_KEY }
   internal_tls_key: { environment: INTERNAL_TLS_KEY }
+  plaid_client_id: { environment: PLAID_CLIENT_ID }
+  plaid_secret: { environment: PLAID_SANDBOX_SECRET }   # the secret of PLAID_ENV's environment
+  plaid_token_key: { environment: PLAID_TOKEN_KEY }
   tunnel_token: { environment: TUNNEL_TOKEN }
 
 networks:

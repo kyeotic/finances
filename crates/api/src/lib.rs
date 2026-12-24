@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod plaid;
+
 /// The body of every error response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApiError {

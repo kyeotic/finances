@@ -1,11 +1,18 @@
 //! The database: migrations, users and login sessions. Add your app's queries here, or in modules
 //! of their own with an `impl Database` block.
 
+mod plaid;
+
+pub use plaid::{NewItem, OpenLink};
+
 use crate::sqlexec::Db;
 use finances_sql::{Row, Sql, SqlError, Stmt, params, split_statements};
 
 /// Applied in order at startup. Append-only: never edit one a database has already applied.
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../../migrations/0001_init.sql")),
+    (2, include_str!("../../../migrations/0002_plaid.sql")),
+];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /// Expired sessions are deleted at the user's next login after this long.

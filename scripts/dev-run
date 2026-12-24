@@ -6,6 +6,7 @@
 #   - AUTH_MODE=none (loopback only): no login, you act as the database's first user.
 #   - The internal API listens on loopback (127.0.0.1:18081, `scripts/api dev`), in plain HTTP,
 #     with .env's INTERNAL_API_KEY; without one it's off.
+#   - Plaid is its sandbox, with .env's PLAID_SANDBOX_SECRET; without one it's off.
 #
 # The server gets an allowlisted environment (env -i), never your shell's: direnv may export this
 # repo's whole .env whenever you're here. Read what your
@@ -44,6 +45,13 @@ if [[ -n "${INTERNAL_API_KEY:-}" ]]; then
   echo "internal API: http://${internal_bind} (scripts/api dev)"
 else
   echo "note: no INTERNAL_API_KEY in .env (just secrets .env), so the internal API is off" >&2
+fi
+if [[ -n "${PLAID_CLIENT_ID:-}" && -n "${PLAID_SANDBOX_SECRET:-}" && -n "${PLAID_TOKEN_KEY:-}" ]]; then
+  args+=(PLAID_ENV=sandbox PLAID_CLIENT_ID="${PLAID_CLIENT_ID}" PLAID_SECRET="${PLAID_SANDBOX_SECRET}"
+    PLAID_TOKEN_KEY="${PLAID_TOKEN_KEY}" PUBLIC_URL="http://${bind}")
+  echo "plaid: sandbox (http://${bind}/accounts)"
+else
+  echo "note: no Plaid sandbox credentials in .env (docs/plaid.md), so Plaid is off" >&2
 fi
 echo "database: ${db}"
 echo "open http://${bind} (Ctrl-C or \`just stop\` stops it)"

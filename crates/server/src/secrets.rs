@@ -10,7 +10,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The secrets this tool generates: 32 random bytes each, hex-encoded.
-pub const MANAGED: [&str; 3] = ["SESSION_KEY", "INTERNAL_API_KEY", "INTERNAL_TLS_KEY"];
+pub const MANAGED: [&str; 4] = [
+    "SESSION_KEY",
+    "INTERNAL_API_KEY",
+    "INTERNAL_TLS_KEY",
+    "PLAID_TOKEN_KEY",
+];
 const KEY_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +49,9 @@ pub fn init(args: InitArgs) -> Result<()> {
                 "--rotate {name}: not a generated secret (one of {})",
                 MANAGED.join(", ")
             );
+        }
+        if name == "PLAID_TOKEN_KEY" {
+            bail!("--rotate {name}: the stored Plaid access tokens couldn't be opened any more");
         }
     }
     let original = read_or_empty(&args.env_file)?;
@@ -298,21 +306,23 @@ mod tests {
         let (out, actions) = fill(input, &[], counter()).unwrap();
         assert_eq!(
             out,
-            "# comment\nOTHER=abc\n\nexport INTERNAL_API_KEY=v1\nSESSION_KEY=keep\nINTERNAL_TLS_KEY=v2\n"
+            "# comment\nOTHER=abc\n\nexport INTERNAL_API_KEY=v1\nSESSION_KEY=keep\nINTERNAL_TLS_KEY=v2\nPLAID_TOKEN_KEY=v3\n"
         );
         assert_eq!(
             actions,
             vec![
                 ("SESSION_KEY", Action::Kept),
                 ("INTERNAL_API_KEY", Action::Added),
-                ("INTERNAL_TLS_KEY", Action::Added)
+                ("INTERNAL_TLS_KEY", Action::Added),
+                ("PLAID_TOKEN_KEY", Action::Added)
             ]
         );
     }
 
     #[test]
     fn nothing_missing_leaves_file_byte_identical() {
-        let input = "SESSION_KEY='b'\r\nINTERNAL_API_KEY=c\r\nINTERNAL_TLS_KEY=d";
+        let input =
+            "SESSION_KEY='b'\r\nINTERNAL_API_KEY=c\r\nINTERNAL_TLS_KEY=d\r\nPLAID_TOKEN_KEY=e";
         let (out, actions) = fill(input, &[], counter()).unwrap();
         assert_eq!(out, input);
         assert!(actions.iter().all(|(_, a)| *a == Action::Kept));
@@ -320,11 +330,12 @@ mod tests {
 
     #[test]
     fn rotate_replaces_only_the_named_secret() {
-        let input = "OTHER=a\nSESSION_KEY=b\nINTERNAL_API_KEY=c\nINTERNAL_TLS_KEY=d\n";
+        let input =
+            "OTHER=a\nSESSION_KEY=b\nINTERNAL_API_KEY=c\nINTERNAL_TLS_KEY=d\nPLAID_TOKEN_KEY=e\n";
         let (out, actions) = fill(input, &["INTERNAL_API_KEY".into()], counter()).unwrap();
         assert_eq!(
             out,
-            "OTHER=a\nSESSION_KEY=b\nINTERNAL_API_KEY=v1\nINTERNAL_TLS_KEY=d\n"
+            "OTHER=a\nSESSION_KEY=b\nINTERNAL_API_KEY=v1\nINTERNAL_TLS_KEY=d\nPLAID_TOKEN_KEY=e\n"
         );
         assert_eq!(actions[1], ("INTERNAL_API_KEY", Action::Rotated));
     }
