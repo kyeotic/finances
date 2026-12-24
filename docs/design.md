@@ -36,6 +36,17 @@ kyeotic asked for amounts in green when money comes in and red when it leaves th
 - Light or dark follows the system. The colors are variables at the top of `crates/ui/style.css`, and
   a new page should use those.
 
+## Logo
+
+kyeotic asked for a dollar sign fused with the letter K, and picked this one over a dozen others: a solid
+navy K on a marigold tile, leaning 10°, with one bar that shows above and below the stem. He wanted the
+bar to disappear behind the letter and not cross it, a narrow K and a thick bar.
+
+- `crates/ui/assets/icon.svg` is the only source. The browser tab and the name on each page use it as it
+  is. After changing it, run `just icons` for the PNGs: one for browsers without SVG icons, one for an iOS
+  home screen.
+- It's one color on one color, so it looks the same in light and dark and stays readable at 16px.
+
 ## Font
 
 The font is Instrument Sans, served by the app because the browser loads nothing from other sites. The

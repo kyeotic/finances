@@ -123,10 +123,9 @@ small {
 .brand:hover { text-decoration: none; }
 .brand::before {
   content: "";
-  width: 0.8em;
-  height: 0.8em;
-  border-radius: 50%;
-  background: var(--accent);
+  width: 1.2em;
+  height: 1.2em;
+  background: url("/icon.svg") center / contain no-repeat;
 }
 nav {
   display: flex;

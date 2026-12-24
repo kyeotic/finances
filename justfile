@@ -18,6 +18,11 @@ tools:
 ui:
     cd crates/ui && trunk build --release
 
+# Regenerate the PNG icons from crates/ui/assets/icon.svg (needs rsvg-convert). iOS rounds the corners itself.
+icons:
+    rsvg-convert -w 32 crates/ui/assets/icon.svg -o crates/ui/assets/icon-32.png
+    sed 's/ rx="7"//' crates/ui/assets/icon.svg | rsvg-convert -w 180 -o crates/ui/assets/apple-touch-icon.png
+
 # Run locally on http://127.0.0.1:18080 (local database, no login), rebuilding and restarting on changes
 dev:
     scripts/dev-run
