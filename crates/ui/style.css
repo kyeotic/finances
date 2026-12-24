@@ -821,50 +821,18 @@ td.name > div {
   .tag .icon { display: none; }
 }
 
-/* The transactions behind a part of the diagram: the lower half of the window, while the report scrolls
-   in the upper one. It comes after the report, so the end of that can be scrolled to. */
-.behind {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  height: 50dvh;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-.page:has(+ .behind) { min-height: 50dvh; }
-.tag a { scroll-margin: 40px 0 calc(50dvh + 24px); }
-.behind > header, .behind .body > * {
-  width: 100%;
-  max-width: 1240px;
-  margin-inline: auto;
-}
+/* The transactions behind a part of the diagram, after the report. */
+.behind { margin-top: 32px; }
 .behind > header {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
-  padding: 10px 24px;
+  margin-bottom: 12px;
+  scroll-margin-top: 16px;
 }
 .behind > header > div:first-child { flex: 1; }
 .behind h2 { margin: 0; }
-.behind .body {
-  flex: 1;
-  min-height: 0;
-  border-top: 1px solid var(--line);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.behind .ledger {
-  padding-inline: 6px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.behind .empty { border: 0; }
-.behind .pages { margin-block: 16px; }
 .either {
   display: flex;
   padding: 3px;
@@ -1038,12 +1006,9 @@ td.name > div {
   .group .amount { margin-left: auto; }
   .leaf .text { padding-left: 10px; }
   /* The name and the cross, then the rest. */
-  .behind > header { padding: 8px 16px; }
   .behind > header > div:first-child { flex-basis: calc(100% - 60px); }
   .behind > header > * { order: 1; }
   .behind > header > div:first-child, .behind > header > .icon { order: 0; }
-  .behind .ledger { padding: 0; }
-  .behind .ledger tbody .day th { border-radius: 0; }
 
   .labels, .labels tbody { display: block; }
   .labels thead { display: none; }

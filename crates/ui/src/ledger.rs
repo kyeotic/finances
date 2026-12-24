@@ -132,9 +132,9 @@ pub fn Ledger(
     /// The largest amounts come first, instead of the latest days. Then each row has its date.
     #[prop(optional, into)]
     by_amount: Signal<bool>,
-    /// The list scrolls by itself, so going to another page of it leaves the rest where it is.
+    /// The list isn't all of the page, so its links to another part of it don't scroll to the top.
     #[prop(optional)]
-    own_scroll: bool,
+    keep_scroll: bool,
     /// What an empty list says.
     #[prop(into)]
     empty: ViewFn,
@@ -330,7 +330,7 @@ pub fn Ledger(
         }
         Some(Ok(found)) => {
             let offset = offset.get_untracked();
-            let noscroll = own_scroll.then_some("");
+            let noscroll = keep_scroll.then_some("");
             let (back, on) = if by_amount.get_untracked() {
                 ("← Larger", "Smaller →")
             } else {

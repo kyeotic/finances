@@ -10,7 +10,6 @@ use leptos_router::NavigateOptions;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_router::params::ParamsMap;
 use std::collections::HashMap;
-use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
 
 /// A part of the diagram that opens a list and can be hidden.
 #[derive(Debug, Clone, PartialEq)]
@@ -230,8 +229,8 @@ pub fn ReportsPage() -> impl IntoView {
         flows
     });
     let since = Memo::new(move |_| found().and_then(|r| r.since));
-    let open = Memo::new(move |_| address.read().open.clone());
     let ready = Memo::new(move |_| found().is_some());
+    let listing = Memo::new(move |_| ready.get() && address.read().open.is_some());
 
     let summary = move || {
         let sum = |came_in: bool| -> i64 {
@@ -322,14 +321,12 @@ pub fn ReportsPage() -> impl IntoView {
                         .into_any()
                 }
             }}
+            {move || {
+                listing
+                    .get()
+                    .then(|| view! { <Behind address shown known go changed=move || report.refetch() /> })
+            }}
         </main>
-        {move || {
-            ready
-                .get()
-                .then(|| open.get())
-                .flatten()
-                .map(|part| view! { <Behind part address shown known go changed=move || report.refetch() /> })
-        }}
     }
 }
 
@@ -801,10 +798,9 @@ fn Diagram(
     }
 }
 
-/// The transactions behind a part of the diagram, in the lower half of the window.
+/// The transactions behind the open part of the diagram, below it.
 #[component]
 fn Behind(
-    part: Part,
     address: Memo<Address>,
     /// The flows that aren't hidden.
     shown: Memo<Vec<Flow>>,
@@ -813,20 +809,12 @@ fn Behind(
     /// A transaction changed, so the report may have too.
     changed: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let body = NodeRef::<leptos::html::Div>::new();
-    // What was clicked may be where the list is now.
-    request_animation_frame(|| {
-        if let Ok(Some(open)) = document().query_selector(".tag [aria-current]") {
-            let options = ScrollIntoViewOptions::new();
-            options.set_block(ScrollLogicalPosition::Nearest);
-            options.set_behavior(ScrollBehavior::Smooth);
-            open.scroll_into_view_with_scroll_into_view_options(&options);
-        }
-    });
-    let part = StoredValue::new(part);
+    // Opening another part keeps this component, so the old list stays until the new one is here, and the
+    // page doesn't jump.
+    let part = Memo::new(move |_| address.read().open.clone());
     // `None` when a folder has nothing left in it.
     let url = Memo::new(move |_| {
-        let part = part.get_value();
+        let part = part.get()?;
         let (category, flow) = match &part {
             Part::Category(id) => (id.clone(), ""),
             Part::NoCategory { came_in: true } => ("none".into(), "in"),
@@ -862,14 +850,29 @@ fn Behind(
             }
         }
     });
-    // Another page starts at its top.
-    let offset = Memo::new(move |_| address.read().offset);
-    Effect::new(move || {
-        offset.track();
-        if let Some(b) = body.get() {
-            b.set_scroll_top(0);
+    // Another page of the same list starts at its top, as on `/transactions`. Nothing else scrolls.
+    let header = NodeRef::<leptos::html::Header>::new();
+    Effect::new(move |last: Option<Option<Address>>| {
+        let last = last.flatten();
+        if list.get().is_none() {
+            return last;
         }
+        let now = address.get_untracked();
+        let turned = last.is_some_and(|last| {
+            let offset = last.offset;
+            offset != now.offset
+                && last
+                    == Address {
+                        offset,
+                        ..now.clone()
+                    }
+        });
+        if turned && let Some(header) = header.get_untracked() {
+            header.scroll_into_view();
+        }
+        Some(now)
     });
+    let offset = Memo::new(move |_| address.read().offset);
     let by_amount = Memo::new(move |_| address.read().by_amount);
     let sort = move |by_amount_now: bool, name: &'static str| {
         let to = move || {
@@ -889,10 +892,10 @@ fn Behind(
             </button>
         }
     };
-    let name = move || part.with_value(|p| p.name(known));
+    let name = move || part.get().map(|p| p.name(known));
     view! {
         <section class="behind" aria-label=name>
-            <header>
+            <header node_ref=header>
                 <div>
                     <h2>{name}</h2>
                     <small>
@@ -914,7 +917,9 @@ fn Behind(
                     {sort(false, "Newest")} {sort(true, "Largest")}
                 </div>
                 <button on:click=move |_| {
-                    go.run((address.get_untracked().hiding(part.get_value(), &shown.read_untracked()), false))
+                    if let Some(part) = part.get_untracked() {
+                        go.run((address.get_untracked().hiding(part, &shown.read_untracked()), false));
+                    }
                 }>"Hide from report"</button>
                 <button class="icon" title="Close" aria-label="Close" on:click=move |_| {
                     go.run((address.get_untracked().opening(None), false))
@@ -924,28 +929,26 @@ fn Behind(
                     </svg>
                 </button>
             </header>
-            <div class="body" node_ref=body>
-                <Ledger
-                    list
-                    known
-                    offset=offset.into()
-                    page=move |offset| Address { offset, ..address.get() }.href()
-                    refresh=move || {
+            <Ledger
+                list
+                known
+                offset=offset.into()
+                page=move |offset| Address { offset, ..address.get() }.href()
+                refresh=move || {
+                    changed();
+                    list.refetch();
+                    known.refetch();
+                }
+                picked=move |was, now| {
+                    if was.edits != now.edits {
                         changed();
                         list.refetch();
-                        known.refetch();
                     }
-                    picked=move |was, now| {
-                        if was.edits != now.edits {
-                            changed();
-                            list.refetch();
-                        }
-                    }
-                    by_amount
-                    own_scroll=true
-                    empty=|| "No transactions."
-                />
-            </div>
+                }
+                by_amount
+                keep_scroll=true
+                empty=|| "No transactions."
+            />
         </section>
     }
 }
