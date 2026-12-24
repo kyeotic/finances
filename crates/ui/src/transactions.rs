@@ -6,8 +6,11 @@ use finances_api::ledger::{
 };
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
+use std::collections::HashMap;
 
 const PAGE: u64 = 100;
+/// How many recently chosen categories the picker offers first.
+const RECENT: usize = 5;
 const FILTERS: [&str; 5] = ["merchant", "category", "bucket", "account", "q"];
 
 /// What the edit form and the filters choose from.
@@ -19,10 +22,11 @@ struct Choices {
     accounts: Vec<Account>,
 }
 
+/// All but the categories, which are loaded apart: choosing one changes which are recent.
 async fn choices() -> Result<Choices, String> {
     Ok(Choices {
         merchants: api::get("/api/labels/merchants").await?,
-        categories: api::get("/api/labels/categories").await?,
+        categories: vec![],
         buckets: api::get("/api/labels/buckets").await?,
         accounts: api::get("/api/accounts").await?,
     })
@@ -43,6 +47,17 @@ fn category_name(l: &Label) -> String {
         Some(folder) => format!("{folder}: {}", l.name),
         None => l.name.clone(),
     }
+}
+
+/// Each folder's hue. The golden angle keeps folders next to each other in the list far apart in color,
+/// however many there are.
+fn hues(categories: &[Label]) -> HashMap<Option<String>, u32> {
+    let mut hues = HashMap::new();
+    for c in categories {
+        let next = (hues.len() as f64 * 137.508 + 250.0) % 360.0;
+        hues.entry(c.folder.clone()).or_insert(next as u32);
+    }
+    hues
 }
 
 #[component]
@@ -75,12 +90,14 @@ pub fn TransactionsPage() -> impl IntoView {
         async move { api::get::<Transactions>(&url).await }
     });
     let choices = LocalResource::new(choices);
+    let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
     let duplicates = LocalResource::new(|| api::get::<Vec<Duplicate>>("/api/duplicates"));
     let editing = RwSignal::new(None::<String>);
     let refresh = move || {
         editing.set(None);
         list.refetch();
         choices.refetch();
+        categories.refetch();
         duplicates.refetch();
     };
     let navigate = use_navigate();
@@ -90,7 +107,21 @@ pub fn TransactionsPage() -> impl IntoView {
             Default::default(),
         );
     });
-    let known = move || choices.get().and_then(Result::ok).unwrap_or_default();
+    let known_categories = move || categories.get().and_then(Result::ok).unwrap_or_default();
+    let known = move || Choices {
+        categories: known_categories(),
+        ..choices.get().and_then(Result::ok).unwrap_or_default()
+    };
+    // For what shouldn't start over when only the recent categories change.
+    let loaded = Memo::new(move |_| choices.get().is_some() && categories.get().is_some());
+    let hue_of = Memo::new(move |_| {
+        let categories = known_categories();
+        let hues = hues(&categories);
+        categories
+            .into_iter()
+            .map(|c| (c.id, hues[&c.folder]))
+            .collect::<HashMap<_, _>>()
+    });
 
     let row = move |t: Transaction| {
         let id = t.id.clone();
@@ -98,22 +129,67 @@ pub fn TransactionsPage() -> impl IntoView {
         let link = |kind: &str, l: &LabelRef| {
             view! { <a href=format!("/transactions?{kind}={}", l.id)>{l.name.clone()}</a> }
         };
-        // The note has its own column, so it alone doesn't count as an edit worth pointing out.
-        let edited = Edits {
-            note: None,
-            ..t.edits.clone()
-        } != Edits::default();
-        let details: Vec<_> = [
-            t.time.as_ref().and_then(|time| when::clock(time, &t.date)),
-            t.pending.then(|| "Pending".into()),
-            edited.then(|| "Edited".into()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
         let logo = t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone());
-        // Saving a note changes it here, for the edit form too.
+        // Saving a note, a category or the exemption changes it here, for the edit form too.
         let current = RwSignal::new(t.clone());
+        let details = move || {
+            let t = current.get();
+            let details: Vec<_> = [
+                t.time.as_ref().and_then(|time| when::clock(time, &t.date)),
+                t.pending.then(|| "Pending".into()),
+                t.edits.exempt.then(|| "Exempt".into()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            (!details.is_empty()).then(|| view! { <small>{details.join(" · ")}</small> })
+        };
+        // Where the category picker opens, while it's open.
+        let picking = RwSignal::new(None::<(i32, i32)>);
+        let pick = move |e: leptos::ev::MouseEvent| {
+            e.prevent_default();
+            picking.set(Some((e.client_x(), e.client_y())));
+        };
+        let category = move || {
+            let t = current.get();
+            match (t.category, t.plaid_category) {
+                (Some(c), _) => {
+                    let hue = hue_of.with(|h| h.get(&c.id).copied());
+                    view! {
+                        <a
+                            href=format!("/transactions?category={}", c.id)
+                            title="Right-click to change"
+                            class:tinted=hue.is_some()
+                            style=hue.map(|h| format!("--hue: {h}"))
+                            on:click=move |e| {
+                                // A finger has no right button, and the filter above does the same.
+                                if touch() {
+                                    pick(e);
+                                }
+                            }
+                        >
+                            {c.name}
+                        </a>
+                    }
+                    .into_any()
+                }
+                (None, Some(p)) => {
+                    let name = plaid_name(&p);
+                    view! {
+                        <button title=format!("Plaid's category: {name}. Click to change") on:click=pick>
+                            {name.clone()}
+                        </button>
+                    }
+                        .into_any()
+                }
+                _ => view! {
+                    <button class="add" on:click=pick>
+                        "Add category"
+                    </button>
+                }
+                .into_any(),
+            }
+        };
         view! {
             <tr class="row" class:pending=t.pending>
                 <td class="name">
@@ -126,20 +202,26 @@ pub fn TransactionsPage() -> impl IntoView {
                             }
                             None => t.description.clone().into_any(),
                         }}
-                        {(!details.is_empty()).then(|| view! { <small>{details.join(" · ")}</small> })}
+                        {details}
                     </div>
                 </td>
                 <td class="note"><Note t=current /></td>
-                <td class="category">
-                    {match (&t.category, &t.plaid_category) {
-                        (Some(c), _) => link("category", c).into_any(),
-                        (None, Some(p)) => {
-                            {
-                            let name = plaid_name(p);
-                            view! { <span title=format!("Plaid's category: {name}")>{name.clone()}</span> }
-                        }.into_any()
-                        }
-                        _ => ().into_any(),
+                <td class="category" on:contextmenu=pick>
+                    {category}
+                    {move || {
+                        picking
+                            .get()
+                            .map(|at| {
+                                view! {
+                                    <Pick
+                                        t=current
+                                        categories=untrack(known_categories)
+                                        at
+                                        picked=move || categories.refetch()
+                                        close=move || picking.set(None)
+                                    />
+                                }
+                            })
                     }}
                 </td>
                 <td class="bucket">{t.bucket.as_ref().map(|b| link("bucket", b))}</td>
@@ -161,14 +243,16 @@ pub fn TransactionsPage() -> impl IntoView {
                 </td>
             </tr>
             {move || {
-                (editing.get().as_ref() == Some(&id))
+                (editing.get().as_ref() == Some(&id) && loaded.get())
                     .then(|| {
                         view! {
                             <tr class="editing">
                                 <td colspan="7">
                                     <Edit
-                                        t=current.get_untracked()
-                                        choices=known()
+                                        // Starts over when the row itself saves something, or
+                                        // saving the form would put the old value back.
+                                        t=current.get()
+                                        choices=untrack(known)
                                         refresh
                                         cancel=move || editing.set(None)
                                     />
@@ -359,6 +443,154 @@ fn Choose(
     }
 }
 
+/// Whether the screen is one to touch, without a mouse.
+fn touch() -> bool {
+    let query = window().match_media("(hover: none)");
+    query.ok().flatten().is_some_and(|q| q.matches())
+}
+
+/// Every category at once, so that one click changes the transaction's. It opens at the pointer, with
+/// the ones the user chose last on top. A phone shows it as a sheet at the bottom. Exempting the
+/// transaction saves too, but leaves it open.
+#[component]
+fn Pick(
+    t: RwSignal<Transaction>,
+    categories: Vec<Label>,
+    at: (i32, i32),
+    /// Called once another category is saved.
+    picked: impl Fn() + Copy + 'static,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoView {
+    let dialog = NodeRef::<leptos::html::Dialog>::new();
+    Effect::new(move || {
+        let Some(d) = dialog.get() else { return };
+        let _ = d.show_modal();
+        let Some(window) = document().document_element() else {
+            return;
+        };
+        // Down and right of the pointer, or as far as it fits in the window.
+        let fit = |at: i32, size: i32, window: i32| at.min(window - size - 8).max(8);
+        let x = fit(at.0, d.offset_width(), window.client_width());
+        let y = fit(at.1, d.offset_height(), window.client_height());
+        let _ = d.set_attribute("style", &format!("--x: {x}px; --y: {y}px"));
+    });
+    // Closing the dialog puts the focus back, then `on:close` takes it off the page.
+    let shut = move || {
+        if let Some(d) = dialog.get_untracked() {
+            d.close();
+        }
+    };
+    let exempt = RwSignal::new(t.with_untracked(|t| t.edits.exempt));
+    let save = Action::new_local(move |edits: &Edits| {
+        let was = t.get_untracked();
+        let edits = edits.clone();
+        async move {
+            let saved = api::put(&format!("/api/transactions/{}/edits", was.id), &edits).await;
+            t.set(saved.inspect_err(|_| exempt.set(was.edits.exempt))?);
+            if edits.category_id != was.edits.category_id {
+                picked();
+                shut();
+            }
+            Ok::<_, String>(())
+        }
+    });
+
+    let hues = hues(&categories);
+    let current = t.with_untracked(|t| t.category.as_ref().map(|c| c.id.clone()));
+    let choice = |c: &Label| {
+        let id = c.id.clone();
+        let is_current = current.as_ref() == Some(&c.id);
+        view! {
+            <button
+                aria-current=is_current.then_some("true")
+                style=format!("--hue: {}", hues[&c.folder])
+                disabled=move || save.pending().get()
+                on:click=move |_| {
+                    if is_current {
+                        return shut();
+                    }
+                    save.dispatch_local(Edits {
+                        category_id: Some(id.clone()),
+                        ..t.get_untracked().edits
+                    });
+                }
+            >
+                {c.name.clone()}
+            </button>
+        }
+    };
+    let mut recent: Vec<_> = categories
+        .iter()
+        .filter(|c| c.last_set_at.is_some())
+        .collect();
+    recent.sort_by(|a, b| b.last_set_at.cmp(&a.last_set_at));
+    recent.truncate(RECENT);
+    let recent = (!recent.is_empty()).then(|| {
+        view! {
+            <section class="recent" aria-label="Recent">
+                {recent.into_iter().map(choice).collect_view()}
+            </section>
+        }
+    });
+    // The server sorts by folder.
+    let folders = categories
+        .chunk_by(|a, b| a.folder == b.folder)
+        .map(|folder| {
+            view! {
+                <section style=format!("--hue: {}", hues[&folder[0].folder])>
+                    <h3>{folder[0].folder.clone()}</h3>
+                    {folder.iter().map(choice).collect_view()}
+                </section>
+            }
+        })
+        .collect_view();
+    let title = t.with_untracked(|t| t.description.clone());
+    let cents = t.with_untracked(|t| t.amount_cents);
+    view! {
+        <dialog
+            node_ref=dialog
+            class="pick"
+            aria-label=format!("Category of {title}")
+            on:close=move |_| close()
+            on:click=move |e| {
+                // On the dialog itself, not in it: that's the backdrop, as it has no padding.
+                if e.target() == e.current_target() {
+                    shut();
+                }
+            }
+            on:contextmenu=move |e| {
+                e.prevent_default();
+                e.stop_propagation();
+                if e.target() == e.current_target() {
+                    shut();
+                }
+            }
+        >
+            <header>
+                <strong>{title.clone()}</strong>
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        bind:checked=exempt
+                        disabled=move || save.pending().get()
+                        on:change=move |e| {
+                            save.dispatch_local(Edits {
+                                exempt: event_target_checked(&e),
+                                ..t.get_untracked().edits
+                            });
+                        }
+                    />
+                    "Exempt from analysis"
+                </label>
+                <Amount cents />
+            </header>
+            {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            {recent}
+            <div class="tree">{folders}</div>
+        </dialog>
+    }
+}
+
 /// The note, which turns into a text field when clicked. Leaving the field saves it; Escape doesn't.
 #[component]
 fn Note(t: RwSignal<Transaction>) -> impl IntoView {
@@ -448,6 +680,7 @@ fn Edit(
     let category = RwSignal::new(label(&t.category));
     let bucket = RwSignal::new(label(&t.bucket));
     let note = RwSignal::new(t.note.clone().unwrap_or_default());
+    let exempt = RwSignal::new(t.edits.exempt);
 
     let was = t.clone();
     let save = Action::new_local(move |undo: &bool| {
@@ -496,6 +729,7 @@ fn Edit(
                         was.edits.category_id,
                     ),
                     bucket_id: chosen(bucket.get_untracked(), &was.bucket, was.edits.bucket_id),
+                    exempt: exempt.get_untracked(),
                 }
             };
             let url = format!("/api/transactions/{}/edits", was.id);
@@ -522,6 +756,11 @@ fn Edit(
             .and_then(Result::err)
             .or_else(|| separate.value().get().and_then(Result::err))
     };
+    // A field's name, marked if its value is the user's instead of a source's.
+    let named = |name: &'static str, edit: &Option<String>| {
+        let edited = edit.is_some();
+        view! { <span>{name} {edited.then(|| view! { " " <em>"Edited"</em> })}</span> }
+    };
 
     view! {
         <form
@@ -531,13 +770,13 @@ fn Edit(
                 save.dispatch_local(false);
             }
         >
-            <label>"Name" <input bind:value=description /></label>
-            <label>"Merchant" <input list="merchants" bind:value=merchant /></label>
+            <label>{named("Name", &t.edits.description)} <input bind:value=description /></label>
+            <label>{named("Merchant", &t.edits.merchant_id)} <input list="merchants" bind:value=merchant /></label>
             <datalist id="merchants">
                 {choices.merchants.iter().map(|m| view! { <option value=m.name.clone()></option> }).collect_view()}
             </datalist>
             <label>
-                "Category"
+                {named("Category", &t.edits.category_id)}
                 <Choose
                     label="From the source"
                     none=None
@@ -547,7 +786,7 @@ fn Edit(
                 />
             </label>
             <label>
-                "Bucket"
+                {named("Bucket", &t.edits.bucket_id)}
                 <Choose
                     label="From the source"
                     none=None
@@ -556,7 +795,11 @@ fn Edit(
                     on_change=move |v| bucket.set(v)
                 />
             </label>
-            <label>"Note" <input bind:value=note /></label>
+            <label>{named("Note", &t.edits.note)} <input bind:value=note /></label>
+            <label class="check">
+                <input type="checkbox" bind:checked=exempt />
+                "Exempt from analysis"
+            </label>
             <div class="bar">
                 <button class="primary">"Save"</button>
                 {(t.edits != Edits::default())

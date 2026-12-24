@@ -27,6 +27,19 @@ the hour a transaction posted isn't taken for the hour of the purchase.
 The page shows a time in the browser's time zone, and only if it falls on the transaction's day there.
 Without one, a row shows none.
 
+## Choosing a category
+
+Right-clicking a transaction's category opens every category at once, by folder, and a click saves. On
+a touch screen a tap does it. The five that the user chose last come first: `categories.last_set_at` is
+when they last chose one, in this picker or under **Edit**. Imports and other edits don't count.
+
+## Exempt from analysis
+
+A checkbox, under **Edit** and in the category picker, sets `transactions.exempt`, off by default.
+Reports are to leave these transactions out; nothing reads it yet, and the totals on the pages still
+count them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
+it.
+
 ## Logos
 
 Plaid sends the address of a merchant's logo. The browser loads nothing from other sites, so it asks

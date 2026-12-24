@@ -80,6 +80,8 @@ pub struct Label {
     pub transactions: u64,
     /// The sum of them; negative is money out.
     pub total_cents: i64,
+    /// When the user last put a transaction in this category, in UTC. `None` for the other kinds.
+    pub last_set_at: Option<String>,
 }
 
 /// `POST /api/labels/{kind}` makes one, or finds the one with this name; `PUT
@@ -107,6 +109,8 @@ pub struct Edits {
     pub merchant_id: Option<String>,
     pub category_id: Option<String>,
     pub bucket_id: Option<String>,
+    /// Exempt from analysis: reports leave the transaction out. No source has a say in it.
+    pub exempt: bool,
 }
 
 /// A transaction as the user sees it, their edits applied.

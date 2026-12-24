@@ -141,7 +141,7 @@ fn columns() -> String {
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
              ORDER BY r.id DESC LIMIT 1) END, \
          t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id, \
-         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0)"
+         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0), t.exempt"
     )
 }
 
@@ -170,6 +170,7 @@ fn transaction(r: &Row) -> Res<Transaction> {
             merchant_id: r.opt_str(16)?,
             category_id: r.opt_str(17)?,
             bucket_id: r.opt_str(18)?,
+            exempt: r.bool(21)?,
         },
         time: r.opt_str(19)?,
         logo: r.bool(20)?,
@@ -610,10 +611,10 @@ impl Database {
 
     pub async fn labels(&self, user_id: &str, kind: LabelKind, sandbox: bool) -> Res<Vec<Label>> {
         let (table, _, column) = table(kind);
-        let folder = if kind == LabelKind::Categories {
-            "l.folder"
+        let (folder, last_set_at) = if kind == LabelKind::Categories {
+            ("l.folder", "l.last_set_at")
         } else {
-            "NULL"
+            ("NULL", "NULL")
         };
         let logo = if kind == LabelKind::Merchants {
             format!("l.id IN (SELECT a.target_id {LOGOS})")
@@ -623,7 +624,7 @@ impl Database {
         self.db
             .query(Stmt::new(
                 format!(
-                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {logo} FROM {table} l \
+                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {logo}, {last_set_at} FROM {table} l \
                      LEFT JOIN (SELECT COALESCE(t.user_{column}, t.{column}) AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
                        WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
@@ -641,6 +642,7 @@ impl Database {
                     transactions: r.u64(3)?,
                     total_cents: r.i64(4)?,
                     logo: r.bool(5)?,
+                    last_set_at: r.opt_str(6)?,
                 })
             })
             .collect()
@@ -828,6 +830,7 @@ impl Database {
             edits.merchant_id.as_ref(),
             edits.category_id.as_ref(),
             edits.bucket_id.as_ref(),
+            edits.exempt,
             id,
             user_id
         ];
@@ -835,10 +838,25 @@ impl Database {
             p.extend(params![label.as_ref(), label.as_ref(), user_id]);
         }
         let changed = self
-            .exec(vec![Stmt::new(
+            .exec(vec![
+                // Before the edit, so that saving something else about the transaction doesn't count.
+                Stmt::new(
+                    format!(
+                        "UPDATE categories SET last_set_at = {NOW} WHERE id = ? AND user_id = ? AND EXISTS \
+                         (SELECT 1 FROM transactions t WHERE t.id = ? AND t.user_id = ? AND t.user_category_id IS NOT ?)"
+                    ),
+                    params![
+                        edits.category_id.as_ref(),
+                        user_id,
+                        id,
+                        user_id,
+                        edits.category_id.as_ref()
+                    ],
+                ),
+                Stmt::new(
                 format!(
                     "UPDATE transactions SET user_description = ?, user_note = ?, user_merchant_id = ?, \
-                     user_category_id = ?, user_bucket_id = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
+                     user_category_id = ?, user_bucket_id = ?, exempt = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
                     mine("merchants"),
                     mine("categories"),
                     mine("buckets")
@@ -846,7 +864,7 @@ impl Database {
                 p,
             )])
             .await?;
-        if changed == [0] {
+        if changed[1] == 0 {
             return Err(StoreError::NotFound);
         }
         self.transaction(user_id, id).await
@@ -953,10 +971,10 @@ impl Database {
         }
         let mut stmts = vec![
             Stmt::new(
-                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_bucket_id) = \
+                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_bucket_id, exempt) = \
                  (SELECT COALESCE(transactions.user_description, b.user_description), COALESCE(transactions.user_note, b.user_note), \
                    COALESCE(transactions.user_merchant_id, b.user_merchant_id), COALESCE(transactions.user_category_id, b.user_category_id), \
-                   COALESCE(transactions.user_bucket_id, b.user_bucket_id) FROM transactions b WHERE b.id = ? AND b.user_id = ?) \
+                   COALESCE(transactions.user_bucket_id, b.user_bucket_id), MAX(transactions.exempt, b.exempt) FROM transactions b WHERE b.id = ? AND b.user_id = ?) \
                  WHERE id = ? AND user_id = ?",
                 params![b, user_id, a, user_id],
             ),
@@ -1345,6 +1363,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_category_remembers_when_the_user_last_chose_it() {
+        let (db, user) = setup().await;
+        let row = |id, category| beacon(report(id, "2026-03-02", -450, id), id, category, "Fun");
+        let rows = vec![row("1", "Coffee"), row("2", "Lunch"), row("3", "Snacks")];
+        db.take_in(&user, delivery(BEACON, rows)).await.unwrap();
+        // The names of those ever chosen, latest first.
+        let recent = async || {
+            let mut all = db
+                .labels(&user, LabelKind::Categories, false)
+                .await
+                .unwrap();
+            all.retain(|c| c.last_set_at.is_some());
+            all.sort_by(|a, b| b.last_set_at.cmp(&a.last_set_at));
+            all.into_iter().map(|c| c.name).collect::<Vec<_>>()
+        };
+        assert!(recent().await.is_empty(), "an import isn't a choice");
+
+        let t = all(&db, &user).await.remove(0);
+        let categories = db
+            .labels(&user, LabelKind::Categories, false)
+            .await
+            .unwrap();
+        let choose = async |name: &str, note: Option<&str>| {
+            // The times have milliseconds.
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+            let category = categories.iter().find(|c| c.name == name).unwrap();
+            let edits = Edits {
+                category_id: Some(category.id.clone()),
+                note: note.map(Into::into),
+                ..Default::default()
+            };
+            db.edit_transaction(&user, &t.id, &edits).await.unwrap();
+        };
+        choose("Lunch", None).await;
+        choose("Coffee", None).await;
+        assert_eq!(recent().await, ["Coffee", "Lunch"]);
+        let other = all(&db, &user).await.remove(1);
+        let lunch = categories.iter().find(|c| c.name == "Lunch").unwrap();
+        let edits = Edits {
+            category_id: Some(lunch.id.clone()),
+            ..Default::default()
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        db.edit_transaction(&user, &other.id, &edits).await.unwrap();
+        choose("Coffee", Some("only a note")).await;
+        assert_eq!(recent().await, ["Lunch", "Coffee"], "a note isn't a choice");
+    }
+
+    #[tokio::test]
     async fn a_posted_transaction_keeps_the_edits_of_its_pending_one() {
         let (db, user) = setup().await;
         let pending = NewReport {
@@ -1364,6 +1431,7 @@ mod tests {
             .clone();
         let edits = Edits {
             note: Some("with Sam".into()),
+            exempt: true,
             ..Default::default()
         };
         db.edit_transaction(&user, &id, &edits).await.unwrap();
@@ -1388,6 +1456,7 @@ mod tests {
         assert_eq!(list.len(), 1, "the withdrawn one is gone");
         assert_eq!((list[0].amount_cents, list[0].pending), (-2400, false));
         assert_eq!(list[0].note.as_deref(), Some("with Sam"));
+        assert!(list[0].edits.exempt);
     }
 
     #[tokio::test]
@@ -1410,7 +1479,18 @@ mod tests {
         let (books, new) = with("BOOKS 9");
         db.dismiss_duplicate(&user, &new, &books).await.unwrap();
         let (stream, new) = with("STREAMCO 1");
+        let exempt = Edits {
+            exempt: true,
+            ..Default::default()
+        };
+        db.edit_transaction(&user, &new, &exempt).await.unwrap();
         db.merge_transactions(&user, &stream, &new).await.unwrap();
+        let list = all(&db, &user).await;
+        let exempt: Vec<_> = list.iter().filter(|t| t.edits.exempt).collect();
+        assert!(
+            exempt.len() == 1 && exempt[0].id == stream,
+            "it stays exempt"
+        );
         assert!(db.duplicates(&user, false).await.unwrap().is_empty());
         assert_eq!(all(&db, &user).await.len(), 2);
 
