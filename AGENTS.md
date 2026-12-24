@@ -12,8 +12,11 @@ you change what they describe.
 
 - `just check`: fmt, clippy with `-D warnings`, tests, wasm build. There is no CI, so run it before
   calling a change done.
-- `just dev`: http://127.0.0.1:18080 on `target/local/finances.db`. Start it in the background, and stop
-  what you started before your turn ends (`just stop`; `just dev-status` lists what's running).
+- `just dev`: http://127.0.0.1:18080 on `target/local/finances.db`. It rebuilds and restarts itself on
+  changes, so never stop it, or tell the user to, to pick one up: they refresh the browser.
+  `just dev-status` lists what's running. If the user's is running, use it. If you start one, do it in
+  the background and stop it by its PID before your turn ends: `just stop` stops the user's too.
+- Don't run `just ui` or `trunk build` next to `just dev`: its page goes blank until the next change.
 - `just drill` after touching `snapshot.rs` or SQLite pragmas.
 - `just infra-validate` after touching `infra/*.tf`; it needs no credentials.
 - `scripts/api prod|dev METHOD PATH [JSON-FILE|-]` calls the internal API as the owner. Against
@@ -29,7 +32,8 @@ you change what they describe.
 - **Never put another app's secret id in `.vault-sync.toml`**, and run `vault-sync push` only when
   asked: it replaces the whole Bitwarden secret with the local `.env`.
 - **Migrations are append-only.** Never edit one a database has applied; add
-  `migrations/000N_*.sql` and register it in `MIGRATIONS` (`crates/server/src/store.rs`).
+  `migrations/000N_*.sql` and register it in `MIGRATIONS` (`crates/server/src/store.rs`). Finish the
+  SQL before you register it: a running `just dev` applies it to the local database seconds later.
 - **No interactive transactions.** The `Sql` trait has reads and atomic batches: read first, then
   write one guarded batch. Inserts use ULIDs made by the server.
 - **`AUTH_MODE` defaults to `oidc`.** Local runs need `AUTH_MODE=none` and a loopback `BIND`; the
@@ -37,7 +41,7 @@ you change what they describe.
 - **Mutating `/api` calls need `X-Requested-With: finances-ui`**, the CSRF check. The helpers in
   `crates/ui/src/api.rs` and `scripts/api` send it.
 - **The CSP hashes `index.html`'s inline scripts at startup**, so a rebuilt UI needs a server
-  restart. Nothing loads from another origin.
+  restart (`just dev` does it). Nothing loads from another origin.
 - **Shared crates (`api`, `crypto`, `sql`) must build for wasm32**: no tokio, no reqwest, no RNG.
 - **A new workspace crate the UI uses needs a `COPY` line** in the `ui` stage of
   `deploy/docker/Dockerfile`.
