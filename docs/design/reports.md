@@ -14,6 +14,9 @@ kyeotic asked for this one, the first report at `/reports`:
 - Categories can be hidden.
 - A click on a category lists its transactions, the latest or the largest first. The list
   is the one on `/transactions`, so that editing works the same.
+- The list is below the report, which splits the page in two. A second click on the category closes it, and
+  the lower half then takes no room. It was a dialog at first, and he didn't like that it floated over the
+  page, with the category picker floating over it in turn.
 
 He calls the folders categories, and what is in them subcategories.
 
@@ -57,10 +60,14 @@ the current year.
 
 ### The list
 
-It's a dialog over the diagram, and on a phone a sheet, because the diagram can be longer than the screen
-and a list below it would be out of sight. By amount, there are no days to group by, so each row has its
-date.
+It's the lower half of the window, on a phone too, and scrolls by itself. The report scrolls in the upper
+half. The diagram can be longer than the screen, so a list after its end would be out of sight. If the
+category that was clicked would end up behind the list, the report scrolls until it's visible.
+
+The open category is underlined and its strip is darker. Clicking another one swaps the list. It stays
+open in another period, to compare months, and closes when all of it is hidden. By amount, there are no
+days to group by, so each row has its date.
 
 A transaction that gets another category, or becomes exempt or a transfer, leaves the list at once if it no
-longer belongs there. The diagram behind it changes too. On `/transactions` such a row still stays until
+longer belongs there. The diagram changes too. On `/transactions` such a row still stays until
 the list is loaded again.

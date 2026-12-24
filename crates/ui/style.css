@@ -762,8 +762,8 @@ td.name > div {
 }
 .flow path.tinted { fill: oklch(var(--stream-tint) var(--hue)); }
 .flow path.opens { cursor: pointer; }
-.flow path.opens:hover { fill: color-mix(in oklab, var(--muted) 45%, var(--stream)); }
-.flow path.tinted:hover { fill: oklch(var(--stream-hover) var(--hue)); }
+.flow path.opens:hover, .flow path.open { fill: color-mix(in oklab, var(--muted) 45%, var(--stream)); }
+.flow path.tinted:hover, .flow path.tinted.open { fill: oklch(var(--stream-hover) var(--hue)); }
 .flow rect { fill: var(--muted); }
 .flow rect.tinted { fill: oklch(var(--bar-tint) var(--hue)); }
 .tag {
@@ -786,6 +786,12 @@ td.name > div {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tag [aria-current] {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 .tag.total {
   gap: 6px;
@@ -815,45 +821,50 @@ td.name > div {
   .tag .icon { display: none; }
 }
 
-/* The transactions behind a part of the diagram. */
+/* The transactions behind a part of the diagram: the lower half of the window, while the report scrolls
+   in the upper one. It comes after the report, so the end of that can be scrolled to. */
 .behind {
-  width: min(1240px, 100vw - 48px);
-  max-width: none;
-  max-height: calc(100dvh - 64px);
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: 0 12px 48px rgb(8 14 28 / 32%);
-  color: var(--ink);
-}
-.behind[open] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
+  height: 50dvh;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
-.behind::backdrop { background: rgb(8 14 28 / 32%); }
+.page:has(+ .behind) { min-height: 50dvh; }
+.tag a { scroll-margin: 40px 0 calc(50dvh + 24px); }
+.behind > header, .behind .body > * {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+}
 .behind > header {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 10px 12px;
+  gap: 8px 12px;
   align-items: center;
-  padding: 14px 14px 14px 18px;
+  padding: 10px 24px;
 }
 .behind > header > div:first-child { flex: 1; }
 .behind h2 { margin: 0; }
 .behind .body {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .behind .ledger {
-  border-width: 1px 0 0;
+  padding-inline: 6px;
+  border: 0;
   border-radius: 0;
   box-shadow: none;
 }
-.behind .empty { margin: 4px 18px 18px; }
-.behind .pages { margin: 16px; }
+.behind .empty { border: 0; }
+.behind .pages { margin-block: 16px; }
 .either {
   display: flex;
   padding: 3px;
@@ -1026,18 +1037,12 @@ td.name > div {
   .group .text { width: 100%; }
   .group .amount { margin-left: auto; }
   .leaf .text { padding-left: 10px; }
-  .behind {
-    inset: auto 0 0;
-    width: 100%;
-    max-height: 90dvh;
-    margin: 0;
-    border-width: 1px 0 0;
-    border-radius: 18px 18px 0 0;
-  }
   /* The name and the cross, then the rest. */
+  .behind > header { padding: 8px 16px; }
   .behind > header > div:first-child { flex-basis: calc(100% - 60px); }
   .behind > header > * { order: 1; }
   .behind > header > div:first-child, .behind > header > .icon { order: 0; }
+  .behind .ledger { padding: 0; }
   .behind .ledger tbody .day th { border-radius: 0; }
 
   .labels, .labels tbody { display: block; }

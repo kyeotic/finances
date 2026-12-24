@@ -10,6 +10,7 @@ use leptos_router::NavigateOptions;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_router::params::ParamsMap;
 use std::collections::HashMap;
+use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
 
 /// A part of the diagram that opens a list and can be hidden.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,10 +138,18 @@ impl Address {
         }
     }
 
-    fn hiding(self, part: Part) -> Self {
-        let mut address = self.opening(None);
-        address.hidden.push(part);
-        address
+    /// `part` opened, or closed if it's the open one.
+    fn toggling(self, part: &Part) -> Self {
+        let open = (self.open.as_ref() != Some(part)).then(|| part.clone());
+        self.opening(open)
+    }
+
+    /// `part` hidden, and closed if nothing else is in the open one. `shown` are the flows until now.
+    fn hiding(mut self, part: Part, shown: &[Flow]) -> Self {
+        let left = |open: &Part| shown.iter().any(|f| open.has(f) && !part.has(f));
+        let open = self.open.take().filter(left);
+        self.hidden.push(part);
+        self.opening(open)
     }
 
     /// The `period` that the server takes.
@@ -313,14 +322,14 @@ pub fn ReportsPage() -> impl IntoView {
                         .into_any()
                 }
             }}
-            {move || {
-                ready
-                    .get()
-                    .then(|| open.get())
-                    .flatten()
-                    .map(|part| view! { <Behind part address shown known go changed=move || report.refetch() /> })
-            }}
         </main>
+        {move || {
+            ready
+                .get()
+                .then(|| open.get())
+                .flatten()
+                .map(|part| view! { <Behind part address shown known go changed=move || report.refetch() /> })
+        }}
     }
 }
 
@@ -333,8 +342,13 @@ fn Period(
 ) -> impl IntoView {
     let period = Memo::new(move |_| address.read().period.clone());
     let show = move |period: String| {
-        let now = address.get_untracked().opening(None);
-        go.run((Address { period, ..now }, false));
+        let now = address.get_untracked();
+        let address = Address {
+            period,
+            offset: 0,
+            ..now
+        };
+        go.run((address, false));
     };
     let arrow = move |by: i32, name: &'static str, path: &'static str| {
         let to = Memo::new(move |_| {
@@ -675,6 +689,7 @@ fn Diagram(
         }
     });
     on_cleanup(move || resized.remove());
+    let is_open = move |part: &Part| address.read().open.as_ref() == Some(part);
 
     let hue = |hue: Option<u32>| hue.map(|h| format!("--hue: {h}"));
     let stream = move |s: Stream| {
@@ -685,15 +700,17 @@ fn Diagram(
             "M{x0} {y0}C{bend} {y0} {bend} {y1} {x1} {y1}V{z1}C{bend} {z1} {bend} {z0} {x0} {z0}Z"
         );
         let part = s.item.part;
+        let toggled = part.clone();
         view! {
             <path
                 d=path
                 class:tinted=s.item.hue.is_some()
                 class:opens=part.is_some()
+                class:open=move || part.as_ref().is_some_and(is_open)
                 style=hue(s.item.hue)
                 on:click=move |_| {
-                    if let Some(part) = part.clone() {
-                        go.run((address.get_untracked().opening(Some(part)), false));
+                    if let Some(part) = &toggled {
+                        go.run((address.get_untracked().toggling(part), false));
                     }
                 }
             >
@@ -720,14 +737,15 @@ fn Diagram(
         };
         let class = if cents > 0 { "amount in" } else { "amount out" };
         let hide = format!("Hide {name}");
-        let (opened, hidden) = (part.clone(), part);
+        let (toggled, hidden) = (part.clone(), part.clone());
         view! {
             <div class=place class:thin=t.thin style=style>
                 <a
                     class="text"
                     data-noscroll=""
                     title=format!("{name} {}", money(cents))
-                    href=move || address.get().opening(Some(opened.clone())).href()
+                    aria-current=move || is_open(&part).then_some("true")
+                    href=move || address.get().toggling(&toggled).href()
                 >
                     <span>{name.clone()}</span>
                     <span class=class>{dollars(cents)}</span>
@@ -736,7 +754,10 @@ fn Diagram(
                     class="icon"
                     title=hide.clone()
                     aria-label=hide
-                    on:click=move |_| go.run((address.get_untracked().hiding(hidden.clone()), false))
+                    on:click=move |_| {
+                        let hiding = address.get_untracked().hiding(hidden.clone(), &flows.read_untracked());
+                        go.run((hiding, false));
+                    }
                 >
                     <svg viewBox="0 0 20 20" aria-hidden="true">
                         <path d="M2.5 10S5.3 5 10 5s7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5zM4 16.5l12-13" />
@@ -780,7 +801,7 @@ fn Diagram(
     }
 }
 
-/// The transactions behind a part of the diagram, over the page.
+/// The transactions behind a part of the diagram, in the lower half of the window.
 #[component]
 fn Behind(
     part: Part,
@@ -792,18 +813,16 @@ fn Behind(
     /// A transaction changed, so the report may have too.
     changed: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let dialog = NodeRef::<leptos::html::Dialog>::new();
     let body = NodeRef::<leptos::html::Div>::new();
-    Effect::new(move || {
-        if let Some(d) = dialog.get() {
-            let _ = d.show_modal();
+    // What was clicked may be where the list is now.
+    request_animation_frame(|| {
+        if let Ok(Some(open)) = document().query_selector(".tag [aria-current]") {
+            let options = ScrollIntoViewOptions::new();
+            options.set_block(ScrollLogicalPosition::Nearest);
+            options.set_behavior(ScrollBehavior::Smooth);
+            open.scroll_into_view_with_scroll_into_view_options(&options);
         }
     });
-    let shut = move || {
-        if let Some(d) = dialog.get_untracked() {
-            d.close();
-        }
-    };
     let part = StoredValue::new(part);
     // `None` when a folder has nothing left in it.
     let url = Memo::new(move |_| {
@@ -872,18 +891,7 @@ fn Behind(
     };
     let name = move || part.with_value(|p| p.name(known));
     view! {
-        <dialog
-            node_ref=dialog
-            class="behind"
-            aria-label=name
-            on:close=move |_| go.run((address.get_untracked().opening(None), true))
-            on:click=move |e| {
-                // On the dialog itself, not in it: that's the backdrop, as it has no padding.
-                if e.target() == e.current_target() {
-                    shut();
-                }
-            }
-        >
+        <section class="behind" aria-label=name>
             <header>
                 <div>
                     <h2>{name}</h2>
@@ -906,9 +914,11 @@ fn Behind(
                     {sort(false, "Newest")} {sort(true, "Largest")}
                 </div>
                 <button on:click=move |_| {
-                    go.run((address.get_untracked().hiding(part.get_value()), true))
+                    go.run((address.get_untracked().hiding(part.get_value(), &shown.read_untracked()), false))
                 }>"Hide from report"</button>
-                <button class="icon" title="Close" aria-label="Close" on:click=move |_| shut()>
+                <button class="icon" title="Close" aria-label="Close" on:click=move |_| {
+                    go.run((address.get_untracked().opening(None), false))
+                }>
                     <svg viewBox="0 0 20 20" aria-hidden="true">
                         <path d="M5 5l10 10M15 5L5 15" />
                     </svg>
@@ -932,10 +942,10 @@ fn Behind(
                         }
                     }
                     by_amount
-                    in_dialog=true
+                    own_scroll=true
                     empty=|| "No transactions."
                 />
             </div>
-        </dialog>
+        </section>
     }
 }

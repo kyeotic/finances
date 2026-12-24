@@ -132,9 +132,9 @@ pub fn Ledger(
     /// The largest amounts come first, instead of the latest days. Then each row has its date.
     #[prop(optional, into)]
     by_amount: Signal<bool>,
-    /// The list is in a dialog, so going to another page of it leaves the page under it where it is.
+    /// The list scrolls by itself, so going to another page of it leaves the rest where it is.
     #[prop(optional)]
-    in_dialog: bool,
+    own_scroll: bool,
     /// What an empty list says.
     #[prop(into)]
     empty: ViewFn,
@@ -330,7 +330,7 @@ pub fn Ledger(
         }
         Some(Ok(found)) => {
             let offset = offset.get_untracked();
-            let noscroll = in_dialog.then_some("");
+            let noscroll = own_scroll.then_some("");
             let (back, on) = if by_amount.get_untracked() {
                 ("← Larger", "Smaller →")
             } else {
@@ -621,8 +621,6 @@ fn Note(t: RwSignal<Transaction>) -> impl IntoView {
                             }
                         }
                         "Escape" => {
-                            // In a dialog, it would close that too.
-                            e.prevent_default();
                             text.set(untrack(note));
                             editing.set(false);
                         }
