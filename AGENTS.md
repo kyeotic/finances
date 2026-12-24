@@ -10,7 +10,8 @@ you change what they describe.
 
 ## Commands
 
-- `just check`: fmt, clippy with `-D warnings`, tests, wasm build. Run it before calling a change done.
+- `just check`: fmt, clippy with `-D warnings`, tests, wasm build. There is no CI, so run it before
+  calling a change done.
 - `just dev`: http://127.0.0.1:18080 on `target/local/finances.db`. Start it in the background, and stop
   what you started before your turn ends (`just stop`; `just dev-status` lists what's running).
 - `just drill` after touching `snapshot.rs` or SQLite pragmas.

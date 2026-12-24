@@ -19,7 +19,7 @@ just dev     # http://127.0.0.1:18080, local database, no login
 
 `just` lists every task. The everyday ones:
 
-- `just check`: fmt, clippy, tests and the wasm build. Run it before committing.
+- `just check`: fmt, clippy, tests and the wasm build. Run it before committing: there is no CI.
 - `just dev`, and next to it `just dev-ui` for hot reload on http://127.0.0.1:8080
 - `just stop`: stop this repo's local servers
 - `just drill`: snapshot a database and restore it, end to end
