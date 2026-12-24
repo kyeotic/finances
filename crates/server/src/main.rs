@@ -153,9 +153,6 @@ pub struct AuthArgs {
     /// The URL users open, e.g. https://finances.example.com (callback: {PUBLIC_URL}/auth/callback).
     #[arg(long, env = "PUBLIC_URL")]
     pub public_url: Option<String>,
-    /// Who may log in: verified emails, comma-separated.
-    #[arg(long, env = "AUTH_ALLOWED_EMAILS")]
-    pub auth_allowed_emails: Option<String>,
     /// The Cloudflare Access team domain, e.g. team.cloudflareaccess.com.
     #[arg(long, env = "ACCESS_TEAM_DOMAIN")]
     pub access_team_domain: Option<String>,
@@ -178,7 +175,6 @@ impl AuthArgs {
             need(&self.oidc_issuer, "OIDC_ISSUER"),
             need(&self.oidc_client_id, "OIDC_CLIENT_ID"),
             need(&self.public_url, "PUBLIC_URL"),
-            need(&self.auth_allowed_emails, "AUTH_ALLOWED_EMAILS"),
             need(&self.session_key, "SESSION_KEY"),
             need(&self.access_team_domain, "ACCESS_TEAM_DOMAIN"),
             need(&self.access_aud, "ACCESS_AUD"),
@@ -193,7 +189,6 @@ impl AuthArgs {
             issuer,
             client_id,
             public_url,
-            allowed_emails,
             session_key,
             access_team_domain,
             access_aud,
@@ -207,11 +202,6 @@ impl AuthArgs {
                 .clone()
                 .filter(|s| !s.trim().is_empty()),
             public_url,
-            allowed_emails: allowed_emails
-                .split(',')
-                .map(|e| e.trim().to_string())
-                .filter(|e| !e.is_empty())
-                .collect(),
             session_key: finances_crypto::Key::from_hex(&session_key).context("SESSION_KEY")?,
             access_team_domain: access_team_domain
                 .trim()

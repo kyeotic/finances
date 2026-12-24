@@ -52,7 +52,7 @@ require() {
 terraform -chdir="${dir}" init -input=false >/dev/null
 
 if [[ "${cmd}" != env ]]; then
-  require CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TF_VAR_access_allowed_emails
+  require CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
   export TF_VAR_cloudflare_account_id="${CLOUDFLARE_ACCOUNT_ID}"
   if [[ "${cmd}" == plan ]]; then
     exec terraform -chdir="${dir}" plan
@@ -68,7 +68,6 @@ from_terraform=(               # NAME=terraform output
   TUNNEL_TOKEN=tunnel_token
   OIDC_ISSUER=oidc_issuer
   OIDC_CLIENT_ID=oidc_client_id
-  AUTH_ALLOWED_EMAILS=auth_allowed_emails
   PUBLIC_URL=public_url
   ACCESS_TEAM_DOMAIN=access_team_domain
   ACCESS_AUD=access_aud

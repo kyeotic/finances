@@ -6,9 +6,8 @@
 //! - `GET /auth/login`: state, nonce and the PKCE verifier go into a short-lived sealed cookie,
 //!   then a redirect to the provider.
 //! - `GET /auth/callback`: check state, exchange the code, verify the ID token (JWKS signature,
-//!   issuer, audience, expiry, nonce), require a verified email in
-//!   `AUTH_ALLOWED_EMAILS`, upsert the user, set the
-//!   session cookie.
+//!   issuer, audience, expiry, nonce), upsert the user, set the session cookie. Everyone the
+//!   provider lets in gets a user of their own, keyed by the token's `sub`.
 //! - `POST /auth/logout`: clear it.
 //!
 //! `AUTH_MODE=none` (dev/e2e) acts as the one local user and only binds to loopback.
@@ -158,8 +157,6 @@ pub struct OidcConfig {
     pub client_secret: Option<String>,
     /// e.g. `https://finances.example.com`; the callback is `{public_url}/auth/callback`.
     pub public_url: String,
-    /// Who may log in. The provider may serve other apps too, so a valid login isn't enough.
-    pub allowed_emails: Vec<String>,
     pub session_key: Key,
     /// Cloudflare Access in front of the public listener: its team domain
     /// (`team.cloudflareaccess.com`, the token issuer) and the app's AUD tag.
@@ -226,23 +223,9 @@ pub struct IdClaims {
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
-    pub email_verified: bool,
-    #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     pub nonce: Option<String>,
-}
-
-impl IdClaims {
-    /// Whether the verified email is in `allowed` (case-insensitive). An unverified one never
-    /// counts: anyone could have signed up with it.
-    fn allowed(&self, allowed: &[String]) -> bool {
-        self.email_verified
-            && self
-                .email
-                .as_deref()
-                .is_some_and(|e| allowed.iter().any(|a| a.eq_ignore_ascii_case(e)))
-    }
 }
 
 fn same_issuer(a: &str, b: &str) -> bool {
@@ -478,10 +461,6 @@ impl Oidc {
             // The provider may have rotated its signing key: refetch the JWKS once.
             Err(_) => verify(&self.provider(true).await?.jwks)?,
         };
-        anyhow::ensure!(
-            claims.allowed(&self.cfg.allowed_emails),
-            "this account may not use this app"
-        );
         let uid = db
             .upsert_oidc_user(&claims.sub, claims.email.as_deref(), claims.name.as_deref())
             .await?;
@@ -644,7 +623,7 @@ mod tests {
     fn claims() -> serde_json::Value {
         serde_json::json!({
             "iss": ISS, "aud": "client", "sub": "user-1", "exp": now() + 300,
-            "nonce": "N", "email": "a@x.test", "email_verified": true,
+            "nonce": "N", "email": "a@x.test",
         })
     }
 
@@ -662,11 +641,6 @@ mod tests {
         let t = token(claims(), Some("test"), Algorithm::EdDSA);
         let c = verify_id_token(&t, &jwks(), ISS, "client", "N").unwrap();
         assert_eq!(c.sub, "user-1");
-        let allowed =
-            |list: &[&str]| c.allowed(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert!(allowed(&["b@x.test", "A@x.test"]));
-        assert!(!allowed(&["b@x.test"]));
-        assert!(!allowed(&[]));
     }
 
     #[test]
@@ -731,7 +705,6 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             public_url: "https://finances.example.test".into(),
-            allowed_emails: vec!["me@x.test".into()],
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: team.into(),
             access_aud: "app-aud".into(),
@@ -839,7 +812,7 @@ mod tests {
     }
 
     /// The whole login against a fake provider: discovery, PKCE, code exchange, ID token,
-    /// allowlist, user upsert, session.
+    /// user upsert, session.
     #[tokio::test]
     async fn login_flow_against_a_fake_provider() {
         use axum::routing::{get, post};
@@ -850,8 +823,8 @@ mod tests {
             issuer: String,
             nonce: String,
             challenge: String,
+            sub: String,
             email: String,
-            verified: bool,
             secret: Option<String>,
         }
         let fake = Arc::new(Mutex::new(Fake::default()));
@@ -896,8 +869,8 @@ mod tests {
                         f.secret
                     );
                     let claims = serde_json::json!({
-                        "iss": f.issuer, "aud": "client", "sub": "sub-1", "exp": now() + 300,
-                        "nonce": f.nonce, "email": f.email, "email_verified": f.verified, "name": "Me",
+                        "iss": f.issuer, "aud": "client", "sub": f.sub, "exp": now() + 300,
+                        "nonce": f.nonce, "email": f.email, "name": "Me",
                     });
                     let id_token = token(
                         claims,
@@ -914,7 +887,6 @@ mod tests {
             client_id: "client".into(),
             client_secret: client_secret.map(String::from),
             public_url: "https://finances.example.test/".into(),
-            allowed_emails: vec!["me@x.test".into()],
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
             access_aud: "aud".into(),
@@ -922,7 +894,7 @@ mod tests {
         let oidc: &'static Oidc = Box::leak(Box::new(Oidc::new(config(Some("secret"))).unwrap()));
         let db = Database::in_memory().await;
 
-        let start = |oidc: &'static Oidc, email: &'static str, verified: bool| {
+        let start = |oidc: &'static Oidc, sub: &'static str, email: &'static str| {
             let fake = f1.clone();
             async move {
                 let resp = oidc.login("/items/42?x=1").await.unwrap();
@@ -944,8 +916,8 @@ mod tests {
                     let mut f = fake.lock().unwrap();
                     f.nonce = q["nonce"].clone();
                     f.challenge = q["code_challenge"].clone();
+                    f.sub = sub.into();
                     f.email = email.into();
-                    f.verified = verified;
                 }
                 let set = resp.headers()[header::SET_COOKIE].to_str().unwrap();
                 assert!(
@@ -962,7 +934,7 @@ mod tests {
             }
         };
 
-        let (h, state) = start(oidc, "me@x.test", true).await;
+        let (h, state) = start(oidc, "sub-1", "me@x.test").await;
         assert!(
             oidc.callback(&db, &h, "the-code", "forged").await.is_err(),
             "state mismatch"
@@ -984,20 +956,13 @@ mod tests {
             "no login cookie"
         );
 
-        let (h, state) = start(oidc, "other@x.test", true).await;
-        let e = oidc
-            .callback(&db, &h, "the-code", &state)
-            .await
-            .unwrap_err();
-        assert!(format!("{e:#}").contains("may not use"), "{e:#}");
-        let (h, state) = start(oidc, "me@x.test", false).await;
-        assert!(
-            oidc.callback(&db, &h, "the-code", &state).await.is_err(),
-            "unverified email"
-        );
+        // Anyone else gets in too, as a user of their own, even with the same email.
+        let (h, state) = start(oidc, "sub-2", "me@x.test").await;
+        let (other, _) = oidc.callback(&db, &h, "the-code", &state).await.unwrap();
+        assert_ne!(other.uid, session.uid);
 
         // Same sub on the next login: same user, and the browser's old session ends.
-        let (mut h, state) = start(oidc, "me@x.test", true).await;
+        let (mut h, state) = start(oidc, "sub-1", "me@x.test").await;
         let old = format!(
             "finances_session={}",
             seal_session(oidc.session_key(), &session)
@@ -1011,7 +976,7 @@ mod tests {
         // A public client: PKCE only, no secret, so no Basic auth.
         let public: &'static Oidc = Box::leak(Box::new(Oidc::new(config(None)).unwrap()));
         fake.lock().unwrap().secret = None;
-        let (h, state) = start(public, "me@x.test", true).await;
+        let (h, state) = start(public, "sub-1", "me@x.test").await;
         let (again, _) = public.callback(&db, &h, "the-code", &state).await.unwrap();
         assert_eq!(again.uid, session.uid);
     }
@@ -1093,7 +1058,6 @@ mod tests {
                 client_id: "client".into(),
                 client_secret: None,
                 public_url: "https://finances.example.test".into(),
-                allowed_emails: vec!["me@x.test".into()],
                 session_key: Key::from_bytes(&[9; 32]),
                 access_team_domain: "team.example.test".into(),
                 access_aud: "aud".into(),

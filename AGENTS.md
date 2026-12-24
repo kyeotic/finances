@@ -42,8 +42,10 @@ you change what they describe.
   `deploy/docker/Dockerfile`.
 - **A new variable in `infra/compose.yaml` needs an entry in the allowlist in `infra/deploy`.** Never
   allowlist the admin credentials (Cloudflare, AWS): stack-sync copies the file to the host.
-- **The Auth0 application is shared with other apps** and not managed here. A valid login there isn't
-  permission to use this app: keep the `AUTH_ALLOWED_EMAILS` check.
+- **The Auth0 application is shared with other apps** and not managed here. Everyone who can
+  log in there may use this app, as a user of their own.
+- **Users never see each other's data.** Every table with user data has a `user_id`, and every query
+  on it filters by the session's user (`Sess`).
 - **Litestream is off by default** (`TF_VAR_litestream`); the backup is the hourly snapshot plus the
   homelab's restic. Don't turn it on unless asked. After changing its config, keep the copy inlined
   in `infra/compose.yaml` equal to `deploy/litestream.yml` and run `just drill-litestream`.

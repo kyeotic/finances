@@ -442,7 +442,6 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             public_url: "https://finances.example.test".into(),
-            allowed_emails: vec!["me@x.test".into()],
             session_key: finances_crypto::Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
             access_aud: "aud".into(),

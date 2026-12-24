@@ -15,18 +15,16 @@ resource "cloudflare_zero_trust_access_application" "app" {
   auto_redirect_to_identity = true # straight to Auth0, no Cloudflare login picker
 }
 
-# The login is shared, so "anyone who can log in" is not enough.
+# Anyone with an account in the Auth0 tenant may use the app; each gets their own user. The tenant
+# has no open sign-up, and that is all that keeps strangers out.
 resource "cloudflare_zero_trust_access_policy" "allow" {
   zone_id        = data.cloudflare_zone.root.id
   application_id = cloudflare_zero_trust_access_application.app.id
-  name           = "Allow listed emails via Auth0"
+  name           = "Allow Auth0 users"
   decision       = "allow"
   precedence     = 1
 
   include {
-    email = var.access_allowed_emails
-  }
-  require {
     login_method = [data.cloudflare_zero_trust_access_identity_provider.auth0.id]
   }
 }

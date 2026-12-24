@@ -17,8 +17,7 @@ gets nothing but the health checks.
 1. **Auth0, once for all apps.** Every app logs in through one shared Auth0 application, which gives
    single sign-on across them. In the dashboard, its **Allowed Callback URLs** must include
    `https://*.kye.dev/auth/callback`. Nothing else is needed per app.
-2. **The admin `.env`.** `cp .env.example .env`, fill in who may use the app, then
-   `just secrets .env` to generate its secrets. Then store it in Bitwarden: see [Secrets](#secrets).
+2. **The admin `.env`.** `vault-sync sync` fetches it from Bitwarden: see [Secrets](#secrets).
 3. **Other credentials.** `CLOUDFLARE_API_TOKEN` (Tunnel, Access and DNS: Edit) and
    `CLOUDFLARE_ACCOUNT_ID` in your shell, an AWS session for the Terraform state
    (`aws-login`), the registry password in `~/.registry-push`, and the Docker host in `~/.stack-sync.toml`.
@@ -30,7 +29,8 @@ gets nothing but the health checks.
 7. **Log in** at `https://finance.kye.dev`. Access sends you to Auth0 if you aren't signed in, and the
    app's own login then goes through silently.
 
-The first person to log in becomes the owner, whom the internal API acts as.
+**The first person to log in becomes the owner**, whom the internal API acts as. Anyone with an
+account in the Auth0 tenant can log in, so do it yourself right after the first deploy.
 
 After that, `just deploy` is all a release takes. `just redeploy` skips the image build.
 
@@ -50,16 +50,9 @@ Terraform outputs ─────────────┘
 - **In the containers**, Compose turns the secrets into files in `/run/secrets`, which the server
   reads at startup, so `docker inspect` doesn't show them.
 
-**Setting up Bitwarden.** The id in `.vault-sync.toml` starts as a placeholder that isn't a valid
-Bitwarden id, so `vault-sync` fails instead of touching another app's secret.
-
-1. Create a new secret for this app in Bitwarden Secrets Manager (any value), and give the machine
-   account behind your `~/.bws` token read and write access to it.
-2. Put its id in `.vault-sync.toml`. Never reuse another repo's id: a push replaces the whole secret.
-3. `vault-sync push --dry-run`, then `vault-sync push`.
-
-After that, `vault-sync sync` fetches `.env` on another machine (it replaces the local file), and
-`vault-sync push` uploads it after an edit.
+`vault-sync sync` fetches `.env` (it replaces the local file), and `vault-sync push` uploads it after
+an edit (it replaces the whole Bitwarden secret, so sync first). Both use the token in `~/.bws`. If
+the secret is ever lost, `cp .env.example .env` and `just secrets .env` make a new one.
 
 **Adding a secret for the server:** add it to `.env` and push it, add a `secrets:` entry in
 `infra/compose.yaml` (in the service and at the top level), and add its name to `from_env` in
@@ -67,11 +60,13 @@ After that, `vault-sync sync` fetches `.env` on another machine (it replaces the
 
 ## Who gets in
 
-The Auth0 application is shared, so being able to sign in there isn't enough.
-`TF_VAR_access_allowed_emails` lists who may use this app. Cloudflare Access checks it, and so does
-the server, which also requires Auth0 to have verified the email. After changing it, run
-`just infra-deploy` and `just redeploy`. The server only checks its list at login: to cut off a live
-session at once, rotate `SESSION_KEY`.
+Anyone who can log in through Auth0, each as a user of their own with their own data. There is no list
+of emails: Cloudflare Access lets every Auth0 login through, and the server makes a user for each new
+one, keyed by its Auth0 id. The Auth0 tenant therefore decides who gets in, and its sign-up must stay
+off.
+
+Deleting or blocking someone in Auth0 stops their next login. To cut off live sessions at once,
+rotate `SESSION_KEY`, which logs everyone out.
 
 An app that needs its own login rules, such as passkeys only, should have an Auth0 tenant of its own.
 
@@ -89,7 +84,6 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `AUTH_MODE` | `oidc` | `none`: no login, loopback `BIND` only, for development |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | required (oidc) | the login provider |
 | `OIDC_CLIENT_SECRET` | optional | unset: a public client (PKCE only) |
-| `AUTH_ALLOWED_EMAILS` | required (oidc) | who may log in, comma-separated; only verified emails count |
 | `PUBLIC_URL` | required (oidc) | the callback is `${PUBLIC_URL}/auth/callback` |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | required (oidc) | whose Cloudflare Access tokens to accept |
 | `SESSION_KEY` | required (oidc) | seals the session cookie |

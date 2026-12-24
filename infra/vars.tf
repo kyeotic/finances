@@ -13,15 +13,6 @@ variable "subdomain" {
   default = "finance"
 }
 
-variable "access_allowed_emails" {
-  description = "Who may use the app: checked by Cloudflare Access and by the app's own login (set TF_VAR_access_allowed_emails='[\"you@example.com\"]' in .env)"
-  type        = list(string)
-  validation {
-    condition     = length(var.access_allowed_emails) > 0
-    error_message = "List at least one email."
-  }
-}
-
 variable "access_team_domain" {
   description = "The Cloudflare Zero Trust team domain (Access's OIDC callback host)"
   type        = string

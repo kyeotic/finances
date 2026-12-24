@@ -16,10 +16,6 @@ output "oidc_issuer" {
   value = var.oidc_issuer
 }
 
-output "auth_allowed_emails" {
-  value = join(",", var.access_allowed_emails)
-}
-
 # Cloudflare Access's token on every request: its issuer and this app's AUD tag.
 output "access_team_domain" {
   value = var.access_team_domain
