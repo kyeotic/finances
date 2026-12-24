@@ -20,6 +20,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::time::Duration;
+use time::format_description::well_known::Rfc3339;
+use time::macros::format_description;
+use time::{OffsetDateTime, Time, UtcOffset};
 
 /// How long Plaid's page can be opened.
 const LINK_URL_SECS: i64 = 30 * 60;
@@ -163,12 +166,15 @@ struct PlaidTransaction {
     amount: f64,
     date: String,
     authorized_date: Option<String>,
+    datetime: Option<String>,
+    authorized_datetime: Option<String>,
     pending: bool,
     name: String,
     original_description: Option<String>,
     merchant_name: Option<String>,
     merchant_entity_id: Option<String>,
     personal_finance_category: Option<PlaidCategory>,
+    logo_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -176,15 +182,32 @@ struct PlaidCategory {
     detailed: String,
 }
 
+/// A time from Plaid in UTC. It passes on what the bank sends, and some banks send midnight for "no
+/// time".
+fn time_of_day(at: &str) -> Option<String> {
+    let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+    if at.time() == Time::MIDNIGHT {
+        return None;
+    }
+    let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+    at.to_offset(UtcOffset::UTC).format(format).ok()
+}
+
 fn report(payload: &Value) -> Result<NewReport> {
     let t = PlaidTransaction::deserialize(payload).context("unexpected transaction from Plaid")?;
     let merchant = t.merchant_name.filter(|m| !m.trim().is_empty());
+    // The time that goes with the date we use: the hour it posted says nothing about the purchase.
+    let at = match t.authorized_date {
+        Some(_) => t.authorized_datetime,
+        None => t.datetime,
+    };
     Ok(NewReport {
         account_key: t.account_id,
         external_id: t.transaction_id,
         replaces: t.pending_transaction_id,
         posted_date: (!t.pending).then(|| t.date.clone()),
         date: t.authorized_date.unwrap_or(t.date),
+        time: at.as_deref().and_then(time_of_day),
         amount_cents: -(t.amount * 100.0).round() as i64,
         pending: t.pending,
         raw_description: t.original_description.unwrap_or_else(|| t.name.clone()),
@@ -199,6 +222,7 @@ fn report(payload: &Value) -> Result<NewReport> {
             folder_and_name: None,
         }),
         bucket: None,
+        logo_url: t.logo_url,
         payload: payload.to_string(),
     })
 }
@@ -681,6 +705,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(real.count, 0, "made-up banks don't show in production");
+    }
+
+    #[test]
+    fn a_time_is_kept_only_if_it_is_the_purchases() {
+        let time =
+            |authorized_date: Option<&str>, authorized: Option<&str>, posted: Option<&str>| {
+                let mut t = transaction("t", 1.0, "2026-03-04");
+                t["authorized_date"] = json!(authorized_date);
+                t["authorized_datetime"] = json!(authorized);
+                t["datetime"] = json!(posted);
+                report(&t).unwrap().time
+            };
+        let day = Some("2026-03-02");
+        let evening = Some("2026-03-02T19:41:30-08:00");
+        assert_eq!(
+            time(day, evening, None).as_deref(),
+            Some("2026-03-03T03:41:30Z")
+        );
+        assert_eq!(time(day, None, evening), None, "when it posted");
+        assert!(
+            time(None, None, evening).is_some(),
+            "all we know is posting"
+        );
+        assert_eq!(time(day, Some("2026-03-02T00:00:00Z"), None), None);
+        assert_eq!(time(day, Some("2026-03-02T00:00:00-08:00"), None), None);
+        assert_eq!(time(day, None, None), None);
     }
 
     #[tokio::test]

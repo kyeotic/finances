@@ -17,6 +17,23 @@ Amounts are whole cents, and money out is negative. Plaid's sign is the other wa
 when a transaction was authorized, or when it posted if the source doesn't say; Beacon exports the
 same.
 
+## Days and times
+
+A transaction's day is the date its source gave, and is never converted between time zones. Most have
+no time of day: Beacon exports none, and Plaid passes one on for some banks only. `time` holds it in
+UTC when it belongs to the date we use. A bank's midnight means it doesn't know, so it's dropped, and
+the hour a transaction posted isn't taken for the hour of the purchase.
+
+The page shows a time in the browser's time zone, and only if it falls on the transaction's day there.
+Without one, a row shows none.
+
+## Logos
+
+Plaid sends the address of a merchant's logo. The browser loads nothing from other sites, so it asks
+`/api/labels/merchants/{id}/logo`, and the server fetches the image from Plaid's logo host, the only
+one it accepts. A logo follows the merchant (through `aliases`), so older transactions that only Beacon
+reported get it too. A merchant without one shows its first letter.
+
 ## Sources never overwrite the user
 
 `take_in` in `crates/server/src/store/ledger.rs` stores what a source delivers. Then it works out each

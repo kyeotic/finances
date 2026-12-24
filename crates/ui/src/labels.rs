@@ -1,6 +1,6 @@
 //! `/merchants`, `/categories` and `/buckets`: each with its transactions' total, and renaming.
 
-use crate::{Nav, api, money};
+use crate::{Amount, Logo, Nav, api, count};
 use finances_api::ledger::{Label, LabelKind, LabelName, LabelRef};
 use leptos::prelude::*;
 
@@ -32,13 +32,15 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
         }
     });
     let row = move |l: Label| {
-        let total = money(l.total_cents);
+        let logo =
+            (kind == LabelKind::Merchants).then(|| (l.name.clone(), l.logo.then(|| l.id.clone())));
         let href = format!("/transactions?{filter}={}", l.id);
         let (id, open_id) = (l.id.clone(), l.id.clone());
         let current = (l.name.clone(), l.folder.clone().unwrap_or_default());
         view! {
             <tr>
-                <td>
+                <td class="name">
+                    {logo.map(|(name, merchant)| view! { <Logo name merchant /> })}
                     {move || {
                         if editing.get().as_ref() == Some(&id) {
                             let (name, folder) = (RwSignal::new(current.0.clone()), RwSignal::new(current.1.clone()));
@@ -49,10 +51,10 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
                         }
                     }}
                 </td>
-                {has_folder.then(|| view! { <td>{l.folder.clone()}</td> })}
-                <td class="number">{l.transactions}</td>
-                <td class="number">{total}</td>
-                <td>
+                {has_folder.then(|| view! { <td class="folder">{l.folder.clone()}</td> })}
+                <td class="number uses">{count(l.transactions)}</td>
+                <td class="number"><Amount cents=l.total_cents /></td>
+                <td class="tools">
                     <button class="quiet" on:click=move |_| editing.set(Some(open_id.clone()))>
                         "Rename"
                     </button>
@@ -62,11 +64,15 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
     };
 
     view! {
+        <Nav />
         <main class="page">
-            <Nav />
-            <h1>{title}</h1>
-            <div class="bar">
-                <input type="search" placeholder="Search" aria-label="Search" bind:value=search />
+            <div class="head">
+                <h1>{title}</h1>
+            </div>
+            <div class="bar filters">
+                <div class="search">
+                    <input type="search" placeholder="Search" aria-label="Search" bind:value=search />
+                </div>
                 {(kind != LabelKind::Merchants)
                     .then(|| {
                         view! {
@@ -93,7 +99,7 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
             </div>
             {move || create.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || match list.get() {
-                None => view! { <p>"Loading…"</p> }.into_any(),
+                None => view! { <p class="empty">"Loading…"</p> }.into_any(),
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(all)) => {
                     let q = search.get().to_lowercase();
@@ -107,17 +113,17 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
                         })
                         .collect();
                     if shown.is_empty() {
-                        return view! { <p>"None yet."</p> }.into_any();
+                        return view! { <p class="empty">"None yet."</p> }.into_any();
                     }
                     view! {
-                        <table>
+                        <table class="labels">
                             <thead>
                                 <tr>
                                     <th>"Name"</th>
                                     {has_folder.then(|| view! { <th>"Folder"</th> })}
-                                    <th class="number">"Transactions"</th>
+                                    <th class="number uses">"Transactions"</th>
                                     <th class="number">"Total"</th>
-                                    <th></th>
+                                    <th class="tools"></th>
                                 </tr>
                             </thead>
                             <tbody>{shown.into_iter().map(row).collect_view()}</tbody>
@@ -163,7 +169,7 @@ fn Rename(
         >
             {has_folder.then(|| view! { <input aria-label="Folder" bind:value=folder /> })}
             <input aria-label="Name" bind:value=name />
-            <button>"Save"</button>
+            <button class="primary">"Save"</button>
             <button type="button" class="quiet" on:click=move |_| editing.set(None)>
                 "Cancel"
             </button>

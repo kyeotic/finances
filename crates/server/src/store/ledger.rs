@@ -47,6 +47,8 @@ pub struct NewReport {
     /// The report this one takes the place of: a pending one that has now posted.
     pub replaces: Option<String>,
     pub date: String,
+    /// `YYYY-MM-DDTHH:MM:SSZ`, if the source says when on that day.
+    pub time: Option<String>,
     pub posted_date: Option<String>,
     /// Negative is money out.
     pub amount_cents: i64,
@@ -57,6 +59,8 @@ pub struct NewReport {
     pub merchant: Option<Named>,
     pub category: Option<NamedCategory>,
     pub bucket: Option<Named>,
+    /// The merchant's.
+    pub logo_url: Option<String>,
     pub payload: String,
 }
 
@@ -110,24 +114,36 @@ fn table(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// Transactions with the user's edits applied. Its parameters are the user and whether sandbox
-/// accounts show.
+/// Transactions with the user's edits applied. Its parameters, `?1` and `?2`, are the user and
+/// whether sandbox accounts show.
 const LEDGER: &str = "\
     FROM transactions t \
     JOIN accounts acc ON acc.id = t.account_id \
     LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
     LEFT JOIN categories c ON c.id = COALESCE(t.user_category_id, t.category_id) \
     LEFT JOIN buckets b ON b.id = COALESCE(t.user_bucket_id, t.bucket_id) \
-    WHERE t.user_id = ? AND t.live = 1 AND acc.sandbox <= ?";
+    WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2";
 
-const COLUMNS: &str = "\
-    t.id, t.date, t.amount_cents, t.pending, \
-    COALESCE(t.user_description, m.name, t.description), COALESCE(t.user_note, t.note), acc.name, \
-    m.id, m.name, c.id, c.name, b.id, b.name, \
-    CASE WHEN c.id IS NULL THEN (SELECT r.category_key FROM transaction_reports r \
-        WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
-        ORDER BY r.id DESC LIMIT 1) END, \
-    t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id";
+/// A logo belongs to what its source calls the merchant, so it follows the merchant here to every
+/// transaction, whoever reported it. The user is `?1`.
+const LOGOS: &str = "\
+    FROM transaction_reports r \
+    JOIN aliases a ON a.user_id = r.user_id AND a.source = r.source AND a.kind = 'merchant' \
+        AND a.external_key = r.merchant_key \
+    WHERE r.user_id = ?1 AND r.logo_url IS NOT NULL";
+
+fn columns() -> String {
+    format!(
+        "t.id, t.date, t.amount_cents, t.pending, \
+         COALESCE(t.user_description, m.name, t.description), COALESCE(t.user_note, t.note), acc.name, \
+         m.id, m.name, c.id, c.name, b.id, b.name, \
+         CASE WHEN c.id IS NULL THEN (SELECT r.category_key FROM transaction_reports r \
+             WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
+             ORDER BY r.id DESC LIMIT 1) END, \
+         t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id, \
+         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0)"
+    )
+}
 
 fn transaction(r: &Row) -> Res<Transaction> {
     let label = |i| -> Res<Option<LabelRef>> {
@@ -155,6 +171,8 @@ fn transaction(r: &Row) -> Res<Transaction> {
             category_id: r.opt_str(17)?,
             bucket_id: r.opt_str(18)?,
         },
+        time: r.opt_str(19)?,
+        logo: r.bool(20)?,
     })
 }
 
@@ -175,7 +193,7 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
         format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?"),
         format!(
             "UPDATE transactions SET \
-             (date, posted_date, amount_cents, pending) = (SELECT r.date, r.posted_date, r.amount_cents, r.pending \
+             (date, time, posted_date, amount_cents, pending) = (SELECT r.date, r.time, r.posted_date, r.amount_cents, r.pending \
                 {report} ORDER BY r.source = 'plaid' DESC, r.id DESC LIMIT 1), \
              (description, note) = (SELECT r.description, r.note \
                 {report} ORDER BY r.source = 'beacon' DESC, r.id DESC LIMIT 1), \
@@ -597,16 +615,21 @@ impl Database {
         } else {
             "NULL"
         };
+        let logo = if kind == LabelKind::Merchants {
+            format!("l.id IN (SELECT a.target_id {LOGOS})")
+        } else {
+            "0".into()
+        };
         self.db
             .query(Stmt::new(
                 format!(
-                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0) FROM {table} l \
+                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {logo} FROM {table} l \
                      LEFT JOIN (SELECT COALESCE(t.user_{column}, t.{column}) AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
-                       WHERE t.user_id = ? AND t.live = 1 AND a.sandbox <= ? GROUP BY 1) s ON s.label = l.id \
-                     WHERE l.user_id = ? ORDER BY {folder}, l.name"
+                       WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
+                     WHERE l.user_id = ?1 ORDER BY {folder}, l.name"
                 ),
-                params![user_id, sandbox, user_id],
+                params![user_id, sandbox],
             ))
             .await?
             .iter()
@@ -617,9 +640,24 @@ impl Database {
                     folder: r.opt_str(2)?,
                     transactions: r.u64(3)?,
                     total_cents: r.i64(4)?,
+                    logo: r.bool(5)?,
                 })
             })
             .collect()
+    }
+
+    /// Where a merchant's logo is: the latest that a source sent for it.
+    pub async fn logo_url(&self, user_id: &str, merchant_id: &str) -> Res<String> {
+        Ok(self
+            .q1(Stmt::new(
+                format!(
+                    "SELECT r.logo_url {LOGOS} AND a.target_id = ?2 ORDER BY r.id DESC LIMIT 1"
+                ),
+                params![user_id, merchant_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?
+            .str(0)?)
     }
 
     /// The label with this name, made if there is none.
@@ -746,7 +784,8 @@ impl Database {
             .db
             .query(Stmt::new(
                 format!(
-                    "SELECT {COLUMNS} {LEDGER}{conditions} ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?"
+                    "SELECT {} {LEDGER}{conditions} ORDER BY t.date DESC, t.time DESC, t.id DESC LIMIT ? OFFSET ?",
+                    columns()
                 ),
                 p,
             ))
@@ -765,7 +804,7 @@ impl Database {
     async fn transaction(&self, user_id: &str, id: &str) -> Res<Transaction> {
         let row = self
             .q1(Stmt::new(
-                format!("SELECT {COLUMNS} {LEDGER} AND t.id = ?"),
+                format!("SELECT {} {LEDGER} AND t.id = ?", columns()),
                 params![user_id, true, id],
             ))
             .await?
@@ -979,13 +1018,14 @@ fn save_report(
     Stmt::new(
         "INSERT INTO transaction_reports (id, user_id, transaction_id, account_source_id, source, external_id, \
            date, posted_date, amount_cents, pending, raw_description, description, note, \
-           merchant_key, category_key, bucket_key, payload) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+           merchant_key, category_key, bucket_key, payload, time, logo_url) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (account_source_id, external_id) DO UPDATE SET \
            date = excluded.date, posted_date = excluded.posted_date, amount_cents = excluded.amount_cents, \
            pending = excluded.pending, raw_description = excluded.raw_description, description = excluded.description, \
            note = excluded.note, merchant_key = excluded.merchant_key, category_key = excluded.category_key, \
-           bucket_key = excluded.bucket_key, payload = excluded.payload, removed_at = NULL \
+           bucket_key = excluded.bucket_key, payload = excluded.payload, time = excluded.time, \
+           logo_url = excluded.logo_url, removed_at = NULL \
          WHERE payload <> excluded.payload OR removed_at IS NOT NULL",
         params![
             id(),
@@ -1004,7 +1044,9 @@ fn save_report(
             r.merchant.as_ref().map(|m| &m.key),
             r.category.as_ref().map(|c| &c.key),
             r.bucket.as_ref().map(|b| &b.key),
-            &r.payload
+            &r.payload,
+            r.time.as_ref(),
+            r.logo_url.as_ref()
         ],
     )
 }
@@ -1022,6 +1064,7 @@ mod tests {
             external_id: external_id.into(),
             replaces: None,
             date: date.into(),
+            time: None,
             posted_date: None,
             amount_cents,
             pending: false,
@@ -1031,6 +1074,7 @@ mod tests {
             merchant: None,
             category: None,
             bucket: None,
+            logo_url: None,
             payload: format!("{external_id} {date} {amount_cents}"),
         }
     }
@@ -1238,6 +1282,66 @@ mod tests {
         };
         let cafe = db.transactions(&user, false, &filter).await.unwrap();
         assert_eq!((cafe.count, cafe.out_cents), (3, -1400));
+    }
+
+    #[tokio::test]
+    async fn a_merchants_logo_is_on_all_its_transactions_and_only_its_users() {
+        let (db, user) = setup().await;
+        let old = |id, date| beacon(report(id, date, -450, "CAFE 12"), "Cafe", "Coffee", "Fun");
+        let other = report("3", "2026-01-05", -700, "OTHER");
+        db.take_in(
+            &user,
+            delivery(
+                BEACON,
+                vec![
+                    old("1", "2026-01-02"),
+                    old("2", "2026-03-02"),
+                    beacon(other, "Other", "Coffee", "Fun"),
+                ],
+            ),
+        )
+        .await
+        .unwrap();
+        let from_plaid = |id, time: &str| NewReport {
+            time: Some(time.into()),
+            logo_url: Some("https://logos.test/cafe.png".into()),
+            ..plaid(report(id, "2026-03-02", -450, "CAFE 12"), "cafe", "COFFEE")
+        };
+        let new = vec![
+            from_plaid("late", "2026-03-02T20:00:00Z"),
+            from_plaid("early", "2026-03-02T09:00:00Z"),
+        ];
+        db.take_in(&user, delivery(PLAID, new)).await.unwrap();
+
+        let list = all(&db, &user).await;
+        let shown: Vec<_> = list
+            .iter()
+            .map(|t| (t.date.as_str(), t.time.as_deref(), t.logo))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("2026-03-02", Some("2026-03-02T20:00:00Z"), true),
+                ("2026-03-02", Some("2026-03-02T09:00:00Z"), true),
+                ("2026-01-05", None, false),
+                ("2026-01-02", None, true),
+            ],
+            "newest first within a day, and a logo without a report from Plaid"
+        );
+        let cafe = list[3].merchant.clone().unwrap().id;
+        let url = db.logo_url(&user, &cafe).await.unwrap();
+        assert_eq!(url, "https://logos.test/cafe.png");
+        let merchants = db.labels(&user, LabelKind::Merchants, false).await.unwrap();
+        let logos: Vec<_> = merchants
+            .iter()
+            .filter(|m| m.transactions > 0)
+            .map(|m| (m.name.as_str(), m.logo))
+            .collect();
+        assert_eq!(logos, [("Cafe", true), ("Other", false)]);
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let someone = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(db.logo_url(&someone, &cafe).await.is_err());
     }
 
     #[tokio::test]

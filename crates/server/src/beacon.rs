@@ -97,6 +97,7 @@ pub fn read(file: &[u8]) -> Result<(Delivery<'static>, usize)> {
             external_id: format!("{hash}#{n}"),
             replaces: None,
             date: date.into(),
+            time: None,
             posted_date: None,
             amount_cents,
             pending: false,
@@ -109,6 +110,7 @@ pub fn read(file: &[u8]) -> Result<(Delivery<'static>, usize)> {
                 folder_and_name: Some((folder.into(), name)),
             }),
             bucket: named(get("Bucket")),
+            logo_url: None,
             payload: serde_json::Value::from(payload).to_string(),
         });
     }

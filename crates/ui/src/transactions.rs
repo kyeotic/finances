@@ -1,6 +1,6 @@
 //! `/transactions`: the ledger, filtered by the page's query, with the user's edits.
 
-use crate::{Nav, api, money, source_name};
+use crate::{Amount, Logo, Nav, api, count, money, source_name, when};
 use finances_api::ledger::{
     Account, Duplicate, Edits, Label, LabelName, LabelRef, Pair, Report, Transaction, Transactions,
 };
@@ -94,42 +94,69 @@ pub fn TransactionsPage() -> impl IntoView {
 
     let row = move |t: Transaction| {
         let id = t.id.clone();
-        let edited = t.edits != Edits::default();
+        let open_id = t.id.clone();
         let link = |kind: &str, l: &LabelRef| {
             view! { <a href=format!("/transactions?{kind}={}", l.id)>{l.name.clone()}</a> }
         };
-        let open_id = t.id.clone();
-        let form = t.clone();
+        // The note has its own column, so it alone doesn't count as an edit worth pointing out.
+        let edited = Edits {
+            note: None,
+            ..t.edits.clone()
+        } != Edits::default();
+        let details: Vec<_> = [
+            t.time.as_ref().and_then(|time| when::clock(time, &t.date)),
+            t.pending.then(|| "Pending".into()),
+            edited.then(|| "Edited".into()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let logo = t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone());
+        // Saving a note changes it here, for the edit form too.
+        let current = RwSignal::new(t.clone());
         view! {
-            <tr>
-                <td class="date">{t.date.clone()}</td>
-                <td>
-                    {match &t.merchant {
-                        Some(m) => {
-                            view! { <a href=format!("/transactions?merchant={}", m.id)>{t.description.clone()}</a> }
-                                .into_any()
-                        }
-                        None => t.description.clone().into_any(),
-                    }}
-                    {t.pending.then(|| view! { " " <small>"pending"</small> })}
-                    {edited.then(|| view! { " " <small>"edited"</small> })}
-                    {t.note.clone().map(|n| view! { <div><small>{n}</small></div> })}
+            <tr class="row" class:pending=t.pending>
+                <td class="name">
+                    <Logo name=t.description.clone() merchant=logo />
+                    <div>
+                        {match &t.merchant {
+                            Some(m) => {
+                                view! { <a href=format!("/transactions?merchant={}", m.id)>{t.description.clone()}</a> }
+                                    .into_any()
+                            }
+                            None => t.description.clone().into_any(),
+                        }}
+                        {(!details.is_empty()).then(|| view! { <small>{details.join(" · ")}</small> })}
+                    </div>
                 </td>
-                <td>{t.account.clone()}</td>
-                <td>
+                <td class="note"><Note t=current /></td>
+                <td class="category">
                     {match (&t.category, &t.plaid_category) {
                         (Some(c), _) => link("category", c).into_any(),
                         (None, Some(p)) => {
-                            view! { <small title="Plaid's category">{plaid_name(p)}</small> }.into_any()
+                            {
+                            let name = plaid_name(p);
+                            view! { <span title=format!("Plaid's category: {name}")>{name.clone()}</span> }
+                        }.into_any()
                         }
                         _ => ().into_any(),
                     }}
                 </td>
-                <td>{t.bucket.as_ref().map(|b| link("bucket", b))}</td>
-                <td class="number">{money(t.amount_cents)}</td>
-                <td>
-                    <button class="quiet" on:click=move |_| editing.set(Some(open_id.clone()))>
-                        "Edit"
+                <td class="bucket">{t.bucket.as_ref().map(|b| link("bucket", b))}</td>
+                <td class="account">{t.account.clone()}</td>
+                <td class="number"><Amount cents=t.amount_cents /></td>
+                <td class="tools">
+                    <button
+                        class="icon"
+                        title="Edit"
+                        aria-label=format!("Edit {}", t.description)
+                        on:click=move |_| {
+                            editing.update(|e| *e = (e.as_ref() != Some(&open_id)).then(|| open_id.clone()))
+                        }
+                    >
+                        <svg viewBox="0 0 20 20" aria-hidden="true">
+                            <path d="M4 16l.7-3.3L13.4 4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
+                        </svg>
                     </button>
                 </td>
             </tr>
@@ -137,9 +164,14 @@ pub fn TransactionsPage() -> impl IntoView {
                 (editing.get().as_ref() == Some(&id))
                     .then(|| {
                         view! {
-                            <tr>
+                            <tr class="editing">
                                 <td colspan="7">
-                                    <Edit t=form.clone() choices=known() refresh cancel=move || editing.set(None) />
+                                    <Edit
+                                        t=current.get_untracked()
+                                        choices=known()
+                                        refresh
+                                        cancel=move || editing.set(None)
+                                    />
                                 </td>
                             </tr>
                         }
@@ -147,11 +179,55 @@ pub fn TransactionsPage() -> impl IntoView {
             }}
         }
     };
+    // Each day's transactions under a heading. The server sorts by date, so a day is one run.
+    let days = move |transactions: Vec<Transaction>| {
+        transactions
+            .chunk_by(|a, b| a.date == b.date)
+            .map(|day| {
+                let date = &day[0].date;
+                view! {
+                    <tbody>
+                        <tr class="day">
+                            <th colspan="7" scope="rowgroup">
+                                {when::day(date)}
+                                {when::relative(date).map(|r| view! { <span>{r}</span> })}
+                            </th>
+                        </tr>
+                        {day.iter().cloned().map(row).collect_view()}
+                    </tbody>
+                }
+            })
+            .collect_view()
+    };
 
     view! {
+        <Nav />
         <main class="page">
-            <Nav />
-            <h1>"Transactions"</h1>
+            <div class="head">
+                <h1>"Transactions"</h1>
+                {move || {
+                    list.get()
+                        .and_then(Result::ok)
+                        .map(|found| {
+                            view! {
+                                <dl class="summary">
+                                    <div>
+                                        <dt>"Transactions"</dt>
+                                        <dd>{count(found.count)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Money in"</dt>
+                                        <dd><Amount cents=found.in_cents /></dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Money out"</dt>
+                                        <dd><Amount cents=found.out_cents /></dd>
+                                    </div>
+                                </dl>
+                            }
+                        })
+                }}
+            </div>
             {move || {
                 duplicates
                     .get()
@@ -163,8 +239,8 @@ pub fn TransactionsPage() -> impl IntoView {
                 let k = known();
                 let merchant = filter("merchant");
                 view! {
-                    <div class="bar">
-                        <form on:submit=|e| e.prevent_default()>
+                    <div class="bar filters">
+                        <form class="search" on:submit=|e| e.prevent_default()>
                             <input
                                 type="search"
                                 placeholder="Search"
@@ -200,9 +276,13 @@ pub fn TransactionsPage() -> impl IntoView {
                             .find(|m| m.id == merchant)
                             .map(|m| {
                                 view! {
-                                    <button class="quiet" on:click=move |_| go.run(("merchant", String::new()))>
+                                    <button
+                                        class="chip"
+                                        aria-label=format!("Stop showing only {}", m.name)
+                                        on:click=move |_| go.run(("merchant", String::new()))
+                                    >
                                         {m.name.clone()}
-                                        " ×"
+                                        <span aria-hidden="true">"×"</span>
                                     </button>
                                 }
                             })}
@@ -210,10 +290,10 @@ pub fn TransactionsPage() -> impl IntoView {
                 }
             }}
             {move || match list.get() {
-                None => view! { <p>"Loading…"</p> }.into_any(),
+                None => view! { <p class="empty">"Loading…"</p> }.into_any(),
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(found)) if found.count == 0 => {
-                    view! { <p>"No transactions. " <a href="/accounts">"Import some"</a></p> }.into_any()
+                    view! { <p class="empty">"No transactions. " <a href="/accounts">"Import some"</a></p> }.into_any()
                 }
                 Some(Ok(found)) => {
                     let offset: u64 = filter("offset").parse().unwrap_or(0);
@@ -221,29 +301,25 @@ pub fn TransactionsPage() -> impl IntoView {
                         format!("/transactions{}", with(&[("offset", &to.to_string())]))
                     };
                     view! {
-                        <p>
-                            {found.count} " transactions, " {money(-found.out_cents)} " out, "
-                            {money(found.in_cents)} " in"
-                        </p>
-                        <table>
+                        <table class="ledger">
                             <thead>
                                 <tr>
-                                    <th>"Date"</th>
-                                    <th>"Description"</th>
-                                    <th>"Account"</th>
-                                    <th>"Category"</th>
+                                    <th class="name">"Name"</th>
+                                    <th class="note">"Note"</th>
+                                    <th class="category">"Category"</th>
                                     <th>"Bucket"</th>
+                                    <th>"Account"</th>
                                     <th class="number">"Amount"</th>
-                                    <th></th>
+                                    <th class="tools"></th>
                                 </tr>
                             </thead>
-                            <tbody>{found.transactions.into_iter().map(row).collect_view()}</tbody>
+                            {days(found.transactions)}
                         </table>
-                        <div class="bar">
+                        <div class="bar pages">
                             {(offset > 0)
-                                .then(|| view! { <a href=page(offset.saturating_sub(PAGE))>"Newer"</a> })}
+                                .then(|| view! { <a class="button" href=page(offset.saturating_sub(PAGE))>"← Newer"</a> })}
                             {(offset + PAGE < found.count)
-                                .then(|| view! { <a href=page(offset + PAGE)>"Older"</a> })}
+                                .then(|| view! { <a class="button" href=page(offset + PAGE)>"Older →"</a> })}
                         </div>
                     }
                         .into_any()
@@ -265,7 +341,7 @@ fn Choose(
 ) -> impl IntoView {
     let none = none.map(|n| ("none".to_string(), n.to_string()));
     view! {
-        <select aria-label=label on:change=move |e| on_change(event_target_value(&e))>
+        <select aria-label=label class:chosen=!current.is_empty() on:change=move |e| on_change(event_target_value(&e))>
             <option value="">{label}</option>
             {none
                 .into_iter()
@@ -280,6 +356,81 @@ fn Choose(
                 })
                 .collect_view()}
         </select>
+    }
+}
+
+/// The note, which turns into a text field when clicked. Leaving the field saves it; Escape doesn't.
+#[component]
+fn Note(t: RwSignal<Transaction>) -> impl IntoView {
+    let note = move || t.with(|t| t.note.clone()).unwrap_or_default();
+    let editing = RwSignal::new(false);
+    let text = RwSignal::new(String::new());
+    let input = NodeRef::<leptos::html::Input>::new();
+    // Every time it opens: `NodeRef::on_load` only works once.
+    Effect::new(move || {
+        if let Some(field) = input.get() {
+            let _ = field.focus();
+        }
+    });
+    let save = Action::new_local(move |_: &()| async move {
+        let now = text.get_untracked().trim().to_string();
+        if now != untrack(note) {
+            let was = t.get_untracked();
+            let edits = Edits {
+                note: Some(now),
+                ..was.edits
+            };
+            t.set(api::put(&format!("/api/transactions/{}/edits", was.id), &edits).await?);
+        }
+        editing.set(false);
+        Ok::<_, String>(())
+    });
+    let open = move |_| {
+        text.set(untrack(note));
+        editing.set(true);
+    };
+    move || {
+        if !editing.get() {
+            let note = note();
+            let (class, shown) = if note.is_empty() {
+                ("add", "Add note".to_string())
+            } else {
+                ("", note)
+            };
+            return view! {
+                <button class=class title="Edit the note" on:click=open>
+                    {shown}
+                </button>
+            }
+            .into_any();
+        }
+        view! {
+            <input
+                node_ref=input
+                aria-label="Note"
+                placeholder="Add note"
+                bind:value=text
+                on:blur=move |_| {
+                    save.dispatch_local(());
+                }
+                on:keydown=move |e| {
+                    match e.key().as_str() {
+                        "Enter" => {
+                            if let Some(field) = input.get_untracked() {
+                                let _ = field.blur();
+                            }
+                        }
+                        "Escape" => {
+                            text.set(untrack(note));
+                            editing.set(false);
+                        }
+                        _ => {}
+                    }
+                }
+            />
+            {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+        }
+        .into_any()
     }
 }
 
@@ -380,7 +531,7 @@ fn Edit(
                 save.dispatch_local(false);
             }
         >
-            <label>"Description" <input bind:value=description /></label>
+            <label>"Name" <input bind:value=description /></label>
             <label>"Merchant" <input list="merchants" bind:value=merchant /></label>
             <datalist id="merchants">
                 {choices.merchants.iter().map(|m| view! { <option value=m.name.clone()></option> }).collect_view()}
@@ -407,7 +558,7 @@ fn Edit(
             </label>
             <label>"Note" <input bind:value=note /></label>
             <div class="bar">
-                <button>"Save"</button>
+                <button class="primary">"Save"</button>
                 {(t.edits != Edits::default())
                     .then(|| {
                         view! {
@@ -438,7 +589,7 @@ fn Edit(
                                 view! {
                                     <li>
                                         <small>
-                                            {source_name(&r.source).to_string()} ": " {r.date} " " {money(r.amount_cents)} " "
+                                            {source_name(&r.source).to_string()} " · " {when::short(&r.date)} " · " {money(r.amount_cents)} " · "
                                             {r.raw_description}
                                         </small>
                                         {several
@@ -488,8 +639,11 @@ fn Duplicates(
     let one = |t: &Transaction| {
         view! {
             <div>
-                {t.date.clone()} " " {t.description.clone()} " " {money(t.amount_cents)} " "
-                <small>{t.account.clone()}</small>
+                <Logo name=t.description.clone() merchant=t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone()) />
+                <span>
+                    {t.description.clone()} <small>{when::short(&t.date)} " · " {t.account.clone()}</small>
+                </span>
+                <Amount cents=t.amount_cents />
             </div>
         }
     };
@@ -506,7 +660,7 @@ fn Duplicates(
                         view! {
                             <li>
                                 <div>{one(&d.a)} {one(&d.b)}</div>
-                                <button on:click=move |_| {
+                                <button class="primary" on:click=move |_| {
                                     settle.dispatch_local((true, pair.clone()));
                                 }>"Same transaction"</button>
                                 <button

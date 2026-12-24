@@ -75,6 +75,8 @@ pub struct Label {
     pub name: String,
     /// The group a category is in. `None` for the others.
     pub folder: Option<String>,
+    /// A merchant with a logo, at `/api/labels/merchants/{id}/logo`.
+    pub logo: bool,
     pub transactions: u64,
     /// The sum of them; negative is money out.
     pub total_cents: i64,
@@ -113,6 +115,8 @@ pub struct Transaction {
     pub id: String,
     /// `YYYY-MM-DD`: when it was made, or when it posted if the source doesn't say.
     pub date: String,
+    /// When on that day, as `YYYY-MM-DDTHH:MM:SSZ`. `None` if no source says, as most don't.
+    pub time: Option<String>,
     /// Negative is money out.
     pub amount_cents: i64,
     pub pending: bool,
@@ -120,6 +124,8 @@ pub struct Transaction {
     pub note: Option<String>,
     pub account: String,
     pub merchant: Option<LabelRef>,
+    /// The merchant has a logo, at `/api/labels/merchants/{id}/logo`.
+    pub logo: bool,
     pub category: Option<LabelRef>,
     /// Plaid's category, when we have none of our own for it.
     pub plaid_category: Option<String>,

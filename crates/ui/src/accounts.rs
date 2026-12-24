@@ -1,7 +1,7 @@
 //! `/accounts`: the linked bank logins, linking another, and importing transactions. Plaid's page
 //! returns here.
 
-use crate::{Nav, api, source_name};
+use crate::{Logo, Nav, api, count, source_name, when};
 use finances_api::ledger::{Account, AssignAccount, Imported, UnassignedAccount};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use leptos::prelude::*;
@@ -64,9 +64,11 @@ pub fn Accounts() -> impl IntoView {
     };
 
     view! {
-        <main class="page">
-            <Nav />
-            <h1>"Accounts"</h1>
+        <Nav />
+        <main class="page narrow">
+            <div class="head">
+                <h1>"Accounts"</h1>
+            </div>
             {move || {
                 unassigned
                     .get()
@@ -77,20 +79,20 @@ pub fn Accounts() -> impl IntoView {
             {move || match accounts.get() {
                 None => view! { <p>"Loading…"</p> }.into_any(),
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
-                Some(Ok(all)) if all.is_empty() => view! { <p>"No accounts yet."</p> }.into_any(),
+                Some(Ok(all)) if all.is_empty() => view! { <p class="empty">"No accounts yet."</p> }.into_any(),
                 Some(Ok(all)) => {
                     view! {
-                        <ul class="accounts">
+                        <ul class="list">
                             {all
                                 .into_iter()
                                 .map(|a| {
                                     view! {
                                         <li>
+                                            <Logo name=a.institution.clone().unwrap_or_else(|| a.name.clone()) merchant=None />
                                             <a href=format!("/transactions?account={}", a.id)>
                                                 {full_name(&a.name, &a.institution, &a.mask)}
                                             </a>
-                                            " "
-                                            <small>{a.transactions} " transactions"</small>
+                                            <small>{count(a.transactions)} " transactions"</small>
                                         </li>
                                     }
                                 })
@@ -120,11 +122,12 @@ pub fn Accounts() -> impl IntoView {
                     view! {
                         {failed.map(|e| view! { <p role="alert">{e}</p> })}
                         {if items.is_empty() {
-                            view! { <p>"No bank linked yet."</p> }.into_any()
+                            view! { <p class="empty">"No bank linked yet."</p> }.into_any()
                         } else {
                             view! {
-                                <ul class="accounts">{items.into_iter().map(row).collect_view()}</ul>
+                                <ul class="list">{items.into_iter().map(row).collect_view()}</ul>
                                 <button
+                                    class="primary"
                                     disabled=move || import.pending().get()
                                     on:click=move |_| {
                                         import.dispatch_local(Import::Plaid);
@@ -186,11 +189,13 @@ fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) ->
 }
 
 fn row(item: LinkedItem) -> impl IntoView {
-    let since = item.linked_at.get(..10).unwrap_or_default().to_string();
+    let since = when::short(item.linked_at.get(..10).unwrap_or_default());
+    let bank = item.institution.unwrap_or_else(|| "Unnamed bank".into());
     view! {
         <li>
-            {item.institution.unwrap_or_else(|| "Unnamed bank".into())} " "
-            <small>"linked " {since}</small>
+            <Logo name=bank.clone() merchant=None />
+            <span>{bank}</span>
+            <small>"Linked " {since}</small>
         </li>
     }
 }
@@ -246,7 +251,7 @@ fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> 
                 "Choose the same account for one that's already here from another source, so its "
                 "transactions aren't counted twice. This can't be changed later."
             </p>
-            <ul class="accounts">
+            <ul class="list">
                 {waiting
                     .into_iter()
                     .zip(chosen)
@@ -278,6 +283,7 @@ fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> 
                     .collect_view()}
             </ul>
             <button
+                class="primary"
                 disabled=move || save.pending().get()
                 on:click=move |_| {
                     save.dispatch_local(());

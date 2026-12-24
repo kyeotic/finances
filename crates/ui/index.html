@@ -5,8 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>KyFy</title>
-    <!-- No icon yet; this keeps the browser from asking for /favicon.ico. -->
-    <link rel="icon" href="data:," />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6f9" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d131f" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/instrument-sans.woff2" />
+    <link data-trunk rel="copy-file" href="assets/icon.svg" />
+    <link data-trunk rel="copy-file" href="assets/instrument-sans.woff2" />
     <link data-trunk rel="css" href="style.css" />
     <link data-trunk rel="rust" data-wasm-opt="z" />
   </head>

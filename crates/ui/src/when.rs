@@ -1,0 +1,93 @@
+//! Days and times for people. A day is the date the bank gave, and is never converted between time
+//! zones; only a time is, to the browser's.
+
+use js_sys::Date;
+
+const DAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// `YYYY-MM-DD` as a local day.
+fn local(date: &str) -> Option<Date> {
+    let mut parts = date.splitn(3, '-').map(|p| p.parse::<i32>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    Some(Date::new_with_year_month_day(year as u32, month - 1, day))
+}
+
+/// The day of `d` where the browser is.
+fn ymd(d: &Date) -> (u32, u32, u32) {
+    (d.get_full_year(), d.get_month(), d.get_date())
+}
+
+/// `2026-03-02` as `Monday, March 2`, with the year unless it's this one.
+pub fn day(date: &str) -> String {
+    let Some(d) = local(date) else {
+        return date.into();
+    };
+    let (year, month, day) = ymd(&d);
+    let weekday = DAYS[d.get_day() as usize];
+    let month = MONTHS[month as usize];
+    if year == Date::new_0().get_full_year() {
+        format!("{weekday}, {month} {day}")
+    } else {
+        format!("{weekday}, {month} {day}, {year}")
+    }
+}
+
+/// `Today` or `Yesterday`, if it's one of them.
+pub fn relative(date: &str) -> Option<&'static str> {
+    let d = ymd(&local(date)?);
+    let now = Date::new_0();
+    if d == ymd(&now) {
+        return Some("Today");
+    }
+    now.set_date(now.get_date() - 1);
+    (d == ymd(&now)).then_some("Yesterday")
+}
+
+/// `2026-03-02` as `Mar 2, 2026`.
+pub fn short(date: &str) -> String {
+    let Some(d) = local(date) else {
+        return date.into();
+    };
+    let (year, month, day) = ymd(&d);
+    format!("{} {day}, {year}", &MONTHS[month as usize][..3])
+}
+
+/// A UTC time as `7:41 PM` where the browser is. `None` if it isn't on `date` there, which would put
+/// it under the wrong day, or is midnight sharp, which is how some banks say they don't know.
+pub fn clock(time: &str, date: &str) -> Option<String> {
+    let at = Date::new(&time.into());
+    if ymd(&at) != ymd(&local(date)?) {
+        return None;
+    }
+    let (h, m) = (at.get_hours(), at.get_minutes());
+    if (h, m, at.get_seconds()) == (0, 0, 0) {
+        return None;
+    }
+    let hour = if h % 12 == 0 { 12 } else { h % 12 };
+    Some(format!(
+        "{hour}:{m:02} {}",
+        if h < 12 { "AM" } else { "PM" }
+    ))
+}

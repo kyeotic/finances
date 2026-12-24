@@ -958,6 +958,7 @@ dependencies = [
  "console_error_panic_hook",
  "finances-api",
  "gloo-net",
+ "js-sys",
  "leptos",
  "leptos_router",
  "serde",
