@@ -36,16 +36,16 @@ when they last chose one, in this picker or under **Edit**. Imports and other ed
 ## Exempt from analysis
 
 A checkbox, under **Edit** and in the category picker, sets `transactions.exempt`, off by default.
-Reports are to leave these transactions out; nothing reads it yet, and the totals on the pages still
-count them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
+[Reports](#reports) leave these transactions out, and the totals on the other pages still count
+them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
 it.
 
 ## Internal transfers
 
 Money moved between two of the user's accounts is neither spending nor income, and neither is paying
 off a credit card. A transaction is a transfer if `COALESCE(user_transfer, transfer)` (`TRANSFER` in
-`store/ledger.rs`). Reports are to leave transfers out, also for one account alone. The totals on
-`/transactions` count them unless its filter says **No transfers**.
+`store/ledger.rs`). [Reports](#reports) leave transfers out. The totals on `/transactions` count them
+unless its filter says **No transfers**.
 
 `find_transfers` fills `transfer`, and `transfer_with` with the other side if it finds one. It runs
 after every import and at startup, so a change to the rules in `crates/server/src/transfers.rs` reaches
@@ -71,6 +71,16 @@ what was found.
 
 A transfer whose other account isn't in KyFy is one-sided (`transfer_with` is null). The purchases on a
 card that isn't in KyFy are then in no report, and neither is income that went to such an account first.
+
+## Reports
+
+`GET /api/reports/flow` sums up a period by category, for the diagram on `/reports`. Like any report to
+come, it counts only what `counted` in `store/ledger.rs` lets through: nothing exempt, and no internal
+transfers. `GET /api/transactions?counted=true` lists the same ones, so a sum and its list always agree.
+
+A category is one sum, which its refunds reduce. If they are more than its purchases, it counts as money
+in. Without a category, money in and money out are summed apart. A transaction is in the month of its
+day, pending or not.
 
 ## Logos
 

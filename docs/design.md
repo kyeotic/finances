@@ -8,6 +8,7 @@ applies everywhere. Each area has a page of its own: read one only when you chan
 | [`design/transactions.md`](design/transactions.md) | the transaction list, its day groups, names, notes and logos, or the edit form |
 | [`design/categories.md`](design/categories.md) | the category picker, folder colors or recent categories |
 | [`design/transfers.md`](design/transfers.md) | how internal transfers are shown, marked or filtered |
+| [`design/reports.md`](design/reports.md) | a report, or the list of transactions it opens |
 
 Each section starts with what kyeotic asked for. The rest was chosen while building it, and is easier to
 change. A new area gets its own page in `docs/design/` and a row here.
@@ -30,7 +31,7 @@ kyeotic asked for amounts in green when money comes in and red when it leaves th
 - Everything else is navy ink on cool, pale paper, with marigold as the only accent, for things such as
   the current page, focus, checkboxes and "Edited". Why marigold and not another color wasn't recorded.
 - Pale tints tell merchants and category folders apart. They are weak enough not to compete with the
-  amounts.
+  amounts. A diagram has them a little stronger, as there they are the picture.
 - An amount also has a plus or minus sign, so it reads without color.
 - Light or dark follows the system. The colors are variables at the top of `crates/ui/style.css`, and
   a new page should use those.

@@ -5,8 +5,8 @@ use super::{Database, NOW, Res, StoreError};
 use crate::matching::{self, Entry};
 use crate::transfers::{self, Clue};
 use finances_api::ledger::{
-    Account, AssignAccount, Duplicate, Edits, Imported, Label, LabelKind, LabelName, LabelRef,
-    Report, Transaction, Transactions, UnassignedAccount,
+    Account, AssignAccount, Duplicate, Edits, Flow, Imported, Label, LabelKind, LabelName,
+    LabelRef, MoneyFlow, Report, Transaction, Transactions, UnassignedAccount,
 };
 use finances_sql::{Row, Sql, SqlValue, Stmt, params};
 use std::collections::{HashMap, HashSet};
@@ -78,7 +78,7 @@ pub struct Delivery<'a> {
     pub cursor: Option<(&'a str, &'a str)>,
 }
 
-/// What `GET /api/transactions` filters on. The ids may be `none`, and `transfer` is `none` or `only`.
+/// What `GET /api/transactions` filters on and sorts by ([`Transactions`] has the values).
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct Filter {
     pub merchant: Option<String>,
@@ -87,6 +87,12 @@ pub struct Filter {
     pub account: Option<String>,
     pub transfer: Option<String>,
     pub q: Option<String>,
+    #[serde(default)]
+    pub counted: bool,
+    #[serde(default)]
+    pub period: String,
+    pub flow: Option<String>,
+    pub sort: Option<String>,
     #[serde(default)]
     pub offset: u64,
 }
@@ -129,6 +135,14 @@ const LEDGER: &str = "\
 /// Whether a transaction of [`LEDGER`] is an internal transfer. The user's word wins.
 const TRANSFER: &str = "COALESCE(t.user_transfer, t.transfer)";
 
+/// Whether a transaction of [`LEDGER`] counts in reports.
+fn counted() -> String {
+    format!("NOT t.exempt AND NOT {TRANSFER}")
+}
+
+/// Whether a transaction is in a period, `YYYY` or `YYYY-MM`. Every one is in the empty period.
+const IN_PERIOD: &str = "instr(t.date, ?) = 1";
+
 /// A logo belongs to what its source calls the merchant, so it follows the merchant here to every
 /// transaction, whoever reported it. The user is `?1`.
 const LOGOS: &str = "\
@@ -152,13 +166,15 @@ fn columns() -> String {
     )
 }
 
+/// The label whose id is in column `i` and its name in the next, if there is one.
+fn label(r: &Row, i: usize) -> Res<Option<LabelRef>> {
+    Ok(match (r.opt_str(i)?, r.opt_str(i + 1)?) {
+        (Some(id), Some(name)) => Some(LabelRef { id, name }),
+        _ => None,
+    })
+}
+
 fn transaction(r: &Row) -> Res<Transaction> {
-    let label = |i| -> Res<Option<LabelRef>> {
-        Ok(match (r.opt_str(i)?, r.opt_str(i + 1)?) {
-            (Some(id), Some(name)) => Some(LabelRef { id, name }),
-            _ => None,
-        })
-    };
     Ok(Transaction {
         id: r.str(0)?,
         date: r.str(1)?,
@@ -167,9 +183,9 @@ fn transaction(r: &Row) -> Res<Transaction> {
         description: r.str(4)?,
         note: r.opt_str(5)?.filter(|n| !n.is_empty()),
         account: r.str(6)?,
-        merchant: label(7)?,
-        category: label(9)?,
-        bucket: label(11)?,
+        merchant: label(r, 7)?,
+        category: label(r, 9)?,
+        bucket: label(r, 11)?,
         plaid_category: r.opt_str(13)?,
         edits: Edits {
             description: r.opt_str(14)?,
@@ -828,9 +844,11 @@ impl Database {
             match value.as_deref() {
                 None | Some("") => {}
                 Some("none") => conditions.push_str(&format!(" AND {column} IS NULL")),
-                Some(id) => {
-                    conditions.push_str(&format!(" AND {column} = ?"));
-                    p.push(id.into());
+                Some(ids) => {
+                    let ids: Vec<_> = ids.split(',').collect();
+                    let marks = vec!["?"; ids.len()].join(", ");
+                    conditions.push_str(&format!(" AND {column} IN ({marks})"));
+                    p.extend(ids.into_iter().map(SqlValue::from));
                 }
             }
         }
@@ -839,6 +857,22 @@ impl Database {
             Some("only") => conditions.push_str(&format!(" AND {TRANSFER}")),
             _ => {}
         }
+        if filter.counted {
+            conditions.push_str(&format!(" AND {}", counted()));
+        }
+        if !filter.period.is_empty() {
+            conditions.push_str(&format!(" AND {IN_PERIOD}"));
+            p.push(filter.period.as_str().into());
+        }
+        match filter.flow.as_deref() {
+            Some("in") => conditions.push_str(" AND t.amount_cents > 0"),
+            Some("out") => conditions.push_str(" AND t.amount_cents < 0"),
+            _ => {}
+        }
+        let largest = match filter.sort.as_deref() {
+            Some("amount") => "ABS(t.amount_cents) DESC, ",
+            _ => "",
+        };
         if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
             conditions.push_str(
                 " AND (instr(lower(COALESCE(t.user_description, m.name, t.description)), lower(?)) \
@@ -862,7 +896,7 @@ impl Database {
             .db
             .query(Stmt::new(
                 format!(
-                    "SELECT {} {LEDGER}{conditions} ORDER BY t.date DESC, t.time DESC, t.id DESC LIMIT ? OFFSET ?",
+                    "SELECT {} {LEDGER}{conditions} ORDER BY {largest}t.date DESC, t.time DESC, t.id DESC LIMIT ? OFFSET ?",
                     columns()
                 ),
                 p,
@@ -877,6 +911,40 @@ impl Database {
             in_cents: sums.i64(1)?,
             out_cents: sums.i64(2)?,
         })
+    }
+
+    /// Where the money of a period came from and went, by category.
+    pub async fn money_flow(&self, user_id: &str, sandbox: bool, period: &str) -> Res<MoneyFlow> {
+        let flows = self
+            .db
+            .query(Stmt::new(
+                format!(
+                    "SELECT c.id, c.name, c.folder, SUM(t.amount_cents) {LEDGER} AND {} AND {IN_PERIOD} \
+                     GROUP BY c.id, c.id IS NULL AND t.amount_cents > 0 \
+                     HAVING SUM(t.amount_cents) <> 0 ORDER BY ABS(SUM(t.amount_cents)) DESC, c.id",
+                    counted()
+                ),
+                params![user_id, sandbox, period],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok(Flow {
+                    category: label(r, 0)?,
+                    folder: r.opt_str(2)?,
+                    cents: r.i64(3)?,
+                })
+            })
+            .collect::<Res<_>>()?;
+        let since = self
+            .q1(Stmt::new(
+                format!("SELECT MIN(t.date) {LEDGER}"),
+                params![user_id, sandbox],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?
+            .opt_str(0)?;
+        Ok(MoneyFlow { flows, since })
     }
 
     async fn transaction(&self, user_id: &str, id: &str) -> Res<Transaction> {
@@ -1684,6 +1752,96 @@ mod tests {
         say("TRANSFER 1", None).await;
         say("CHECK 5", None).await;
         assert_eq!(transfers().await, found, "without them, ours");
+    }
+
+    #[tokio::test]
+    async fn a_report_nets_each_category_and_its_list_adds_up() {
+        let (db, user) = setup().await;
+        let row = |id: &str, date, cents, category| {
+            beacon(report(id, date, cents, id), id, category, "Fun")
+        };
+        let rows = vec![
+            row("before", "2026-02-28", -9_000, "Lunch"),
+            row("lunch", "2026-03-01", -3_000, "Lunch"),
+            row("dinner", "2026-03-31", -5_000, "Lunch"),
+            row("refund", "2026-03-15", 1_000, "Lunch"),
+            row("small", "2026-03-04", -200, "Hotel"),
+            row("cancelled", "2026-03-05", 4_200, "Hotel"),
+            row("bought", "2026-03-06", -700, "Shoes"),
+            row("returned", "2026-03-07", 700, "Shoes"),
+            row("snack", "2026-03-08", -400, "Snacks"),
+            row("exempt", "2026-03-09", -77_000, "Lunch"),
+            row("TO SAVINGS 1", "2026-03-10", -88_000, "Lunch"),
+            report("unfiled", "2026-03-11", -600, "UNFILED"),
+            report("unfiled too", "2026-03-12", 250, "UNFILED TOO"),
+        ];
+        db.take_in(&user, delivery(BEACON, rows)).await.unwrap();
+        let exempt = all(&db, &user).await;
+        let exempt = exempt.iter().find(|t| t.description == "exempt").unwrap();
+        let edits = Edits {
+            exempt: true,
+            ..Default::default()
+        };
+        db.edit_transaction(&user, &exempt.id, &edits)
+            .await
+            .unwrap();
+
+        let march = db.money_flow(&user, false, "2026-03").await.unwrap();
+        assert_eq!(march.since.as_deref(), Some("2026-02-28"));
+        let flows: Vec<_> = march
+            .flows
+            .iter()
+            .map(|f| (name(&f.category), f.cents))
+            .collect();
+        assert_eq!(
+            flows,
+            [
+                (Some("Lunch"), -7_000),
+                (Some("Hotel"), 4_000),
+                (None, -600),
+                (Some("Snacks"), -400),
+                (None, 250),
+            ]
+        );
+        let sum = async |period| {
+            let report = db.money_flow(&user, false, period).await.unwrap();
+            report.flows.iter().map(|f| f.cents).sum::<i64>()
+        };
+        assert_eq!(sum("2026-03").await, -3_750);
+        assert_eq!(sum("2026").await, -12_750);
+        assert_eq!(sum("").await, -12_750);
+        assert_eq!(sum("2025").await, 0);
+
+        // The transactions behind two categories, and behind what has none.
+        let id = |i: usize| march.flows[i].category.clone().unwrap().id;
+        let filter = |category: &str| Filter {
+            category: Some(category.into()),
+            counted: true,
+            period: "2026-03".into(),
+            sort: Some("amount".into()),
+            ..Default::default()
+        };
+        let names = |t: &Transactions| -> Vec<_> {
+            t.transactions
+                .iter()
+                .map(|t| t.description.clone())
+                .collect()
+        };
+        let two = filter(&format!("{},{}", id(0), id(3)));
+        let two = db.transactions(&user, false, &two).await.unwrap();
+        assert_eq!(names(&two), ["dinner", "lunch", "refund", "snack"]);
+        assert_eq!(two.in_cents + two.out_cents, -7_400);
+        let none = Filter {
+            flow: Some("out".into()),
+            ..filter("none")
+        };
+        let none = db.transactions(&user, false, &none).await.unwrap();
+        assert_eq!(names(&none), ["UNFILED"]);
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        let theirs = db.money_flow(&other, false, "").await.unwrap();
+        assert!(theirs.flows.is_empty() && theirs.since.is_none());
     }
 
     #[tokio::test]

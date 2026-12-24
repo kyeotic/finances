@@ -1,0 +1,66 @@
+# Design: reports
+
+Part of KyFy's [design](../design.md). What a report counts is in
+[`transactions.md`](../transactions.md#reports).
+
+## Money flow
+
+kyeotic asked for this one, the first report at `/reports`:
+
+- A Sankey diagram. Money comes in from the left, joins into a total, and splits into the categories on
+  the right, with subcategories as parts of them.
+- One can choose the period: a month, the year to date, an old year or all time. It starts with the
+  current month.
+- Categories can be hidden.
+- A click on a category lists its transactions, the latest or the largest first. The list
+  is the one on `/transactions`, so that editing works the same.
+
+He calls the folders categories, and what is in them subcategories.
+
+Chosen while building it:
+
+### The diagram
+
+- What came in and what went out are never equal. The difference is **Left over**, on the right, or
+  **Shortfall**, on the left. It doesn't say "savings", as KyFy doesn't know where the money went or came
+  from. It's gray, because it isn't a category, and it can't be opened.
+- A category is on one side, with its sum. A refund therefore makes its category smaller, and a category
+  with more refunds than purchases is on the left. The line under the diagram says so, because "Money in"
+  and "Money out" differ from those on `/transactions`, which add up each side.
+- Transactions without a category are **No category**, in gray, on both sides. A missing paycheck and a
+  missing purchase have nothing to do with each other, so they aren't one sum.
+- The left side has no folders: there are only a few categories on it.
+- The largest folders are on top, and the largest categories in each. A strip's height is its amount, but
+  every category has at least a line of text. A usual month is about a screen
+  and a half, and all time is over two. The small ones are at the bottom, not merged into "Other", which
+  would hide what he may want to open.
+- Amounts are in whole dollars. The exact ones are in the tooltip, the list and the totals above.
+- The colors are those of the [category folders](categories.md#folder-colors).
+
+### On a phone
+
+The diagram keeps its direction, and gets narrow. A folder's name is a line above its categories, as
+there is no room between the columns. Long names are cut off; the list has them in full.
+
+### Periods
+
+One menu has them all, and the arrows beside it go to the month or year before or after. "Year to date" is
+the current year.
+
+### Hiding
+
+- With a mouse, a crossed-out eye beside a name hides it. On a phone, the button is in its list.
+- What is hidden counts nowhere, also not in the totals. It stays above the diagram with its amount, so
+  that a total that looks wrong explains itself. A click there shows it again.
+- The period, what is hidden and the open list are in the page's address. Back and a reload keep them, but
+  the link in the menu starts over. To leave something out for good, there is "Exempt from analysis".
+
+### The list
+
+It's a dialog over the diagram, and on a phone a sheet, because the diagram can be longer than the screen
+and a list below it would be out of sight. By amount, there are no days to group by, so each row has its
+date.
+
+A transaction that gets another category, or becomes exempt or a transfer, leaves the list at once if it no
+longer belongs there. The diagram behind it changes too. On `/transactions` such a row still stays until
+the list is loaded again.

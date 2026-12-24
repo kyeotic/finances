@@ -94,6 +94,11 @@ impl Known {
             .unwrap_or_default()
     }
 
+    /// Each category's, by its id.
+    pub fn hues(self) -> Memo<HashMap<String, u32>> {
+        self.hues
+    }
+
     pub fn choices(self) -> Choices {
         Choices {
             categories: self.categories(),
@@ -124,6 +129,12 @@ pub fn Ledger(
     refresh: impl Fn() + Copy + Send + Sync + 'static,
     /// The category picker closed: what the transaction was before, and is now.
     picked: impl Fn(&Transaction, &Transaction) + Copy + Send + 'static,
+    /// The largest amounts come first, instead of the latest days. Then each row has its date.
+    #[prop(optional, into)]
+    by_amount: Signal<bool>,
+    /// The list is in a dialog, so going to another page of it leaves the page under it where it is.
+    #[prop(optional)]
+    in_dialog: bool,
     /// What an empty list says.
     #[prop(into)]
     empty: ViewFn,
@@ -149,6 +160,7 @@ pub fn Ledger(
         let details = move || {
             let t = current.get();
             let details: Vec<_> = [
+                by_amount.get_untracked().then(|| when::short(&t.date)),
                 t.time.as_ref().and_then(|time| when::clock(time, &t.date)),
                 t.pending.then(|| "Pending".into()),
                 transfer_text(&t),
@@ -286,6 +298,10 @@ pub fn Ledger(
     };
     // Each day's transactions under a heading. The server sorts by date, so a day is one run.
     let days = move |transactions: Vec<Transaction>| {
+        if by_amount.get_untracked() {
+            let rows = transactions.into_iter().map(row).collect_view();
+            return view! { <tbody>{rows}</tbody> }.into_any();
+        }
         transactions
             .chunk_by(|a, b| a.date == b.date)
             .map(|day| {
@@ -303,6 +319,7 @@ pub fn Ledger(
                 }
             })
             .collect_view()
+            .into_any()
     };
 
     move || match list.get() {
@@ -312,7 +329,13 @@ pub fn Ledger(
             view! { <p class="empty">{empty.run()}</p> }.into_any()
         }
         Some(Ok(found)) => {
-            let offset = offset.get();
+            let offset = offset.get_untracked();
+            let noscroll = in_dialog.then_some("");
+            let (back, on) = if by_amount.get_untracked() {
+                ("← Larger", "Smaller →")
+            } else {
+                ("← Newer", "Older →")
+            };
             view! {
                 <table class="ledger">
                     <thead>
@@ -330,9 +353,9 @@ pub fn Ledger(
                 </table>
                 <div class="bar pages">
                     {(offset > 0)
-                        .then(|| view! { <a class="button" href=page(offset.saturating_sub(PAGE))>"← Newer"</a> })}
+                        .then(|| view! { <a class="button" data-noscroll=noscroll href=untrack(|| page(offset.saturating_sub(PAGE)))>{back}</a> })}
                     {(offset + PAGE < found.count)
-                        .then(|| view! { <a class="button" href=page(offset + PAGE)>"Older →"</a> })}
+                        .then(|| view! { <a class="button" data-noscroll=noscroll href=untrack(|| page(offset + PAGE))>{on}</a> })}
                 </div>
             }
             .into_any()
@@ -598,6 +621,8 @@ fn Note(t: RwSignal<Transaction>) -> impl IntoView {
                             }
                         }
                         "Escape" => {
+                            // In a dialog, it would close that too.
+                            e.prevent_default();
                             text.set(untrack(note));
                             editing.set(false);
                         }

@@ -54,6 +54,21 @@ pub fn day(date: &str) -> String {
     }
 }
 
+/// Where the browser is, as `YYYY-MM`.
+pub fn this_month() -> String {
+    let (year, month, _) = ymd(&Date::new_0());
+    format!("{year}-{:02}", month + 1)
+}
+
+/// `2026-03` as `March 2026`.
+pub fn month(month: &str) -> String {
+    let Some(d) = local(&format!("{month}-01")) else {
+        return month.into();
+    };
+    let (year, month, _) = ymd(&d);
+    format!("{} {year}", MONTHS[month as usize])
+}
+
 /// `Today` or `Yesterday`, if it's one of them.
 pub fn relative(date: &str) -> Option<&'static str> {
     let d = ymd(&local(date)?);

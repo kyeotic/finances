@@ -31,7 +31,7 @@ just dev     # http://127.0.0.1:18080, local database, no login
 
 | Path | What |
 |---|---|
-| `crates/ui` | the UI (Leptos, client-side rendered, built by trunk); its colors and font are set at the top of `style.css`, and [`docs/design.md`](docs/design.md) has the reasons for how it looks and works |
+| `crates/ui` | the UI (Leptos, client-side rendered, built by trunk): a file per page, and `ledger.rs`, the list of transactions they share; its colors and font are set at the top of `style.css`, and [`docs/design.md`](docs/design.md) has the reasons for how it looks and works |
 | `crates/server` | the server: `http.rs` (routes), `auth.rs` (login), `store.rs` (database) |
 | `crates/server/src/plaid.rs` | linking banks through Plaid ([`docs/plaid.md`](docs/plaid.md)) |
 | `crates/server/src/store/ledger.rs` | transactions from every source ([`docs/transactions.md`](docs/transactions.md)) |

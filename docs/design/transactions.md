@@ -3,6 +3,9 @@
 Part of KyFy's [design](../design.md). How the data works is in
 [`docs/transactions.md`](../transactions.md).
 
+kyeotic asked for the list in a [report](reports.md) to be the same one, so that editing works
+identically. Both are `Ledger` in `crates/ui/src/ledger.rs`: what changes there changes in both.
+
 ## Grouped by day
 
 kyeotic asked for a header for each day, with only the time on the transactions under it: local time
@@ -34,7 +37,7 @@ kyeotic asked for "Edited" to go from the list, and was fine with it in the edit
 that he changed says "Edited" next to its name.
 
 Under the name, a row shows only its time, "Pending", what kind of transfer it is, and "Exempt". The
-last two weren't requested. They are there because they are to change what reports count.
+last two weren't requested. They are there because they change what reports count.
 
 ## On a phone
 

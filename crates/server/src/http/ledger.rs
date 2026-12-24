@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Imported, Label, LabelKind, LabelName, LabelRef,
-    Pair, Report, Transaction, Transactions, UnassignedAccount,
+    MoneyFlow, Pair, Report, Transaction, Transactions, UnassignedAccount,
 };
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -42,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route("/transactions/{id}/edits", put(edit))
         .route("/transactions/{id}/reports", get(reports))
         .route("/reports/{id}/separate", post(separate))
+        .route("/reports/flow", get(money_flow))
         .route("/duplicates", get(duplicates))
         .route("/duplicates/merge", post(merge))
         .route("/duplicates/dismiss", post(dismiss))
@@ -160,6 +161,22 @@ async fn transactions(
 ) -> Answer<Transactions> {
     Ok(Json(
         s.db.transactions(&me.uid, sandbox(&s), &filter).await?,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct Period {
+    #[serde(default)]
+    period: String,
+}
+
+async fn money_flow(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Query(q): Query<Period>,
+) -> Answer<MoneyFlow> {
+    Ok(Json(
+        s.db.money_flow(&me.uid, sandbox(&s), &q.period).await?,
     ))
 }
 

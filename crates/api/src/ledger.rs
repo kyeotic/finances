@@ -143,9 +143,11 @@ pub struct Transaction {
     pub edits: Edits,
 }
 
-/// `GET /api/transactions`, newest first. The query's `merchant`, `category`, `bucket` and
-/// `account` take an id (`none` for transactions without a merchant, category or bucket), `transfer`
-/// takes `none` or `only`, `q` searches, and `offset` pages.
+/// `GET /api/transactions`, newest first, or with the largest amounts first if `sort` is `amount`. The
+/// query's `merchant`, `category`, `bucket` and `account` take an id, or several with commas in
+/// between (`none` for transactions without a merchant, category or bucket), `transfer` takes `none`
+/// or `only`, `q` searches, and `offset` pages. For the transactions behind a [`Flow`], `counted=true`
+/// leaves out what reports leave out, `period` is the report's, and `flow` takes `in` or `out`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transactions {
     pub transactions: Vec<Transaction>,
@@ -153,6 +155,26 @@ pub struct Transactions {
     pub count: u64,
     pub in_cents: i64,
     pub out_cents: i64,
+}
+
+/// What came in or went out in one category. Transactions without a category are two of these: what
+/// came in, and what went out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Flow {
+    pub category: Option<LabelRef>,
+    pub folder: Option<String>,
+    /// The sum, never zero; negative is money out. A refund counts against its category.
+    pub cents: i64,
+}
+
+/// `GET /api/reports/flow`: the transactions of the query's `period` by category, largest first,
+/// without those that are exempt from analysis or internal transfers. `period` is `YYYY` or
+/// `YYYY-MM`; without it, it's all of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoneyFlow {
+    pub flows: Vec<Flow>,
+    /// The date of the user's first transaction, in any period. `None` if they have none.
+    pub since: Option<String>,
 }
 
 /// What one source said about a transaction. `GET /api/transactions/{id}/reports` lists them.
