@@ -10,7 +10,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::{get, post};
-use myapp_api as api;
+use finances_api as api;
 use serde::Deserialize;
 use std::path::PathBuf;
 use tower_http::services::{ServeDir, ServeFile};
@@ -441,9 +441,9 @@ mod tests {
             issuer: "https://id.example.test".into(),
             client_id: "client".into(),
             client_secret: None,
-            public_url: "https://myapp.example.test".into(),
+            public_url: "https://finances.example.test".into(),
             allowed_emails: vec!["me@x.test".into()],
-            session_key: myapp_crypto::Key::from_bytes(&[9; 32]),
+            session_key: finances_crypto::Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
             access_aud: "aud".into(),
         })

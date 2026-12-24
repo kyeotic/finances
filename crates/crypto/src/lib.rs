@@ -48,7 +48,7 @@ impl std::fmt::Debug for Key {
 impl Key {
     pub fn from_bytes(bytes: &[u8; KEY_LEN]) -> Key {
         let digest = Sha256::new()
-            .chain_update(b"myapp-crypto key id v1\0")
+            .chain_update(b"finances-crypto key id v1\0")
             .chain_update(bytes)
             .finalize();
         Key {
@@ -57,7 +57,7 @@ impl Key {
         }
     }
 
-    /// The format `myapp secrets init` writes: 64 hex characters.
+    /// The format `finances secrets init` writes: 64 hex characters.
     pub fn from_hex(s: &str) -> Result<Key, CryptoError> {
         let bytes = unhex(s.trim()).ok_or(CryptoError::BadKey)?;
         let bytes: [u8; KEY_LEN] = bytes.try_into().map_err(|_| CryptoError::BadKey)?;

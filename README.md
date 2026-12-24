@@ -1,35 +1,12 @@
-# myapp
+# KyFy
 
-<!-- template:start -->
-A template for self-hosted Rust web apps: one server binary that serves a JSON API and a Leptos UI,
-keeps its state in one SQLite file, and runs as a Docker Compose stack in a homelab behind a
-Cloudflare tunnel.
+A self-hosted personal finance app: one Rust server binary that serves a JSON API and a Leptos UI,
+keeps its state in one SQLite file, and runs as a Docker Compose stack in the homelab behind a
+Cloudflare tunnel, at `https://finance.kye.dev`.
 
-## Using the template
-
-1. Create a repository from it (**Use this template** on GitHub) and clone it.
-2. Rename it: `just init NAME [INTERNAL_PORT]`. `NAME` becomes the crate prefix, binary, image,
-   database, Terraform state key and subdomain. `INTERNAL_PORT` is the host port of the internal
-   API (default 8082); every app on the same Docker host needs its own.
-3. Create a Bitwarden secret for the app and put its id in `.vault-sync.toml`. The template's id is
-   a placeholder that vault-sync can't use, so nothing reaches another app's secret.
-4. Check the homelab settings below, then review `git diff`, run `just check` and commit.
-5. Build your app, and deploy it by following [`docs/deployment.md`](docs/deployment.md).
-
-These defaults are for one particular homelab. If yours differs, change them:
-
-| What | Default | Where |
-|---|---|---|
-| Domain | `kye.dev` | `infra/vars.tf` (and the comment in `infra/compose.yaml`) |
-| Cloudflare Zero Trust team | `kyeotek.cloudflareaccess.com` | `infra/vars.tf` |
-| Login (Auth0 domain and application, Access's identity provider) | the shared application behind `kyeotek-auth0.kye.dev` | `infra/vars.tf` |
-| Terraform state bucket | `terraform-remote-902498034412` | `infra/main.tf` |
-| AWS region | `us-west-2` | `infra/main.tf`, and for Litestream `infra/litestream.tf`, `infra/compose.yaml`, `deploy/litestream.yml` |
-| Docker registry | `docker.local.kye.dev` | `justfile`, `infra/compose.yaml`, `infra/preflight` |
-| Docker host (internal API) | `192.168.0.20` | `scripts/api` |
-| Data directory on the host | `/mnt/app_config/NAME` | `infra/compose.yaml`, `scripts/prod-sync`, `scripts/prod-backup` |
-
-<!-- template:end -->
+KyFy is the product name, for anything people read. Identifiers (crates, binary, image, database,
+Terraform state key, paths on the host) use the repo's name, `finances`. The address is the singular
+`finance`.
 
 ## Getting started
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # Trunk post_build hook: give wasm-bindgen's snippets (`js/*.js`, in
-# `snippets/myapp-ui-<crate id>/`) a path that changes with their contents. Trunk names the main
+# `snippets/finances-ui-<crate id>/`) a path that changes with their contents. Trunk names the main
 # .js and .wasm by the wasm's hash but keeps the snippet path for good, and index.html pins each
 # file by SHA-384: a stale copy of a snippet (any cache's) next to a new index.html failed the
 # integrity check, so the app never started (a blank page, black in dark mode).

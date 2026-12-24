@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run myapp locally on http://127.0.0.1:18080, against the local database target/local/myapp.db:
+# Run KyFy locally on http://127.0.0.1:18080, against the local database target/local/finances.db:
 # empty until you run `just prod-sync`, which replaces it with production's data.
 #
 # Unlike production:
@@ -15,7 +15,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bind="127.0.0.1:18080"
 internal_bind="127.0.0.1:18081"
-db="${root}/target/local/myapp.db"
+db="${root}/target/local/finances.db"
 
 if [[ -f "${root}/.env" ]]; then
   set -o allexport
@@ -29,8 +29,8 @@ if (exec 3<>"/dev/tcp/${bind%:*}/${bind##*:}") 2>/dev/null; then
   exit 1
 fi
 
-cargo build -q -p myapp-server --manifest-path "${root}/Cargo.toml"
-bin="${root}/target/debug/myapp"
+cargo build -q -p finances-server --manifest-path "${root}/Cargo.toml"
+bin="${root}/target/debug/finances"
 mkdir -p "$(dirname "${db}")"
 
 args=()

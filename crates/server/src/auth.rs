@@ -1,6 +1,6 @@
 //! UI login: the server is a confidential OIDC client (authorization code
 //! with PKCE). The session is a cookie sealed with `SESSION_KEY` (XChaCha20-Poly1305 via
-//! myapp-crypto: encrypted and authenticated), and names a row in `sessions`,
+//! finances-crypto: encrypted and authenticated), and names a row in `sessions`,
 //! which every request checks, so a session can be ended before its cookie expires.
 //!
 //! - `GET /auth/login`: state, nonce and the PKCE verifier go into a short-lived sealed cookie,
@@ -14,7 +14,7 @@
 //! `AUTH_MODE=none` (dev/e2e) acts as the one local user and only binds to loopback.
 //! The internal listener (`INTERNAL_BIND`) uses `Auth::Key`: a bearer key that acts as
 //! the owner; the public listener never accepts it.
-//! CSRF: every mutating `/api` call and the logout need `X-Requested-With: myapp-ui` (a header a
+//! CSRF: every mutating `/api` call and the logout need `X-Requested-With: finances-ui` (a header a
 //! cross-site form can't set), in both modes.
 
 use crate::store::Database;
@@ -25,18 +25,18 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use finances_crypto::Key;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
-use myapp_crypto::Key;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const CSRF_HEADER: &str = "x-requested-with";
-pub const CSRF_VALUE: &str = "myapp-ui";
-const SESSION_COOKIE: &str = "myapp_session";
-const LOGIN_COOKIE: &str = "myapp_login";
+pub const CSRF_VALUE: &str = "finances-ui";
+const SESSION_COOKIE: &str = "finances_session";
+const LOGIN_COOKIE: &str = "finances_login";
 /// 30 days, like the Access session in front (infra/access.tf).
 pub const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 const LOGIN_TTL: Duration = Duration::from_secs(10 * 60);
@@ -103,8 +103,8 @@ fn random_token() -> String {
     B64.encode(b)
 }
 
-fn nonce24() -> [u8; myapp_crypto::NONCE_LEN] {
-    let mut n = [0u8; myapp_crypto::NONCE_LEN];
+fn nonce24() -> [u8; finances_crypto::NONCE_LEN] {
+    let mut n = [0u8; finances_crypto::NONCE_LEN];
     getrandom::fill(&mut n).expect("OS RNG");
     n
 }
@@ -121,12 +121,12 @@ fn open<T: DeserializeOwned>(key: &Key, purpose: &str, sealed: &str) -> Option<T
 }
 
 pub fn seal_session(key: &Key, s: &Session) -> String {
-    seal(key, "myapp/session/v1", s)
+    seal(key, "finances/session/v1", s)
 }
 
 /// An unexpired session from the cookie value (its row still has to be checked).
 pub fn open_session(key: &Key, sealed: &str, now: u64) -> Option<Session> {
-    open::<Session>(key, "myapp/session/v1", sealed).filter(|s| s.exp > now)
+    open::<Session>(key, "finances/session/v1", sealed).filter(|s| s.exp > now)
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -156,7 +156,7 @@ pub struct OidcConfig {
     /// `None`: a public client (PKCE only; `client_id` goes in the token request body).
     /// Otherwise `client_secret_basic`.
     pub client_secret: Option<String>,
-    /// e.g. `https://myapp.example.com`; the callback is `{public_url}/auth/callback`.
+    /// e.g. `https://finances.example.com`; the callback is `{public_url}/auth/callback`.
     pub public_url: String,
     /// Who may log in. The provider may serve other apps too, so a valid login isn't enough.
     pub allowed_emails: Vec<String>,
@@ -418,7 +418,7 @@ impl Oidc {
         )?;
         let c = set_cookie(
             LOGIN_COOKIE,
-            &seal(&self.cfg.session_key, "myapp/login/v1", &st),
+            &seal(&self.cfg.session_key, "finances/login/v1", &st),
             "/auth",
             LOGIN_TTL,
         );
@@ -435,7 +435,7 @@ impl Oidc {
         state: &str,
     ) -> Result<(Session, String)> {
         let st: LoginState = cookie(headers, LOGIN_COOKIE)
-            .and_then(|c| open(&self.cfg.session_key, "myapp/login/v1", &c))
+            .and_then(|c| open(&self.cfg.session_key, "finances/login/v1", &c))
             .filter(|s: &LoginState| s.exp > now())
             .ok_or_else(|| anyhow!("login expired or started in another browser; try again"))?;
         anyhow::ensure!(
@@ -489,7 +489,7 @@ impl Oidc {
         let exp = now() + SESSION_TTL.as_secs();
         // This browser's previous session (if it was this user's) ends: a login rotates it.
         let previous = cookie(headers, SESSION_COOKIE)
-            .and_then(|c| open::<Session>(&self.cfg.session_key, "myapp/session/v1", &c))
+            .and_then(|c| open::<Session>(&self.cfg.session_key, "finances/session/v1", &c))
             .filter(|s| s.uid == uid)
             .map(|s| s.sid);
         let sid = db
@@ -595,7 +595,7 @@ pub async fn require_csrf_header(req: Request, next: Next) -> Response {
     } else {
         (
             StatusCode::FORBIDDEN,
-            axum::Json(myapp_api::ApiError {
+            axum::Json(finances_api::ApiError {
                 error: format!("missing {CSRF_HEADER}: {CSRF_VALUE} header"),
             }),
         )
@@ -730,7 +730,7 @@ mod tests {
             issuer: ISS.into(),
             client_id: "client".into(),
             client_secret: None,
-            public_url: "https://myapp.example.test".into(),
+            public_url: "https://finances.example.test".into(),
             allowed_emails: vec!["me@x.test".into()],
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: team.into(),
@@ -775,7 +775,7 @@ mod tests {
             !oidc.came_through_access(&access(c)).await.unwrap(),
             "expired"
         );
-        // myapp's own ID token (right signer, wrong issuer and audience) isn't an Access token.
+        // KyFy's own ID token (right signer, wrong issuer and audience) isn't an Access token.
         assert!(!oidc.came_through_access(&access(claims())).await.unwrap());
     }
 
@@ -800,7 +800,7 @@ mod tests {
         // A login-state cookie can't pass as a session.
         let login = seal(
             &key,
-            "myapp/login/v1",
+            "finances/login/v1",
             &LoginState {
                 state: "s".into(),
                 nonce: "n".into(),
@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn cookie_parsing() {
         let mut h = HeaderMap::new();
-        h.append(header::COOKIE, "a=1; myapp_session=abc".parse().unwrap());
+        h.append(header::COOKIE, "a=1; finances_session=abc".parse().unwrap());
         h.append(header::COOKIE, "b=2".parse().unwrap());
         assert_eq!(cookie(&h, SESSION_COOKIE).as_deref(), Some("abc"));
         assert_eq!(cookie(&h, "b").as_deref(), Some("2"));
@@ -913,7 +913,7 @@ mod tests {
             issuer: base.clone(),
             client_id: "client".into(),
             client_secret: client_secret.map(String::from),
-            public_url: "https://myapp.example.test/".into(),
+            public_url: "https://finances.example.test/".into(),
             allowed_emails: vec!["me@x.test".into()],
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
@@ -936,7 +936,7 @@ mod tests {
                     url.query_pairs().into_owned().collect();
                 assert_eq!(
                     q["redirect_uri"],
-                    "https://myapp.example.test/auth/callback"
+                    "https://finances.example.test/auth/callback"
                 );
                 assert_eq!(q["code_challenge_method"], "S256");
                 assert_eq!(q["scope"], "openid email profile");
@@ -999,7 +999,7 @@ mod tests {
         // Same sub on the next login: same user, and the browser's old session ends.
         let (mut h, state) = start(oidc, "me@x.test", true).await;
         let old = format!(
-            "myapp_session={}",
+            "finances_session={}",
             seal_session(oidc.session_key(), &session)
         );
         h.append(header::COOKIE, old.parse().unwrap());
@@ -1080,7 +1080,7 @@ mod tests {
         );
         // A session cookie means nothing on the internal port.
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, "myapp_session=abc".parse().unwrap());
+        h.insert(header::COOKIE, "finances_session=abc".parse().unwrap());
         assert!(auth.session(&db, &h).await.is_none());
     }
 
@@ -1092,7 +1092,7 @@ mod tests {
                 issuer: ISS.into(),
                 client_id: "client".into(),
                 client_secret: None,
-                public_url: "https://myapp.example.test".into(),
+                public_url: "https://finances.example.test".into(),
                 allowed_emails: vec!["me@x.test".into()],
                 session_key: Key::from_bytes(&[9; 32]),
                 access_team_domain: "team.example.test".into(),
@@ -1122,7 +1122,7 @@ mod tests {
             exp,
         };
         let Auth::Oidc(o) = &auth else { unreachable!() };
-        let cookie = format!("myapp_session={}", seal_session(o.session_key(), &s));
+        let cookie = format!("finances_session={}", seal_session(o.session_key(), &s));
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, cookie.parse().unwrap());
         assert_eq!(auth.session(&db, &h).await, Some(s));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Call myapp's internal API: the same /api the UI uses, on the LAN-only port, as the
+# Call KyFy's internal API: the same /api the UI uses, on the LAN-only port, as the
 # owner, authorized by INTERNAL_API_KEY.
 #
 #   scripts/api prod|dev METHOD PATH [JSON-FILE|-]
@@ -54,7 +54,7 @@ from_env() {
 }
 key="$(from_env INTERNAL_API_KEY)"
 
-args=(-sS --fail-with-body -X "${method}" -H "X-Requested-With: myapp-ui")
+args=(-sS --fail-with-body -X "${method}" -H "X-Requested-With: finances-ui")
 if [[ "${base}" == https://* ]]; then
   # A self-signed certificate: curl checks the server's public key against the pin instead of a
   # CA (it still checks the pin with -k). The pin is the SHA-256 of the Ed25519 public key's

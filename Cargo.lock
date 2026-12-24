@@ -874,6 +874,74 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
+name = "finances-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "finances-crypto"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "finances-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "ed25519-dalek",
+ "finances-api",
+ "finances-crypto",
+ "finances-sql",
+ "getrandom 0.3.4",
+ "jsonwebtoken",
+ "rcgen",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "ulid",
+]
+
+[[package]]
+name = "finances-sql"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "finances-ui"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "finances-api",
+ "gloo-net",
+ "leptos",
+ "leptos_router",
+ "serde",
+ "web-sys",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1778,74 +1846,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "myapp-api"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "myapp-crypto"
-version = "0.1.0"
-dependencies = [
- "chacha20poly1305",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "myapp-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "clap",
- "ed25519-dalek",
- "getrandom 0.3.4",
- "jsonwebtoken",
- "myapp-api",
- "myapp-crypto",
- "myapp-sql",
- "rcgen",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "ulid",
-]
-
-[[package]]
-name = "myapp-sql"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "myapp-ui"
-version = "0.1.0"
-dependencies = [
- "console_error_panic_hook",
- "gloo-net",
- "leptos",
- "leptos_router",
- "myapp-api",
- "serde",
- "web-sys",
 ]
 
 [[package]]

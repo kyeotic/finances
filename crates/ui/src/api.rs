@@ -1,14 +1,14 @@
 //! Calls to the server's `/api`. The starting page needs none, so these wait for your first one.
 #![allow(dead_code)]
 
+use finances_api::{ApiError, Me};
 use gloo_net::http::{Request, RequestBuilder, Response};
-use myapp_api::{ApiError, Me};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Every mutating call carries this header (the server's CSRF check).
 fn csrf(r: RequestBuilder) -> RequestBuilder {
-    r.header("x-requested-with", "myapp-ui")
+    r.header("x-requested-with", "finances-ui")
 }
 
 /// Who's logged in; `None` means go to `/auth/login?to=<path>` (a full page load, not a route).

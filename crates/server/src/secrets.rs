@@ -1,9 +1,9 @@
 //! Secrets in env files, never printed.
 //!
-//! - `myapp secrets init`: generate the secrets we own. Only fills in missing values (or
+//! - `finances secrets init`: generate the secrets we own. Only fills in missing values (or
 //!   replaces the ones named by `--rotate`) and keeps every other line as it was.
-//! - `myapp secrets put NAME`: store a value read from stdin, e.g. a Terraform output
-//!   (`terraform output -raw tunnel_token | myapp secrets put --env-file .env TUNNEL_TOKEN`).
+//! - `finances secrets put NAME`: store a value read from stdin, e.g. a Terraform output
+//!   (`terraform output -raw tunnel_token | finances secrets put --env-file .env TUNNEL_TOKEN`).
 
 use anyhow::{Context, Result, bail};
 use std::io::Write;

@@ -76,10 +76,10 @@ mod tests {
     use super::*;
     use crate::sqlexec::Db;
     use crate::store::Database;
-    use myapp_sql::{Sql, Stmt, params};
+    use finances_sql::{Sql, Stmt, params};
 
     fn temp_dir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("myapp-snapshot-{}", ulid::Ulid::new()));
+        let d = std::env::temp_dir().join(format!("finances-snapshot-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -87,7 +87,7 @@ mod tests {
     #[tokio::test]
     async fn snapshot_opens_and_has_the_rows() {
         let dir = temp_dir();
-        let db_path = dir.join("myapp.db");
+        let db_path = dir.join("finances.db");
         let db = Db::open(&db_path).unwrap();
         let _database = Database::open(db.clone()).await.unwrap(); // migrations
         let inserts = (0..25)
@@ -102,7 +102,7 @@ mod tests {
 
         let backup = dir.join("backup");
         let path = snapshot(&db_path, &backup).unwrap();
-        assert_eq!(path, backup.join("myapp.db"));
+        assert_eq!(path, backup.join("finances.db"));
         // A second run replaces the first.
         db.batch(vec![Stmt::new(
             "INSERT INTO users (id, email) VALUES ('late', 'late@example.test')",
@@ -129,14 +129,14 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(leftovers, vec![std::ffi::OsString::from("myapp.db")]);
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("finances.db")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn refuses_to_overwrite_the_database() {
         let dir = temp_dir();
-        let db_path = dir.join("myapp.db");
+        let db_path = dir.join("finances.db");
         Connection::open(&db_path)
             .unwrap()
             .execute_batch("CREATE TABLE t (x)")

@@ -10,7 +10,7 @@ variable "root_domain" {
 
 variable "subdomain" {
   type    = string
-  default = "myapp"
+  default = "finance"
 }
 
 variable "access_allowed_emails" {

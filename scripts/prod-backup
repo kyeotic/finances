@@ -5,7 +5,7 @@
 #
 # Over SSH to the Docker host (as scripts/prod-sync does): the host's sqlite3 takes a consistent
 # copy of the live file with `VACUUM INTO` (a read transaction: it never blocks the
-# server), read-only and as the server's uid, into /mnt/app_config/myapp/named/NAME.db
+# server), read-only and as the server's uid, into /mnt/app_config/finances/named/NAME.db
 # (/data/named in the container, under /tank/apps, so restic keeps it too). The copy is checked
 # there, then a second copy comes back to target/local/backups/NAME.db (owner-only, gitignored).
 # Refuses a NAME already used.
@@ -17,8 +17,8 @@ name="${1:-}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${root}/target/local/backups"
-live_db="/mnt/app_config/myapp/myapp.db"   # /data/myapp.db in infra/compose.yaml
-named_dir="/mnt/app_config/myapp/named"     # /data/named
+live_db="/mnt/app_config/finances/finances.db"   # /data/finances.db in infra/compose.yaml
+named_dir="/mnt/app_config/finances/named"     # /data/named
 uid=65532                                    # the image's nonroot user, owner of the data
 
 cfg="${HOME}/.stack-sync.toml"

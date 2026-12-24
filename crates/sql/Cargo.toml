@@ -1,5 +1,5 @@
 [package]
-name = "myapp-sql"
+name = "finances-sql"
 description = "Runtime-agnostic SQL executor port (SQLite dialect)"
 version.workspace = true
 edition.workspace = true

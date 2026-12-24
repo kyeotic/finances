@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Build from the repo root: docker build -f deploy/docker/Dockerfile -t myapp .
+# Build from the repo root: docker build -f deploy/docker/Dockerfile -t finances .
 #
 # trunk comes prebuilt (its release tarball): compiling it from source cost ~9 minutes on every
 # cold build.
@@ -45,8 +45,8 @@ COPY crates/ui crates/ui
 # a cache mount keeps them across builds instead of fetching them on every commit. Each side has
 # its own registry mount so the two compiles don't wait on each other's lock.
 RUN --mount=type=cache,target=/root/.cache/trunk,sharing=locked \
-    --mount=type=cache,id=myapp-ui-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=myapp-ui-target,target=/src/target,sharing=locked \
+    --mount=type=cache,id=finances-ui-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=finances-ui-target,target=/src/target,sharing=locked \
     find crates -type f -exec touch {} + && \
     cd crates/ui && CARGO_INCREMENTAL=1 trunk build --release
 
@@ -54,26 +54,26 @@ FROM rust:1.93-bookworm AS builder
 WORKDIR /src
 COPY --exclude=crates/ui . .
 # The binary is copied out of the target dir: a cache mount isn't part of the stage's layers.
-RUN --mount=type=cache,id=myapp-server-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=myapp-server-target,target=/src/target,sharing=locked \
+RUN --mount=type=cache,id=finances-server-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=finances-server-target,target=/src/target,sharing=locked \
     find crates migrations -type f -exec touch {} + && \
-    CARGO_INCREMENTAL=1 cargo build --release -p myapp-server && \
-    cp target/release/myapp /myapp && mkdir /data
+    CARGO_INCREMENTAL=1 cargo build --release -p finances-server && \
+    cp target/release/finances /finances && mkdir /data
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=builder /myapp /usr/local/bin/myapp
-COPY --from=ui /src/crates/ui/dist /usr/share/myapp/ui
+COPY --from=builder /finances /usr/local/bin/finances
+COPY --from=ui /src/crates/ui/dist /usr/share/finances/ui
 COPY --from=builder --chown=65532:65532 /data /data
 # State is one SQLite file on the /data volume. A bind mount must be writable by the
 # image's nonroot user (uid 65532); a named volume inherits the ownership set above.
 ENV BIND=0.0.0.0:8080 \
-    DATABASE_PATH=/data/myapp.db \
+    DATABASE_PATH=/data/finances.db \
     SNAPSHOT_DIR=/data/backup \
-    UI_DIR=/usr/share/myapp/ui \
+    UI_DIR=/usr/share/finances/ui \
     LOG_FORMAT=json \
     RUST_LOG=info
 VOLUME /data
 EXPOSE 8080 8081
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["myapp", "healthcheck"]
-ENTRYPOINT ["myapp"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["finances", "healthcheck"]
+ENTRYPOINT ["finances"]
 CMD ["serve"]

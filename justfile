@@ -2,18 +2,12 @@
 default:
     @just --list
 
-# template:start
-# Rename the template to your app: just init NAME [INTERNAL_PORT]
-init name port="8082":
-    scripts/init {{name}} {{port}}
-# template:end
-
 # fmt, clippy, tests, and the wasm build of the shared crates and the UI
 check:
     cargo fmt --all
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
-    cargo build --target wasm32-unknown-unknown -p myapp-api -p myapp-crypto -p myapp-sql -p myapp-ui
+    cargo build --target wasm32-unknown-unknown -p finances-api -p finances-crypto -p finances-sql -p finances-ui
 
 # Install the wasm target and the pinned trunk (prebuilt; `cargo install trunk` doesn't compile with GCC 16)
 tools:
@@ -43,12 +37,12 @@ stop:
 
 # Snapshot and restore drill
 drill:
-    cargo build -p myapp-server
+    cargo build -p finances-server
     python3 -I scripts/restore-drill.py
 
 # The same for Litestream, which is off by default (Docker)
 drill-litestream:
-    cargo build -p myapp-server
+    cargo build -p finances-server
     python3 -I scripts/litestream-drill.py
 
 # Replace the local database with a copy of production's current one (over SSH)
@@ -65,7 +59,7 @@ api target method path *body:
 
 # Fill in SESSION_KEY, INTERNAL_API_KEY and INTERNAL_TLS_KEY in an env file
 secrets env_file:
-    cargo run -q -p myapp-server -- secrets init --env-file {{env_file}}
+    cargo run -q -p finances-server -- secrets init --env-file {{env_file}}
 
 # terraform plan for infra/ (credentials from .env)
 infra-plan:
@@ -85,7 +79,7 @@ infra-validate:
 deploy-env file="":
     infra/deploy env {{file}}
 
-image_repo := "docker.local.kye.dev/myapp"
+image_repo := "docker.local.kye.dev/finances"
 image_tag := `t="$(git rev-parse --short=12 HEAD)"; if [ -n "$(git status --porcelain)" ]; then t="$t-dirty"; fi; echo "$t"`
 
 # Build the deploy image (linux/amd64) as :latest and :<commit>, without pushing it
@@ -133,4 +127,4 @@ deploy: image redeploy
 # Runs the preflight, rebuilds infra/stack.env if stale, then stack-sync pulls :latest.
 # Redeploy the homelab stack without building an image (e.g. after an env-only change)
 redeploy: deploy-preflight deploy-env-if-stale
-    stack-sync sync --redeploy myapp
+    stack-sync sync --redeploy finances

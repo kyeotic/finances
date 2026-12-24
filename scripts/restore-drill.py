@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Backup restore drill: the server's hourly snapshot, the file restic backs up, end to end.
 
-    cargo build -p myapp-server
+    cargo build -p finances-server
     python3 -I scripts/restore-drill.py
 
 1. Starts the server on a fresh database with snapshots every second, and writes a few MB of rows
@@ -20,7 +20,7 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "target", "debug", "myapp")
+BIN = os.path.join(ROOT, "target", "debug", "finances")
 PORT = 18097
 FAILED = []
 
@@ -80,11 +80,11 @@ def write(db, prefix, count):
 
 def main():
     if not os.path.exists(BIN):
-        sys.exit("build first: cargo build -p myapp-server")
-    tmp = tempfile.mkdtemp(prefix="myapp-drill-")
-    db = os.path.join(tmp, "myapp.db")
+        sys.exit("build first: cargo build -p finances-server")
+    tmp = tempfile.mkdtemp(prefix="finances-drill-")
+    db = os.path.join(tmp, "finances.db")
     backup = os.path.join(tmp, "backup")
-    snap = os.path.join(backup, "myapp.db")
+    snap = os.path.join(backup, "finances.db")
     server = None
     try:
         print("snapshot: ~6 MB of rows written while the server takes snapshots")

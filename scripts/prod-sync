@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Bring the local database (target/local/myapp.db, what `just dev` runs on) up to production:
+# Bring the local database (target/local/finances.db, what `just dev` runs on) up to production:
 # replace it with a copy of production's current database.
 #
 # Over SSH to the Docker host (the stack-sync target in ~/.stack-sync.toml): the host's sqlite3
 # takes a consistent copy of the live file with `VACUUM INTO` (a read transaction, so it never
 # blocks the server), streams it back and deletes it. It runs read-only and as the
 # server's uid (65532), so any -shm file SQLite touches stays the server's. Nothing goes back.
-# The previous local database is kept as myapp.db.bak.
+# The previous local database is kept as finances.db.bak.
 #
 # Needs SSH to the host (the LAN). The copy holds production's data; it stays under target/
 # (gitignored).
@@ -14,7 +14,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${root}/target/local"
-live_db="/mnt/app_config/myapp/myapp.db"   # /data/myapp.db in infra/compose.yaml
+live_db="/mnt/app_config/finances/finances.db"   # /data/finances.db in infra/compose.yaml
 uid=65532                                    # the image's nonroot user, owner of the file
 
 cfg="${HOME}/.stack-sync.toml"
@@ -57,12 +57,12 @@ fi
 
 # Replace the local database only once the copy succeeded. Keep the previous one (folding in
 # its WAL, so the backup is a single file).
-if [[ -f "${dest}/myapp.db" ]]; then
-  rm -f "${dest}/myapp.db.bak"
+if [[ -f "${dest}/finances.db" ]]; then
+  rm -f "${dest}/finances.db.bak"
   python3 -I -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("VACUUM INTO ?", (sys.argv[2],))' \
-    "${dest}/myapp.db" "${dest}/myapp.db.bak"
-  echo "previous local database kept as ${dest}/myapp.db.bak"
+    "${dest}/finances.db" "${dest}/finances.db.bak"
+  echo "previous local database kept as ${dest}/finances.db.bak"
 fi
-rm -f "${dest}/myapp.db" "${dest}/myapp.db-wal" "${dest}/myapp.db-shm"
-mv "${tmp}" "${dest}/myapp.db"
-echo "${dest}/myapp.db: copied from ${host}:${live_db} ($(du -h "${dest}/myapp.db" | cut -f1))"
+rm -f "${dest}/finances.db" "${dest}/finances.db-wal" "${dest}/finances.db-shm"
+mv "${tmp}" "${dest}/finances.db"
+echo "${dest}/finances.db: copied from ${host}:${live_db} ($(du -h "${dest}/finances.db" | cut -f1))"

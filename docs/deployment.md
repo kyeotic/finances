@@ -1,10 +1,10 @@
 # Deployment
 
-One Docker image holds the server binary and the built UI. It runs as a Compose stack on the homelab
-Docker host, public at `https://myapp.kye.dev` through a Cloudflare tunnel:
+One Docker image holds KyFy's server binary and the built UI. It runs as a Compose stack on the
+homelab Docker host, public at `https://finance.kye.dev` through a Cloudflare tunnel:
 
 ```
-browser → Cloudflare Access (Auth0) → tunnel → myapp:8080 (its own Auth0 login) → SQLite
+browser → Cloudflare Access (Auth0) → tunnel → finances:8080 (its own Auth0 login) → SQLite
                                       LAN scripts → host port 8082 (internal API, TLS + key)
 SQLite → hourly snapshot → the homelab's restic run
 ```
@@ -27,7 +27,7 @@ gets nothing but the health checks.
 5. **The Docker host** needs the external network `monitoring` (homelab's uptime-kuma stack creates
    it) and host port 8082 free.
 6. **Deploy.** `just deploy`.
-7. **Log in** at `https://myapp.kye.dev`. Access sends you to Auth0 if you aren't signed in, and the
+7. **Log in** at `https://finance.kye.dev`. Access sends you to Auth0 if you aren't signed in, and the
    app's own login then goes through silently.
 
 The first person to log in becomes the owner, whom the internal API acts as.
@@ -81,11 +81,11 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_PATH` | `/data/myapp.db` in the image | the SQLite file |
+| `DATABASE_PATH` | `/data/finances.db` in the image | the SQLite file |
 | `SNAPSHOT_DIR` | `/data/backup` in the image | where the snapshot for restic goes; empty: off |
 | `SNAPSHOT_INTERVAL_SECS` | `3600` | how often; the first is taken at startup |
 | `BIND` | `0.0.0.0:8080` | the public listener |
-| `UI_DIR` | `/usr/share/myapp/ui` in the image | the built UI; unset: API only |
+| `UI_DIR` | `/usr/share/finances/ui` in the image | the built UI; unset: API only |
 | `AUTH_MODE` | `oidc` | `none`: no login, loopback `BIND` only, for development |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | required (oidc) | the login provider |
 | `OIDC_CLIENT_SECRET` | optional | unset: a public client (PKCE only) |
@@ -99,12 +99,12 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `LOG_FORMAT`, `RUST_LOG` | `json`, `info` in the image | |
 
 To rotate a generated secret:
-`cargo run -p myapp-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
+`cargo run -p finances-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
 `just deploy-env` and `just redeploy`. Rotating `SESSION_KEY` logs everyone out.
 
 ## The stack
 
-`infra/compose.yaml`: `init-data` (makes the data directory writable by the image's user), `myapp`
+`infra/compose.yaml`: `init-data` (makes the data directory writable by the image's user), `finances`
 and `tunnel` (and `litestream`, if it's on). `just redeploy` checks that the image and the network are there, then
 stack-sync copies the compose and env files to the host and restarts what changed.
 
@@ -115,11 +115,11 @@ that isn't secret goes straight in the compose file's `environment:`.
 `just deploy` rebuilds `infra/stack.env` only when it's older than its inputs, so a routine deploy
 needs no AWS session.
 
-Uptime Kuma can watch `http://myapp:8080/readyz` over the `monitoring` network.
+Uptime Kuma can watch `http://finances:8080/readyz` over the `monitoring` network.
 
 ## Backups and restore
 
-The server writes a consistent copy of the database to `/mnt/app_config/myapp/backup/myapp.db` every
+The server writes a consistent copy of the database to `/mnt/app_config/finances/backup/finances.db` every
 hour. The homelab's restic run (`infra/restic/profiles.yaml` in the homelab repo) picks it up at
 04:00 with the rest of `/tank/apps`. If the disk is lost, so is everything since that run: up to
 about a day. Restic keeps the latest daily copy and the last two weekly ones, so a mistake noticed
@@ -128,16 +128,16 @@ later than that can't be undone in detail.
 Never back up or restore the live file itself: a copy taken mid-write can be corrupt. Restic has one
 too, since it copies the whole directory; ignore it. `just drill` tests the snapshot and the restore.
 
-**Restoring.** Get `/tank/apps/myapp/backup/myapp.db` from restic on the Proxmox host, or use the
+**Restoring.** Get `/tank/apps/finances/backup/finances.db` from restic on the Proxmox host, or use the
 snapshot on the disk if it's still good. Then on the Docker host, in the stack's directory:
 
 1. Copy the snapshot somewhere outside `backup/`: a running server overwrites it.
 2. `docker compose stop`
-3. Move `myapp.db`, `myapp.db-wal` and `myapp.db-shm` out of `/mnt/app_config/myapp`.
-4. Copy the snapshot to `/mnt/app_config/myapp/myapp.db`.
+3. Move `finances.db`, `finances.db-wal` and `finances.db-shm` out of `/mnt/app_config/finances`.
+4. Copy the snapshot to `/mnt/app_config/finances/finances.db`.
 5. `docker compose up -d`
 
-**Before a risky change**, `just prod-backup NAME` keeps a copy in `/mnt/app_config/myapp/named` and
+**Before a risky change**, `just prod-backup NAME` keeps a copy in `/mnt/app_config/finances/named` and
 one in `target/local/backups`. Restore it like a snapshot.
 
 `just prod-sync` replaces the local development database with a copy of production's.
@@ -162,7 +162,7 @@ adds an S3 bucket, an IAM user and a sidecar container.
 3. Remove the setting and run the same three commands.
 
 **Restoring** works like the steps above, but instead of copying a snapshot in, run
-`docker compose run --rm --no-deps litestream restore -o /data/myapp.db /data/myapp.db`
+`docker compose run --rm --no-deps litestream restore -o /data/finances.db /data/finances.db`
 (add `-timestamp 2026-01-31T12:00:00Z` for a point in time).
 
 `just drill-litestream` tests it against a local folder. CI doesn't run it.

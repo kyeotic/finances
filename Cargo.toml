@@ -25,6 +25,6 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 ulid = "1"
 
-myapp-api = { path = "crates/api" }
-myapp-crypto = { path = "crates/crypto" }
-myapp-sql = { path = "crates/sql" }
+finances-api = { path = "crates/api" }
+finances-crypto = { path = "crates/crypto" }
+finances-sql = { path = "crates/sql" }

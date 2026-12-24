@@ -2,16 +2,16 @@
 
 Guidance for agents working in this repository.
 
-A self-hosted Rust web app: an axum server (`crates/server`) serves a JSON API and a Leptos UI
-(`crates/ui`), keeps all state in one SQLite file, and runs as a Compose stack in the homelab behind
-a Cloudflare tunnel, Cloudflare Access and its own OIDC login. The layout is in `README.md`;
-deployment, configuration and backups are in `docs/deployment.md`. Update both when you change what
-they describe.
+KyFy, a self-hosted personal finance web app in Rust: an axum server (`crates/server`) serves a JSON
+API and a Leptos UI (`crates/ui`), keeps all state in one SQLite file, and runs as a Compose stack
+in the homelab behind a Cloudflare tunnel, Cloudflare Access and its own OIDC login. The layout is
+in `README.md`; deployment, configuration and backups are in `docs/deployment.md`. Update both when
+you change what they describe.
 
 ## Commands
 
 - `just check`: fmt, clippy with `-D warnings`, tests, wasm build. Run it before calling a change done.
-- `just dev`: http://127.0.0.1:18080 on `target/local/myapp.db`. Start it in the background, and stop
+- `just dev`: http://127.0.0.1:18080 on `target/local/finances.db`. Start it in the background, and stop
   what you started before your turn ends (`just stop`; `just dev-status` lists what's running).
 - `just drill` after touching `snapshot.rs` or SQLite pragmas.
 - `just infra-validate` after touching `infra/*.tf`; it needs no credentials.
@@ -21,6 +21,8 @@ they describe.
 
 ## Rules
 
+- **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
+  image, database, state key, cookies, host paths). The address is `finance.kye.dev`, singular.
 - **Never read or print a secret.** Not `.env`, not `infra/stack.env`, not a container's environment.
   List names with `sed 's/=.*//' FILE`.
 - **Never put another app's secret id in `.vault-sync.toml`**, and run `vault-sync push` only when
@@ -31,7 +33,7 @@ they describe.
   write one guarded batch. Inserts use ULIDs made by the server.
 - **`AUTH_MODE` defaults to `oidc`.** Local runs need `AUTH_MODE=none` and a loopback `BIND`; the
   server refuses anything else.
-- **Mutating `/api` calls need `X-Requested-With: myapp-ui`**, the CSRF check. The helpers in
+- **Mutating `/api` calls need `X-Requested-With: finances-ui`**, the CSRF check. The helpers in
   `crates/ui/src/api.rs` and `scripts/api` send it.
 - **The CSP hashes `index.html`'s inline scripts at startup**, so a rebuilt UI needs a server
   restart. Nothing loads from another origin.

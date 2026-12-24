@@ -1,18 +1,18 @@
 [package]
-name = "myapp-server"
+name = "finances-server"
 description = "The server: HTTP API, login, SQLite and the built UI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "myapp"
+name = "finances"
 path = "src/main.rs"
 
 [dependencies]
-myapp-api.workspace = true
-myapp-crypto.workspace = true
-myapp-sql.workspace = true
+finances-api.workspace = true
+finances-crypto.workspace = true
+finances-sql.workspace = true
 tower-http = { version = "0.6", features = ["fs", "trace", "compression-gzip"] }
 tokio.workspace = true
 tokio-rustls.workspace = true

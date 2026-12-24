@@ -22,7 +22,7 @@ terraform {
   }
   backend "s3" {
     bucket = "terraform-remote-902498034412"
-    key    = "myapp" # one per app: two apps with the same key would overwrite each other's state
+    key    = "finances" # one per app: two apps with the same key would overwrite each other's state
     region = "us-west-2"
   }
 }
@@ -34,7 +34,7 @@ data "cloudflare_zone" "root" {
 }
 
 locals {
-  app                   = "myapp"
+  app                   = "finances"
   cloudflare_account_id = var.cloudflare_account_id
   hostname              = "${var.subdomain}.${var.root_domain}"
   public_url            = "https://${local.hostname}"

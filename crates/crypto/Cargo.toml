@@ -1,5 +1,5 @@
 [package]
-name = "myapp-crypto"
+name = "finances-crypto"
 description = "Authenticated encryption (XChaCha20-Poly1305), runtime-agnostic and wasm-safe"
 version.workspace = true
 edition.workspace = true

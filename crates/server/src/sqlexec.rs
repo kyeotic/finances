@@ -1,7 +1,7 @@
-//! The `myapp_sql::Sql` executor for the server: a local SQLite file (WAL), the system of
+//! The `finances_sql::Sql` executor for the server: a local SQLite file (WAL), the system of
 //! record, or an in-memory database in tests.
 
-use myapp_sql::{Row, Sql, SqlError, SqlValue, Stmt};
+use finances_sql::{Row, Sql, SqlError, SqlValue, Stmt};
 use rusqlite::types::{ToSqlOutput, Value, ValueRef};
 use rusqlite::{Connection, ToSql};
 use std::path::Path;

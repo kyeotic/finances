@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Backup restore drill: Litestream replica and the server's snapshot, end to end.
 
-    cargo build -p myapp-server
+    cargo build -p finances-server
     python3 -I scripts/litestream-drill.py
 
 Needs Docker (Litestream runs as its container image) and nothing else.
@@ -27,10 +27,10 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "target", "debug", "myapp")
+BIN = os.path.join(ROOT, "target", "debug", "finances")
 IMAGE = "litestream/litestream:0.5.21"
 PORT = 18097
-CONTAINER = f"myapp-restore-drill-{os.getpid()}"
+CONTAINER = f"finances-restore-drill-{os.getpid()}"
 FAILED = []
 
 
@@ -99,16 +99,16 @@ def compose_litestream_config():
 
 def main():
     if not os.path.exists(BIN):
-        sys.exit("build first: cargo build -p myapp-server")
-    tmp = tempfile.mkdtemp(prefix="myapp-drill-")
+        sys.exit("build first: cargo build -p finances-server")
+    tmp = tempfile.mkdtemp(prefix="finances-drill-")
     data, replica, restored = (os.path.join(tmp, d) for d in ("data", "replica", "restored"))
     for d in (data, replica, restored):
         os.makedirs(d)
-    db = os.path.join(data, "myapp.db")
-    snap = os.path.join(data, "backup", "myapp.db")
+    db = os.path.join(data, "finances.db")
+    snap = os.path.join(data, "backup", "finances.db")
     cfg = os.path.join(tmp, "litestream.yml")
     with open(cfg, "w") as f:
-        f.write("dbs:\n  - path: /data/myapp.db\n    replica:\n      type: file\n"
+        f.write("dbs:\n  - path: /data/finances.db\n    replica:\n      type: file\n"
                 "      path: /replica\n      sync-interval: 1s\n")
     server = None
     try:
@@ -139,7 +139,7 @@ def main():
             conn.commit()
             time.sleep(0.2)
         conn.close()
-        wal = os.path.join(data, "myapp.db-wal")
+        wal = os.path.join(data, "finances.db-wal")
         print(f"  wal file {os.path.getsize(wal) // 1024} KiB")
 
         time.sleep(5)  # > one sync interval, and a snapshot taken after the last write
@@ -153,8 +153,8 @@ def main():
         print("restore: litestream restore from the file replica")
         docker("run", "--rm", "--user", user(), "-v", f"{replica}:/replica", "-v", f"{restored}:/restored",
                "-v", f"{cfg}:/etc/litestream.yml:ro", IMAGE,
-               "restore", "-o", "/restored/myapp.db", "/data/myapp.db")
-        out = os.path.join(restored, "myapp.db")
+               "restore", "-o", "/restored/finances.db", "/data/finances.db")
+        out = os.path.join(restored, "finances.db")
         live = dump(db)
         users = sum(1 for line in live if line.startswith('INSERT INTO "users"'))
         check(users == 5001, f"live database has the drill's rows ({users} users)")
@@ -190,7 +190,7 @@ def main():
         out2 = os.path.join(restored, "again.db")
         docker("run", "--rm", "--user", user(), "-v", f"{replica}:/replica", "-v", f"{restored}:/restored",
                "-v", f"{cfg}:/etc/litestream.yml:ro", IMAGE,
-               "restore", "-o", "/restored/again.db", "/data/myapp.db")
+               "restore", "-o", "/restored/again.db", "/data/finances.db")
         live2 = dump(db)
         check(integrity(out2) == "ok", "second restore: integrity_check ok")
         check(dump(out2) == live2, "second restore matches the resumed file (old rows gone, new rows in)")
@@ -199,8 +199,8 @@ def main():
         r = subprocess.run(["docker", "run", "--rm", "-e", "LITESTREAM_BUCKET=drill-bucket",
                             "-v", f"{os.path.join(ROOT, 'deploy', 'litestream.yml')}:/etc/litestream.yml:ro",
                             IMAGE, "databases"], capture_output=True, text=True)
-        check(r.returncode == 0 and "/data/myapp.db" in r.stdout,
-              "litestream databases lists /data/myapp.db" + ("" if r.returncode == 0 else f": {r.stderr.strip()}"))
+        check(r.returncode == 0 and "/data/finances.db" in r.stdout,
+              "litestream databases lists /data/finances.db" + ("" if r.returncode == 0 else f": {r.stderr.strip()}"))
         deployed = config_lines(open(os.path.join(ROOT, "deploy", "litestream.yml")).read())
         check(config_lines(compose_litestream_config()) == deployed,
               "infra/compose.yaml inlines the same Litestream config")

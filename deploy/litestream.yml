@@ -1,5 +1,5 @@
 # Litestream (0.5.x) sidecar config, off by default: continuous replication of the SQLite file to S3.
-# Runs next to the myapp container with the same /data volume:
+# Runs next to the finances container with the same /data volume:
 #   litestream/litestream:0.5.21 replicate   (config mounted at /etc/litestream.yml)
 #
 # Env (from the stack's env file; values come from `just infra-deploy`):
@@ -10,11 +10,11 @@
 # Restore: see docs/deployment.md#litestream.
 
 dbs:
-  - path: /data/myapp.db
+  - path: /data/finances.db
     replica:
       type: s3
       bucket: ${LITESTREAM_BUCKET}
-      path: myapp
+      path: finances
       region: us-west-2
       # Ship WAL changes every minute: at most about a minute of writes is lost.
       sync-interval: 1m

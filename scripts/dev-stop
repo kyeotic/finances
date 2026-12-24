@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stops what local development left running, in any checkout of this repo (the main one and every
-# `git worktree`): myapp servers built there (target/*/myapp: `just dev`, scratch and drill
+# `git worktree`): finances servers built there (target/*/finances: `just dev`, scratch and drill
 # servers), `trunk serve` (`just dev-ui`) and restore drills with their containers.
 #
 #   scripts/dev-stop            stop them (`just stop`)
@@ -33,7 +33,7 @@ for d in /proc/[0-9]*; do
   exe="${exe% (deleted)}" # rebuilt since it started
   cwd="$(readlink "${d}/cwd" 2>/dev/null || true)"
   cmd="$(tr '\0' ' ' 2>/dev/null <"${d}/cmdline" || true)"
-  if [[ "${exe}" == */target/*/myapp ]]; then
+  if [[ "${exe}" == */target/*/finances ]]; then
     in_checkout "${exe}" || continue
   elif [[ "${exe##*/}" == trunk && "${cmd}" == *"trunk serve"* ]] \
     || [[ "${exe##*/}" == python* && "${cmd}" == *scripts/restore-drill.py* ]]; then
@@ -60,7 +60,7 @@ fi
 
 # Containers named after a drill's pid, whose drill is gone.
 while read -r name; do
-  [[ "${name}" =~ ^myapp-restore-drill-([0-9]+)$ ]] || continue
+  [[ "${name}" =~ ^finances-restore-drill-([0-9]+)$ ]] || continue
   tr '\0' ' ' 2>/dev/null <"/proc/${BASH_REMATCH[1]}/cmdline" | grep -q restore-drill.py && continue
   found=1
   if [[ "${mode}" == stop ]]; then

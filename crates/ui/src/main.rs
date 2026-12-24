@@ -22,5 +22,5 @@ fn App() -> impl IntoView {
 
 #[component]
 fn Home() -> impl IntoView {
-    view! { <main>"Rust template repository"</main> }
+    view! { <main><h1>"KyFy"</h1></main> }
 }

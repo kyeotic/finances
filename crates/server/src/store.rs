@@ -2,7 +2,7 @@
 //! of their own with an `impl Database` block.
 
 use crate::sqlexec::Db;
-use myapp_sql::{Row, Sql, SqlError, Stmt, params, split_statements};
+use finances_sql::{Row, Sql, SqlError, Stmt, params, split_statements};
 
 /// Applied in order at startup. Append-only: never edit one a database has already applied.
 const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../migrations/0001_init.sql"))];

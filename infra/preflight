@@ -6,7 +6,7 @@
 set -euo pipefail
 
 registry="docker.local.kye.dev"
-repo="myapp"
+repo="finances"
 tag="latest"
 fail=0
 

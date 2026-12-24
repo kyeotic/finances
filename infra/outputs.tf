@@ -1,4 +1,4 @@
-# Secrets go straight into the runtime env file via `myapp secrets put` (infra/deploy).
+# Secrets go straight into the runtime env file via `finances secrets put` (infra/deploy).
 output "tunnel_token" {
   value     = cloudflare_zero_trust_tunnel_cloudflared.app.tunnel_token
   sensitive = true

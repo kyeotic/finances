@@ -11,7 +11,7 @@
 # rebuilt from the Terraform outputs plus a few values copied from .env, so it needs no backup
 # of its own and should not be edited by hand. It holds only what the stack needs (stack-sync
 # copies it whole to the Docker host): an allowlist of names, below. Values are written with
-# `myapp secrets put` and never printed.
+# `finances secrets put` and never printed.
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,11 +22,6 @@ case "${cmd}" in
   plan | apply | env) ;;
   *) echo "usage: infra/deploy plan | apply | env [stack env file]" >&2; exit 2 ;;
 esac
-# Unrenamed, this would write to the Terraform state every copy of the template starts with.
-if grep -q '"my''app"' "${dir}/main.tf"; then
-  echo "this is still the template: run \`just init NAME\` first" >&2
-  exit 1
-fi
 # -ef compares device and inode (through symlinks), so there is no path resolution to fail
 # (macOS's realpath has no -m), and a path that doesn't exist yet can't be the existing .env.
 [[ -f "${root}/.env" ]] || { echo "${root}/.env is missing" >&2; exit 1; }
@@ -99,14 +94,14 @@ if [[ "${allowed}" != "${used}" ]]; then
   exit 1
 fi
 
-cargo build -q -p myapp-server --manifest-path "${root}/Cargo.toml"
-bin="${root}/target/debug/myapp"
+cargo build -q -p finances-server --manifest-path "${root}/Cargo.toml"
+bin="${root}/target/debug/finances"
 
 # The app's own secrets live in the admin .env (backed up with it by vault-sync), so the
 # stack's file can always be rebuilt. Deploying never makes one: `just secrets .env` does.
 load_env
 for v in "${from_env[@]}"; do
-  [[ -n "${!v:-}" ]] || { echo "missing ${v} in .env: run \`just secrets .env\` (then vault-sync push myapp)" >&2; exit 1; }
+  [[ -n "${!v:-}" ]] || { echo "missing ${v} in .env: run \`just secrets .env\` (then vault-sync push finances)" >&2; exit 1; }
 done
 
 tmp="${out}.new"

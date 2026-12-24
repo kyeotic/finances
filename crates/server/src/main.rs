@@ -13,7 +13,7 @@ use std::time::Duration;
 use store::Database;
 
 #[derive(Parser)]
-#[command(name = "myapp", version, about = "The myapp server")]
+#[command(name = "finances", version, about = "The KyFy server")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -113,11 +113,11 @@ impl InternalArgs {
         let key = self.internal_api_key.as_deref().unwrap_or_default();
         anyhow::ensure!(
             !key.is_empty(),
-            "INTERNAL_BIND needs INTERNAL_API_KEY (myapp secrets init --env-file <file>)"
+            "INTERNAL_BIND needs INTERNAL_API_KEY (finances secrets init --env-file <file>)"
         );
         anyhow::ensure!(
             key.len() >= auth::MIN_KEY_LEN && key.bytes().all(|b| b.is_ascii_graphic()),
-            "INTERNAL_API_KEY must be at least {} printable characters (myapp secrets init)",
+            "INTERNAL_API_KEY must be at least {} printable characters (finances secrets init)",
             auth::MIN_KEY_LEN
         );
         let tls = match self.internal_tls_key.as_deref().filter(|k| !k.is_empty()) {
@@ -125,7 +125,7 @@ impl InternalArgs {
             None => {
                 anyhow::ensure!(
                     addr.ip().is_loopback(),
-                    "INTERNAL_BIND {bind} isn't loopback, so it needs INTERNAL_TLS_KEY: the bearer key must never cross the network in the clear (myapp secrets init --env-file <file>)"
+                    "INTERNAL_BIND {bind} isn't loopback, so it needs INTERNAL_TLS_KEY: the bearer key must never cross the network in the clear (finances secrets init --env-file <file>)"
                 );
                 None
             }
@@ -143,14 +143,14 @@ impl InternalArgs {
 pub struct AuthArgs {
     #[arg(long, env = "AUTH_MODE", default_value = "oidc")]
     pub auth_mode: String,
-    /// e.g. https://auth.myapp.example.com/
+    /// e.g. https://auth.finances.example.com/
     #[arg(long, env = "OIDC_ISSUER")]
     pub oidc_issuer: Option<String>,
     #[arg(long, env = "OIDC_CLIENT_ID")]
     pub oidc_client_id: Option<String>,
     #[arg(long, env = "OIDC_CLIENT_SECRET", hide_env_values = true)]
     pub oidc_client_secret: Option<String>,
-    /// The URL users open, e.g. https://myapp.example.com (callback: {PUBLIC_URL}/auth/callback).
+    /// The URL users open, e.g. https://finances.example.com (callback: {PUBLIC_URL}/auth/callback).
     #[arg(long, env = "PUBLIC_URL")]
     pub public_url: Option<String>,
     /// Who may log in: verified emails, comma-separated.
@@ -212,7 +212,7 @@ impl AuthArgs {
                 .map(|e| e.trim().to_string())
                 .filter(|e| !e.is_empty())
                 .collect(),
-            session_key: myapp_crypto::Key::from_hex(&session_key).context("SESSION_KEY")?,
+            session_key: finances_crypto::Key::from_hex(&session_key).context("SESSION_KEY")?,
             access_team_domain: access_team_domain
                 .trim()
                 .trim_start_matches("https://")
@@ -225,7 +225,7 @@ impl AuthArgs {
 
 #[derive(Args, Clone)]
 pub struct DataArgs {
-    /// The SQLite file: all of the app's state. `/data/myapp.db` in the image.
+    /// The SQLite file: all of the app's state. `/data/finances.db` in the image.
     #[arg(long, env = "DATABASE_PATH")]
     pub database_path: PathBuf,
     /// Where the periodic snapshot for restic goes; empty = off. `/data/backup` in

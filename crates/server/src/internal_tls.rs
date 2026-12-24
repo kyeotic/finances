@@ -1,5 +1,5 @@
 //! TLS for the internal listener: its bearer key acts as the owner, so it must never
-//! cross the LAN in the clear. `INTERNAL_TLS_KEY` (32 bytes hex, `myapp secrets init`) is an
+//! cross the LAN in the clear. `INTERNAL_TLS_KEY` (32 bytes hex, `finances secrets init`) is an
 //! Ed25519 seed; at startup it becomes a self-signed certificate, and clients pin its public key
 //! (`curl --pinnedpubkey`, see `scripts/api`) instead of trusting a CA.
 
@@ -31,13 +31,14 @@ const SPKI_PREFIX: [u8; 12] = [
 /// The server's TLS config and its pin, `sha256//<base64 of the SPKI's SHA-256>` (the form
 /// `curl --pinnedpubkey` takes; not a secret).
 pub fn server_config(seed_hex: &str) -> Result<(Arc<ServerConfig>, String)> {
-    let seed = unhex32(seed_hex.trim())
-        .context("INTERNAL_TLS_KEY must be 32 bytes as 64 hex characters (myapp secrets init)")?;
+    let seed = unhex32(seed_hex.trim()).context(
+        "INTERNAL_TLS_KEY must be 32 bytes as 64 hex characters (finances secrets init)",
+    )?;
     let mut pkcs8 = PKCS8_PREFIX.to_vec();
     pkcs8.extend_from_slice(&seed);
     let key = PrivatePkcs8KeyDer::from(pkcs8);
     let pair = rcgen::KeyPair::try_from(&key).context("INTERNAL_TLS_KEY")?;
-    let cert = rcgen::CertificateParams::new(vec!["myapp-internal".to_string()])?
+    let cert = rcgen::CertificateParams::new(vec!["finances-internal".to_string()])?
         .self_signed(&pair)
         .context("the internal API's certificate")?;
     let mut spki = SPKI_PREFIX.to_vec();

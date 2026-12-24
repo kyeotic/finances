@@ -1,12 +1,12 @@
 [package]
-name = "myapp-ui"
+name = "finances-ui"
 description = "The web UI: Leptos, rendered in the browser (CSR)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-myapp-api.workspace = true
+finances-api.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 leptos_router = "0.8"
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
