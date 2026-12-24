@@ -1,6 +1,7 @@
 mod accounts;
 mod api;
 mod labels;
+mod ledger;
 mod transactions;
 mod when;
 
