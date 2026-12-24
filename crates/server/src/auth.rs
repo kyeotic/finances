@@ -96,6 +96,13 @@ pub fn local_path(to: &str) -> String {
     if ok { to.to_string() } else { "/".to_string() }
 }
 
+/// The login's own URL, returning to `to`.
+pub fn login_url(to: &str) -> String {
+    let url = reqwest::Url::parse_with_params("http://localhost/auth/login", [("to", to)])
+        .expect("a valid URL");
+    format!("{}?{}", url.path(), url.query().unwrap_or_default())
+}
+
 fn random_token() -> String {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).expect("OS RNG");
@@ -979,6 +986,91 @@ mod tests {
         let (h, state) = start(public, "sub-1", "me@x.test").await;
         let (again, _) = public.callback(&db, &h, "the-code", &state).await.unwrap();
         assert_eq!(again.uid, session.uid);
+    }
+
+    /// Opening a page without a live session starts the login; the UI's files and a logged-in
+    /// user's pages are served.
+    #[tokio::test]
+    async fn pages_send_logged_out_browsers_to_the_login() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("finances-ui-{}", ulid::Ulid::new()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<html></html>").unwrap();
+        std::fs::write(dir.join("app.js"), "").unwrap();
+
+        let key = Key::from_bytes(&[9; 32]);
+        let oidc = Oidc::new(OidcConfig {
+            issuer: ISS.into(),
+            client_id: "client".into(),
+            client_secret: None,
+            public_url: "https://finances.example.test".into(),
+            session_key: key.clone(),
+            access_team_domain: "team.example.test".into(),
+            access_aud: "app-aud".into(),
+        })
+        .unwrap();
+        *oidc.access_keys.lock().await = Some((jwks(), Instant::now()));
+        let access = token(
+            serde_json::json!({
+                "iss": "https://team.example.test", "aud": ["app-aud"], "sub": "u", "exp": now() + 300,
+            }),
+            Some("test"),
+            Algorithm::EdDSA,
+        );
+        let db = Database::in_memory().await;
+        let uid = db.upsert_oidc_user("sub-1", None, None).await.unwrap();
+        let exp = now() + 300;
+        let sid = db
+            .start_session(&uid, exp as i64, None, now() as i64)
+            .await
+            .unwrap();
+        let session = Session {
+            sid: sid.clone(),
+            uid: uid.clone(),
+            email: None,
+            name: None,
+            exp,
+        };
+        let session = format!("{SESSION_COOKIE}={}", seal_session(&key, &session));
+        let state = crate::http::AppState {
+            auth: Auth::Oidc(Arc::new(oidc)),
+            db: db.clone(),
+        };
+        let app = crate::http::router(state, Some(dir.clone()));
+        let open = |path: &'static str, accept: &'static str, cookie: &str| {
+            let req = Request::get(path)
+                .header(ACCESS_HEADER, &access)
+                .header(header::ACCEPT, accept)
+                .header(header::COOKIE, cookie)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let res = app.oneshot(req).await.unwrap();
+                let to = res.headers().get(header::LOCATION);
+                (res.status(), to.map(|v| v.to_str().unwrap().to_string()))
+            }
+        };
+        let html = "text/html,application/xhtml+xml,*/*;q=0.8";
+        let login = |to: &str| (StatusCode::SEE_OTHER, Some(format!("/auth/login?to={to}")));
+        let served = (StatusCode::OK, None);
+
+        assert_eq!(open("/", html, "").await, login("%2F"));
+        assert_eq!(
+            open("/items/42?x=1&y=2", html, "").await,
+            login("%2Fitems%2F42%3Fx%3D1%26y%3D2"),
+            "back to the same page, its whole query included"
+        );
+        assert_eq!(open("/app.js", "*/*", "").await, served);
+        assert_eq!(open("/items/42", html, &session).await, served);
+        assert_eq!(
+            open("/api/me", html, "").await.0,
+            StatusCode::UNAUTHORIZED,
+            "the API answers, it doesn't redirect"
+        );
+        db.end_session(&uid, &sid).await.unwrap();
+        assert_eq!(open("/", html, &session).await, login("%2F"), "logged out");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn with_auth(value: &str) -> HeaderMap {

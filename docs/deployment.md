@@ -26,8 +26,9 @@ gets nothing but the health checks.
 5. **The Docker host** needs the external network `monitoring` (homelab's uptime-kuma stack creates
    it) and host port 8082 free.
 6. **Deploy.** `just deploy`.
-7. **Log in** at `https://finance.kye.dev`. Access sends you to Auth0 if you aren't signed in, and the
-   app's own login then goes through silently.
+7. **Log in** at `https://finance.kye.dev`. Access sends you to Auth0 if you aren't signed in. The
+   server then sends any page opened without a session through the app's own login, which goes
+   through silently.
 
 **The first person to log in becomes the owner**, whom the internal API acts as. Anyone with an
 account in the Auth0 tenant can log in, so do it yourself right after the first deploy.

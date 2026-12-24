@@ -67,7 +67,13 @@ pub fn router(state: AppState, ui_dir: Option<PathBuf>) -> Router {
         scripts = std::fs::read_to_string(&index)
             .map(|html| inline_script_hashes(&html))
             .unwrap_or_default();
-        app = app.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)));
+        let ui = Router::new()
+            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                require_login,
+            ));
+        app = app.fallback_service(ui);
     }
     let csp = content_security_policy(&scripts);
     app.layer(axum::middleware::from_fn_with_state(state, require_access))
@@ -147,6 +153,26 @@ async fn require_access(
                 .into_response()
         }
     }
+}
+
+/// Sends a browser opening a page without a session to the login, which returns it to the same
+/// page. The provider doesn't ask again if it knows the user, and they just came through Cloudflare
+/// Access's login there, so they normally see none of it. The UI's other files need no session.
+async fn require_login(
+    State(s): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let page = req
+        .headers()
+        .get(axum::http::header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"));
+    if !page || s.auth.session(&s.db, req.headers()).await.is_some() {
+        return next.run(req).await;
+    }
+    let to = req.uri().path_and_query().map_or("/", |p| p.as_str());
+    Redirect::to(&auth::login_url(to)).into_response()
 }
 
 /// Response headers for the public listener. A response that sets its own CSP
