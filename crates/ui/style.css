@@ -607,7 +607,7 @@ td.name > div {
   font-weight: 700;
   line-height: 22px;
 }
-/* Exempting saves in a moment and leaves the picker open, so don't let everything in it flash. */
+/* A checkbox saves in a moment and leaves the picker open, so don't let everything in it flash. */
 .pick :disabled { opacity: 1; }
 /* The line that ties a folder's categories to it. */
 .tree button {

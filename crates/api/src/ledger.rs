@@ -111,6 +111,8 @@ pub struct Edits {
     pub bucket_id: Option<String>,
     /// Exempt from analysis: reports leave the transaction out. No source has a say in it.
     pub exempt: bool,
+    /// Whether it's an internal transfer, instead of what we worked out.
+    pub transfer: Option<bool>,
 }
 
 /// A transaction as the user sees it, their edits applied.
@@ -134,12 +136,16 @@ pub struct Transaction {
     /// Plaid's category, when we have none of our own for it.
     pub plaid_category: Option<String>,
     pub bucket: Option<LabelRef>,
+    /// An internal transfer: money moved between the user's own accounts, neither spending nor income.
+    pub transfer: bool,
+    /// The account on its other side, if that side was found.
+    pub transfer_account: Option<String>,
     pub edits: Edits,
 }
 
 /// `GET /api/transactions`, newest first. The query's `merchant`, `category`, `bucket` and
-/// `account` take an id (`none` for transactions without a merchant, category or bucket), `q`
-/// searches, and `offset` pages.
+/// `account` take an id (`none` for transactions without a merchant, category or bucket), `transfer`
+/// takes `none` or `only`, `q` searches, and `offset` pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transactions {
     pub transactions: Vec<Transaction>,

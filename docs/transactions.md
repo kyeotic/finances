@@ -40,6 +40,38 @@ Reports are to leave these transactions out; nothing reads it yet, and the total
 count them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
 it.
 
+## Internal transfers
+
+Money moved between two of the user's accounts is neither spending nor income, and neither is paying
+off a credit card. A transaction is a transfer if `COALESCE(user_transfer, transfer)` (`TRANSFER` in
+`store/ledger.rs`). Reports are to leave transfers out, also for one account alone. The totals on
+`/transactions` count them unless its filter says **No transfers**.
+
+`find_transfers` fills `transfer`, and `transfer_with` with the other side if it finds one. It runs
+after every import and at startup, so a change to the rules in `crates/server/src/transfers.rs` reaches
+older transactions too. The bank's text and Plaid's category say how likely one is:
+
+| Clue | Examples | A transfer |
+|---|---|---|
+| sure | a card's bill, "to savings", the user's brokerage | always, even if the other account isn't in KyFy |
+| possible | "transfer", "payment", "deposit" | with another side that is possible or sure too |
+| none | anything else | as the only match of a sure one |
+| within | a brokerage's cash going in or out of its money market fund | always, without another side |
+
+The two sides have opposite amounts in different accounts, up to 5 days apart. Of several equal ones,
+as many as possible are paired, nearest first. Opposite amounts alone aren't enough, because they are
+often a purchase and a refund at another shop. Categories from Beacon aren't used: it files many
+purchases under transfers. Payments through Venmo, Cash App or Zelle may go to other people, so the user
+marks the ones that don't.
+
+The **Internal transfer** checkbox, under **Edit** and in the category picker, shows what was found and
+sets `user_transfer`, which wins and survives imports. It decides about the other side too: one the user
+marks counts as sure, and one the user clears is nobody's other side. **Undo my edits** goes back to
+what was found.
+
+A transfer whose other account isn't in KyFy is one-sided (`transfer_with` is null). The purchases on a
+card that isn't in KyFy are then in no report, and neither is income that went to such an account first.
+
 ## Logos
 
 Plaid sends the address of a merchant's logo. The browser loads nothing from other sites, so it asks

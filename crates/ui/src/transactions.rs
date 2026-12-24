@@ -11,7 +11,7 @@ use std::collections::HashMap;
 const PAGE: u64 = 100;
 /// How many recently chosen categories the picker offers first.
 const RECENT: usize = 5;
-const FILTERS: [&str; 5] = ["merchant", "category", "bucket", "account", "q"];
+const FILTERS: [&str; 6] = ["merchant", "category", "bucket", "account", "transfer", "q"];
 
 /// What the edit form and the filters choose from.
 #[derive(Clone, Default)]
@@ -58,6 +58,15 @@ fn hues(categories: &[Label]) -> HashMap<Option<String>, u32> {
         hues.entry(c.folder.clone()).or_insert(next as u32);
     }
     hues
+}
+
+/// What a transfer says under its name.
+fn transfer_text(t: &Transaction) -> Option<String> {
+    let way = if t.amount_cents < 0 { "to" } else { "from" };
+    t.transfer.then(|| match &t.transfer_account {
+        Some(account) => format!("Transfer {way} {account}"),
+        None => "Internal transfer".into(),
+    })
 }
 
 #[component]
@@ -130,13 +139,14 @@ pub fn TransactionsPage() -> impl IntoView {
             view! { <a href=format!("/transactions?{kind}={}", l.id)>{l.name.clone()}</a> }
         };
         let logo = t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone());
-        // Saving a note, a category or the exemption changes it here, for the edit form too.
+        // Saving a note or anything in the category picker changes it here, for the edit form too.
         let current = RwSignal::new(t.clone());
         let details = move || {
             let t = current.get();
             let details: Vec<_> = [
                 t.time.as_ref().and_then(|time| when::clock(time, &t.date)),
                 t.pending.then(|| "Pending".into()),
+                transfer_text(&t),
                 t.edits.exempt.then(|| "Exempt".into()),
             ]
             .into_iter()
@@ -146,6 +156,14 @@ pub fn TransactionsPage() -> impl IntoView {
         };
         // Where the category picker opens, while it's open.
         let picking = RwSignal::new(None::<(i32, i32)>);
+        let was_transfer = t.edits.transfer;
+        let done_picking = move || {
+            picking.set(None);
+            // It may have changed the transfer's other side, in another row.
+            if current.with_untracked(|t| t.edits.transfer != was_transfer) {
+                list.refetch();
+            }
+        };
         let pick = move |e: leptos::ev::MouseEvent| {
             e.prevent_default();
             picking.set(Some((e.client_x(), e.client_y())));
@@ -218,7 +236,7 @@ pub fn TransactionsPage() -> impl IntoView {
                                         categories=untrack(known_categories)
                                         at
                                         picked=move || categories.refetch()
-                                        close=move || picking.set(None)
+                                        close=done_picking
                                     />
                                 }
                             })
@@ -354,6 +372,13 @@ pub fn TransactionsPage() -> impl IntoView {
                             options=k.buckets.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
                             on_change=move |v| go.run(("bucket", v))
                         />
+                        <Choose
+                            label="With transfers"
+                            none=Some("No transfers")
+                            current=filter("transfer")
+                            options=vec![("only".into(), "Only transfers".into())]
+                            on_change=move |v| go.run(("transfer", v))
+                        />
                         {k
                             .merchants
                             .iter()
@@ -450,8 +475,8 @@ fn touch() -> bool {
 }
 
 /// Every category at once, so that one click changes the transaction's. It opens at the pointer, with
-/// the ones the user chose last on top. A phone shows it as a sheet at the bottom. Exempting the
-/// transaction saves too, but leaves it open.
+/// the ones the user chose last on top. A phone shows it as a sheet at the bottom. The checkboxes save
+/// too, but leave it open.
 #[component]
 fn Pick(
     t: RwSignal<Transaction>,
@@ -481,12 +506,16 @@ fn Pick(
         }
     };
     let exempt = RwSignal::new(t.with_untracked(|t| t.edits.exempt));
+    let transfer = RwSignal::new(t.with_untracked(|t| t.transfer));
     let save = Action::new_local(move |edits: &Edits| {
         let was = t.get_untracked();
         let edits = edits.clone();
         async move {
             let saved = api::put(&format!("/api/transactions/{}/edits", was.id), &edits).await;
-            t.set(saved.inspect_err(|_| exempt.set(was.edits.exempt))?);
+            t.set(saved.inspect_err(|_| {
+                exempt.set(was.edits.exempt);
+                transfer.set(was.transfer);
+            })?);
             if edits.category_id != was.edits.category_id {
                 picked();
                 shut();
@@ -581,6 +610,20 @@ fn Pick(
                         }
                     />
                     "Exempt from analysis"
+                </label>
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        bind:checked=transfer
+                        disabled=move || save.pending().get()
+                        on:change=move |e| {
+                            save.dispatch_local(Edits {
+                                transfer: Some(event_target_checked(&e)),
+                                ..t.get_untracked().edits
+                            });
+                        }
+                    />
+                    "Internal transfer"
                 </label>
                 <Amount cents />
             </header>
@@ -681,6 +724,7 @@ fn Edit(
     let bucket = RwSignal::new(label(&t.bucket));
     let note = RwSignal::new(t.note.clone().unwrap_or_default());
     let exempt = RwSignal::new(t.edits.exempt);
+    let transfer = RwSignal::new(t.transfer);
 
     let was = t.clone();
     let save = Action::new_local(move |undo: &bool| {
@@ -730,6 +774,11 @@ fn Edit(
                     ),
                     bucket_id: chosen(bucket.get_untracked(), &was.bucket, was.edits.bucket_id),
                     exempt: exempt.get_untracked(),
+                    transfer: if transfer.get_untracked() == was.transfer {
+                        was.edits.transfer
+                    } else {
+                        Some(transfer.get_untracked())
+                    },
                 }
             };
             let url = format!("/api/transactions/{}/edits", was.id);
@@ -799,6 +848,12 @@ fn Edit(
             <label class="check">
                 <input type="checkbox" bind:checked=exempt />
                 "Exempt from analysis"
+            </label>
+            <label class="check">
+                <input type="checkbox" bind:checked=transfer />
+                <span>
+                    "Internal transfer" {t.edits.transfer.map(|_| view! { " " <em>"Edited"</em> })}
+                </span>
             </label>
             <div class="bar">
                 <button class="primary">"Save"</button>

@@ -8,6 +8,7 @@ mod secrets;
 mod snapshot;
 mod sqlexec;
 mod store;
+mod transfers;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};

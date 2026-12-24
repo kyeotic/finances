@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../../migrations/0005_category_last_set.sql"),
     ),
     (6, include_str!("../../../migrations/0006_exempt.sql")),
+    (7, include_str!("../../../migrations/0007_transfers.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -58,6 +59,13 @@ impl Database {
             writing: Arc::default(),
         };
         s.migrate().await?;
+        // The rules, or the column they fill, may be newer than the transactions.
+        for r in
+            s.db.query(Stmt::new("SELECT id FROM users", vec![]))
+                .await?
+        {
+            s.find_transfers(&r.str(0)?).await?;
+        }
         Ok(s)
     }
 

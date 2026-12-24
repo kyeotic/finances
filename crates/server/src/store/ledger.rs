@@ -3,6 +3,7 @@
 
 use super::{Database, NOW, Res, StoreError};
 use crate::matching::{self, Entry};
+use crate::transfers::{self, Clue};
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Imported, Label, LabelKind, LabelName, LabelRef,
     Report, Transaction, Transactions, UnassignedAccount,
@@ -77,13 +78,14 @@ pub struct Delivery<'a> {
     pub cursor: Option<(&'a str, &'a str)>,
 }
 
-/// What `GET /api/transactions` filters on. The ids may be `none`.
+/// What `GET /api/transactions` filters on. The ids may be `none`, and `transfer` is `none` or `only`.
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct Filter {
     pub merchant: Option<String>,
     pub category: Option<String>,
     pub bucket: Option<String>,
     pub account: Option<String>,
+    pub transfer: Option<String>,
     pub q: Option<String>,
     #[serde(default)]
     pub offset: u64,
@@ -124,6 +126,9 @@ const LEDGER: &str = "\
     LEFT JOIN buckets b ON b.id = COALESCE(t.user_bucket_id, t.bucket_id) \
     WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2";
 
+/// Whether a transaction of [`LEDGER`] is an internal transfer. The user's word wins.
+const TRANSFER: &str = "COALESCE(t.user_transfer, t.transfer)";
+
 /// A logo belongs to what its source calls the merchant, so it follows the merchant here to every
 /// transaction, whoever reported it. The user is `?1`.
 const LOGOS: &str = "\
@@ -141,7 +146,9 @@ fn columns() -> String {
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
              ORDER BY r.id DESC LIMIT 1) END, \
          t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id, \
-         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0), t.exempt"
+         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0), t.exempt, \
+         {TRANSFER}, t.user_transfer, (SELECT a.name FROM transactions o JOIN accounts a ON a.id = o.account_id \
+             WHERE o.id = t.transfer_with AND {TRANSFER})"
     )
 }
 
@@ -171,9 +178,12 @@ fn transaction(r: &Row) -> Res<Transaction> {
             category_id: r.opt_str(17)?,
             bucket_id: r.opt_str(18)?,
             exempt: r.bool(21)?,
+            transfer: r.opt_i64(23)?.map(|v| v != 0),
         },
         time: r.opt_str(19)?,
         logo: r.bool(20)?,
+        transfer: r.bool(22)?,
+        transfer_account: r.opt_str(24)?,
     })
 }
 
@@ -428,8 +438,69 @@ impl Database {
         stmts.extend(learn(user_id));
         stmts.extend(resolve(user_id));
         let changed = self.exec(stmts).await?;
+        self.find_transfers(user_id).await?;
         done.updated += seen_at.into_iter().filter(|i| changed[*i] > 0).count();
         Ok(done)
+    }
+
+    /// Work out which of the user's transactions are internal transfers, from what the sources say and
+    /// the user's own answers. Call it after a change to either, holding `writing`. It's apart from that
+    /// change's batch, because it reads the result; if the server stops in between, `open` does it.
+    pub(super) async fn find_transfers(&self, user_id: &str) -> Res<()> {
+        // What the user says isn't one can't be another's other side either.
+        let mut stmts = vec![Stmt::new(
+            "UPDATE transactions SET transfer = 0, transfer_with = NULL \
+             WHERE user_id = ? AND transfer = 1 AND (live = 0 OR user_transfer = 0)",
+            params![user_id],
+        )];
+        // Made-up accounts have no transfers with real ones.
+        for sandbox in [false, true] {
+            // Each one's id, and what's stored.
+            let mut stored = Vec::<(String, bool, Option<String>)>::new();
+            let mut entries = Vec::<transfers::Entry>::new();
+            for r in self
+                .db
+                .query(Stmt::new(
+                    "SELECT t.id, t.transfer, t.transfer_with, t.account_id, t.date, t.amount_cents, t.user_transfer, \
+                       r.raw_description, CASE WHEN r.source = 'plaid' THEN r.category_key END \
+                     FROM transactions t JOIN accounts a ON a.id = t.account_id \
+                     JOIN transaction_reports r ON r.transaction_id = t.id AND r.removed_at IS NULL \
+                     WHERE t.user_id = ? AND a.sandbox = ? AND t.live = 1 AND t.user_transfer IS NOT 0 ORDER BY t.id",
+                    params![user_id, sandbox],
+                ))
+                .await?
+            {
+                let id = r.str(0)?;
+                let amount_cents = r.i64(5)?;
+                let mut clue = transfers::clue(amount_cents, &r.str(7)?, r.opt_str(8)?.as_deref());
+                if r.opt_i64(6)?.is_some() {
+                    clue = clue.max(Clue::Sure);
+                }
+                if stored.last().is_some_and(|(last, ..)| *last == id) {
+                    let entry = entries.last_mut().expect("one per id");
+                    entry.clue = entry.clue.max(clue);
+                    continue;
+                }
+                stored.push((id, r.bool(1)?, r.opt_str(2)?));
+                entries.push(transfers::Entry {
+                    account: r.str(3)?,
+                    day: need_day(&r.str(4)?)?,
+                    amount_cents,
+                    clue,
+                });
+            }
+            for ((id, was, was_with), (is, with)) in stored.iter().zip(transfers::find(&entries)) {
+                let with = with.map(|other| &stored[other].0);
+                if (*was, was_with.as_ref()) != (is, with) {
+                    stmts.push(Stmt::new(
+                        "UPDATE transactions SET transfer = ?, transfer_with = ? WHERE id = ? AND user_id = ?",
+                        params![is, with, id, user_id],
+                    ));
+                }
+            }
+        }
+        self.exec(stmts).await?;
+        Ok(())
     }
 
     fn label_stmts(user_id: &str, source: &str, reports: &[NewReport]) -> Vec<Stmt> {
@@ -763,6 +834,11 @@ impl Database {
                 }
             }
         }
+        match filter.transfer.as_deref() {
+            Some("none") => conditions.push_str(&format!(" AND NOT {TRANSFER}")),
+            Some("only") => conditions.push_str(&format!(" AND {TRANSFER}")),
+            _ => {}
+        }
         if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
             conditions.push_str(
                 " AND (instr(lower(COALESCE(t.user_description, m.name, t.description)), lower(?)) \
@@ -821,6 +897,8 @@ impl Database {
         id: &str,
         edits: &Edits,
     ) -> Res<Transaction> {
+        let _one_at_a_time = self.writing.lock().await;
+        let was = self.transaction(user_id, id).await?.edits;
         let mine = |table| {
             format!("(? IS NULL OR EXISTS (SELECT 1 FROM {table} WHERE id = ? AND user_id = ?))")
         };
@@ -831,6 +909,7 @@ impl Database {
             edits.category_id.as_ref(),
             edits.bucket_id.as_ref(),
             edits.exempt,
+            edits.transfer,
             id,
             user_id
         ];
@@ -856,7 +935,7 @@ impl Database {
                 Stmt::new(
                 format!(
                     "UPDATE transactions SET user_description = ?, user_note = ?, user_merchant_id = ?, \
-                     user_category_id = ?, user_bucket_id = ?, exempt = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
+                     user_category_id = ?, user_bucket_id = ?, exempt = ?, user_transfer = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
                     mine("merchants"),
                     mine("categories"),
                     mine("buckets")
@@ -866,6 +945,9 @@ impl Database {
             .await?;
         if changed[1] == 0 {
             return Err(StoreError::NotFound);
+        }
+        if edits.transfer != was.transfer {
+            self.find_transfers(user_id).await?;
         }
         self.transaction(user_id, id).await
     }
@@ -920,7 +1002,7 @@ impl Database {
         ];
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
-        Ok(())
+        self.find_transfers(user_id).await
     }
 
     // ---- possible duplicates ----------------------------------------------------------------
@@ -971,10 +1053,11 @@ impl Database {
         }
         let mut stmts = vec![
             Stmt::new(
-                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_bucket_id, exempt) = \
+                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_bucket_id, exempt, user_transfer) = \
                  (SELECT COALESCE(transactions.user_description, b.user_description), COALESCE(transactions.user_note, b.user_note), \
                    COALESCE(transactions.user_merchant_id, b.user_merchant_id), COALESCE(transactions.user_category_id, b.user_category_id), \
-                   COALESCE(transactions.user_bucket_id, b.user_bucket_id), MAX(transactions.exempt, b.exempt) FROM transactions b WHERE b.id = ? AND b.user_id = ?) \
+                   COALESCE(transactions.user_bucket_id, b.user_bucket_id), MAX(transactions.exempt, b.exempt), \
+                   COALESCE(transactions.user_transfer, b.user_transfer) FROM transactions b WHERE b.id = ? AND b.user_id = ?) \
                  WHERE id = ? AND user_id = ?",
                 params![b, user_id, a, user_id],
             ),
@@ -990,7 +1073,7 @@ impl Database {
         stmts.extend(learn(user_id));
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
-        Ok(())
+        self.find_transfers(user_id).await
     }
 
     /// `a` and `b` are two transactions: don't ask again.
@@ -1481,6 +1564,7 @@ mod tests {
         let (stream, new) = with("STREAMCO 1");
         let exempt = Edits {
             exempt: true,
+            transfer: Some(true),
             ..Default::default()
         };
         db.edit_transaction(&user, &new, &exempt).await.unwrap();
@@ -1491,6 +1575,7 @@ mod tests {
             exempt.len() == 1 && exempt[0].id == stream,
             "it stays exempt"
         );
+        assert!(exempt[0].transfer, "and a transfer");
         assert!(db.duplicates(&user, false).await.unwrap().is_empty());
         assert_eq!(all(&db, &user).await.len(), 2);
 
@@ -1501,6 +1586,104 @@ mod tests {
         assert_eq!(all(&db, &user).await.len(), 3);
         let left = db.duplicates(&user, false).await.unwrap();
         assert!(left.iter().all(|p| p.a.id != stream && p.b.id != stream));
+    }
+
+    #[tokio::test]
+    async fn transfers_are_found_unless_the_user_says_otherwise() {
+        let (db, user) = setup().await;
+        let savings = |r: NewReport| NewReport {
+            account_key: "Savings".into(),
+            ..r
+        };
+        let import = async |rows: Vec<NewReport>| {
+            let mut d = delivery(BEACON, rows);
+            d.accounts.push(SourceAccount {
+                external_key: "Savings".into(),
+                name: "Savings".into(),
+                institution: None,
+                kind: None,
+                mask: None,
+            });
+            db.take_in(&user, d).await.unwrap()
+        };
+        assert!(import(vec![]).await.needs_accounts);
+        let assign = AssignAccount {
+            id: db.unassigned_accounts(&user, false).await.unwrap()[0]
+                .id
+                .clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+        let rows = || {
+            vec![
+                report("out", "2026-03-02", -100_000, "TRANSFER 1"),
+                savings(report("in", "2026-03-04", 100_000, "DEPOSIT")),
+                report("check", "2026-03-10", -7_000, "CHECK 5"),
+                savings(report("credit", "2026-03-11", 7_000, "CREDIT")),
+                report("lunch", "2026-03-12", -1_500, "LUNCH"),
+            ]
+        };
+        import(rows()).await;
+        // Each transfer, by its text, and the account on its other side.
+        let transfers = async || {
+            let mut found: Vec<_> = all(&db, &user).await;
+            found.retain(|t| t.transfer);
+            found
+                .into_iter()
+                .map(|t| (t.description, t.transfer_account.unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        let pair = |a: &str, b: &str| {
+            [
+                (a.to_string(), LINE.to_string()),
+                (b.to_string(), "Savings".to_string()),
+            ]
+        };
+        let found = pair("DEPOSIT", "TRANSFER 1");
+        assert_eq!(transfers().await, found);
+        let accounts = db.accounts(&user, false).await.unwrap();
+        let checking = accounts.iter().find(|a| a.name == LINE).unwrap();
+        let of_checking = |transfer: &str| Filter {
+            account: Some(checking.id.clone()),
+            transfer: Some(transfer.into()),
+            ..Default::default()
+        };
+        let list = db
+            .transactions(&user, false, &of_checking("none"))
+            .await
+            .unwrap();
+        assert_eq!((list.count, list.out_cents), (2, -8_500));
+        let list = db
+            .transactions(&user, false, &of_checking("only"))
+            .await
+            .unwrap();
+        assert_eq!((list.count, list.out_cents), (1, -100_000));
+
+        let say = async |text: &str, transfer| {
+            let list = all(&db, &user).await;
+            let t = list.iter().find(|t| t.description == text).unwrap();
+            let edits = Edits {
+                transfer,
+                ..Default::default()
+            };
+            db.edit_transaction(&user, &t.id, &edits).await.unwrap()
+        };
+        // The user's answer decides about the other side too, and an import doesn't change it.
+        assert!(!say("TRANSFER 1", Some(false)).await.transfer);
+        let marked = say("CHECK 5", Some(true)).await;
+        assert_eq!(marked.transfer_account.as_deref(), Some("Savings"));
+        let marked = pair("CREDIT", "CHECK 5");
+        assert_eq!(transfers().await, marked);
+        let mut newer = rows();
+        for r in &mut newer {
+            r.payload += " changed";
+        }
+        assert_eq!(import(newer).await.updated, 5);
+        assert_eq!(transfers().await, marked);
+
+        say("TRANSFER 1", None).await;
+        say("CHECK 5", None).await;
+        assert_eq!(transfers().await, found, "without them, ours");
     }
 
     #[tokio::test]
