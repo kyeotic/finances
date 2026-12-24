@@ -1,4 +1,4 @@
-//! Linking bank logins through Plaid (docs/plaid.md).
+//! Linking bank logins through Plaid, and fetching their transactions (docs/plaid.md).
 //!
 //! It uses Hosted Link: the browser goes to a page on Plaid's site and comes back to `/accounts`, so
 //! the UI loads nothing from another origin. The server then asks Plaid for the session's result and
@@ -9,9 +9,11 @@
 //! `PLAID_TOKEN_KEY`.
 
 use crate::auth;
-use crate::store::{Database, NewItem, OpenLink};
+use crate::store::ledger::{Delivery, Named, NamedCategory, NewReport, PLAID, SourceAccount};
+use crate::store::{Database, NewItem, OpenLink, SyncItem};
 use anyhow::{Context, Result, anyhow};
 use clap::Args;
+use finances_api::ledger::Imported;
 use finances_crypto::{Key, Keyring};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::Deserialize;
@@ -82,6 +84,8 @@ pub struct Plaid {
     token_keys: Keyring,
     /// Held while collecting, so two page loads don't exchange the same public token.
     collecting: tokio::sync::Mutex<()>,
+    /// Held while syncing: a sync continues from the cursor the last one stored.
+    syncing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +127,80 @@ struct Institution {
 struct Exchanged {
     access_token: String,
     item_id: String,
+}
+
+#[derive(Deserialize)]
+struct SyncPage {
+    accounts: Vec<PlaidAccount>,
+    added: Vec<Value>,
+    modified: Vec<Value>,
+    removed: Vec<Removed>,
+    next_cursor: String,
+    has_more: bool,
+    transactions_update_status: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlaidAccount {
+    account_id: String,
+    name: String,
+    mask: Option<String>,
+    subtype: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Removed {
+    transaction_id: String,
+}
+
+/// The parts of a transaction we use. The rest stays in the report's payload.
+#[derive(Deserialize)]
+struct PlaidTransaction {
+    transaction_id: String,
+    pending_transaction_id: Option<String>,
+    account_id: String,
+    /// Positive is money out.
+    amount: f64,
+    date: String,
+    authorized_date: Option<String>,
+    pending: bool,
+    name: String,
+    original_description: Option<String>,
+    merchant_name: Option<String>,
+    merchant_entity_id: Option<String>,
+    personal_finance_category: Option<PlaidCategory>,
+}
+
+#[derive(Deserialize)]
+struct PlaidCategory {
+    detailed: String,
+}
+
+fn report(payload: &Value) -> Result<NewReport> {
+    let t = PlaidTransaction::deserialize(payload).context("unexpected transaction from Plaid")?;
+    let merchant = t.merchant_name.filter(|m| !m.trim().is_empty());
+    Ok(NewReport {
+        account_key: t.account_id,
+        external_id: t.transaction_id,
+        replaces: t.pending_transaction_id,
+        posted_date: (!t.pending).then(|| t.date.clone()),
+        date: t.authorized_date.unwrap_or(t.date),
+        amount_cents: -(t.amount * 100.0).round() as i64,
+        pending: t.pending,
+        raw_description: t.original_description.unwrap_or_else(|| t.name.clone()),
+        description: merchant.clone().unwrap_or(t.name),
+        note: None,
+        merchant: merchant.map(|name| Named {
+            key: t.merchant_entity_id.unwrap_or_else(|| name.clone()),
+            name: name.trim().into(),
+        }),
+        category: t.personal_finance_category.map(|c| NamedCategory {
+            key: c.detailed,
+            folder_and_name: None,
+        }),
+        bucket: None,
+        payload: payload.to_string(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -169,6 +247,7 @@ impl Plaid {
             return_url: format!("{}/accounts", public_url.trim_end_matches('/')),
             token_keys: Keyring::new(token_key, vec![]),
             collecting: tokio::sync::Mutex::new(()),
+            syncing: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -290,16 +369,102 @@ impl Plaid {
         db.finish_plaid_link(user_id, &link.id).await?;
         Ok(added.len())
     }
+
+    /// Fetch what changed at each of the user's banks since the last time. One that fails doesn't
+    /// hold up the others.
+    pub async fn sync(&self, db: &Database, user_id: &str) -> Result<Imported> {
+        let _one_at_a_time = self.syncing.lock().await;
+        let mut all = Imported::default();
+        for item in db.plaid_items_to_sync(user_id, self.environment).await? {
+            match self.sync_item(db, user_id, &item).await {
+                Ok(one) => {
+                    all.added += one.added;
+                    all.matched += one.matched;
+                    all.updated += one.updated;
+                    all.needs_accounts |= one.needs_accounts;
+                    all.preparing |= one.preparing;
+                }
+                Err(e) => {
+                    let bank = item.institution.as_deref().unwrap_or("A bank");
+                    let failed = format!("{bank}: {e:#}");
+                    tracing::warn!(item_id = %item.item_id, error = %failed, "plaid sync");
+                    all.failed.push(failed);
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    async fn sync_item(&self, db: &Database, user_id: &str, item: &SyncItem) -> Result<Imported> {
+        let token = self
+            .token_keys
+            .open(&item.access_token, token_aad(&item.item_id).as_bytes())
+            .context("can't open its access token")?;
+        let token = String::from_utf8(token).context("its access token")?;
+        let mut cursor = item.cursor.clone().unwrap_or_default();
+        let mut accounts: Vec<SourceAccount> = vec![];
+        let (mut reports, mut removed) = (vec![], vec![]);
+        // Everything is stored with the last cursor, so a sync that breaks off changes nothing.
+        let preparing = loop {
+            let page: SyncPage = self
+                .call(
+                    "/transactions/sync",
+                    json!({
+                        "access_token": token,
+                        "cursor": cursor,
+                        "count": 500,
+                        "options": { "include_original_description": true },
+                    }),
+                )
+                .await?;
+            for a in page.accounts {
+                if !accounts.iter().any(|b| b.external_key == a.account_id) {
+                    accounts.push(SourceAccount {
+                        external_key: a.account_id,
+                        name: a.name,
+                        institution: item.institution.clone(),
+                        kind: a.subtype,
+                        mask: a.mask,
+                    });
+                }
+            }
+            for t in page.added.iter().chain(&page.modified) {
+                reports.push(report(t)?);
+            }
+            removed.extend(page.removed.into_iter().map(|r| r.transaction_id));
+            cursor = page.next_cursor;
+            if !page.has_more {
+                break page.transactions_update_status.as_deref()
+                    != Some("HISTORICAL_UPDATE_COMPLETE");
+            }
+        };
+        let done = db
+            .take_in(
+                user_id,
+                Delivery {
+                    source: PLAID,
+                    sandbox: self.environment == "sandbox",
+                    accounts,
+                    reports,
+                    removed,
+                    cursor: Some((&item.id, &cursor)),
+                },
+            )
+            .await?;
+        Ok(Imported { preparing, ..done })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sqlexec::Db;
+    use crate::store::ledger::Filter;
     use axum::extract::State;
     use axum::http::StatusCode;
     use axum::routing::post;
     use axum::{Json, Router};
+    use finances_api::ledger::AssignAccount;
     use finances_crypto::Sealed;
     use finances_sql::{Sql, Stmt};
     use std::sync::{Arc, Mutex};
@@ -361,9 +526,31 @@ mod tests {
                 s.exchanged = true;
                 json!({ "access_token": TOKEN, "item_id": "item-1", "request_id": "r2" })
             }
+            // Two pages, then nothing new.
+            "/transactions/sync" if body["access_token"] == TOKEN => {
+                let (added, next, more) = match body["cursor"].as_str().unwrap() {
+                    "" => (vec![transaction("t1", 12.345, "2026-03-04")], "c1", true),
+                    "c1" => (vec![transaction("t2", -1500.0, "2026-03-05")], "c2", false),
+                    _ => (vec![], "c2", false),
+                };
+                json!({
+                    "accounts": [{ "account_id": "acc-1", "name": "Checking", "mask": "0000", "subtype": "checking" }],
+                    "added": added, "modified": [], "removed": [], "next_cursor": next, "has_more": more,
+                    "transactions_update_status": "HISTORICAL_UPDATE_COMPLETE",
+                })
+            }
             _ => return refuse("INVALID_PUBLIC_TOKEN"),
         };
         (StatusCode::OK, Json(answer))
+    }
+
+    fn transaction(id: &str, amount: f64, date: &str) -> Value {
+        json!({
+            "transaction_id": id, "pending_transaction_id": null, "account_id": "acc-1",
+            "amount": amount, "date": date, "authorized_date": "2026-03-02", "pending": false,
+            "name": "Cafe", "original_description": "CAFE 12", "merchant_name": null,
+            "personal_finance_category": { "primary": "FOOD", "detailed": "FOOD_COFFEE" },
+        })
     }
 
     fn key() -> Key {
@@ -457,6 +644,43 @@ mod tests {
             "the name it's sealed under can't change: stored tokens couldn't be opened"
         );
         assert!(keys.open(&sealed, b"plaid/access-token/v1/item-2").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_sync_waits_for_the_accounts_then_stores_every_page_once() {
+        let (fake, plaid, _, db, user) = setup("secret").await;
+        plaid.start_link(&db, &user).await.unwrap();
+        fake.lock().unwrap().done = true;
+        plaid.collect_links(&db, &user).await.unwrap();
+
+        let first = plaid.sync(&db, &user).await.unwrap();
+        assert!(first.needs_accounts && first.added == 0);
+        let waiting = db.unassigned_accounts(&user, true).await.unwrap();
+        let assign = AssignAccount {
+            id: waiting[0].id.clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+
+        let second = plaid.sync(&db, &user).await.unwrap();
+        assert_eq!(second.added, 2, "the first sync didn't use them up");
+        assert_eq!(plaid.sync(&db, &user).await.unwrap(), Imported::default());
+
+        let list = db
+            .transactions(&user, true, &Filter::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            (list.out_cents, list.in_cents),
+            (-1235, 150_000),
+            "the sign flips"
+        );
+        assert!(list.transactions.iter().all(|t| t.date == "2026-03-02"));
+        let real = db
+            .transactions(&user, false, &Filter::default())
+            .await
+            .unwrap();
+        assert_eq!(real.count, 0, "made-up banks don't show in production");
     }
 
     #[tokio::test]

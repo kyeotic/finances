@@ -1,17 +1,20 @@
 //! The database: migrations, users and login sessions. Add your app's queries here, or in modules
 //! of their own with an `impl Database` block.
 
+pub mod ledger;
 mod plaid;
 
-pub use plaid::{NewItem, OpenLink};
+pub use plaid::{NewItem, OpenLink, SyncItem};
 
 use crate::sqlexec::Db;
 use finances_sql::{Row, Sql, SqlError, Stmt, params, split_statements};
+use std::sync::Arc;
 
 /// Applied in order at startup. Append-only: never edit one a database has already applied.
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../../../migrations/0001_init.sql")),
     (2, include_str!("../../../migrations/0002_plaid.sql")),
+    (3, include_str!("../../../migrations/0003_ledger.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -24,6 +27,9 @@ pub enum StoreError {
     Sql(#[from] SqlError),
     #[error("not found")]
     NotFound,
+    /// The user's input can't be stored; the text says why.
+    #[error("{0}")]
+    Invalid(String),
 }
 
 type Res<T> = Result<T, StoreError>;
@@ -31,12 +37,17 @@ type Res<T> = Result<T, StoreError>;
 #[derive(Clone)]
 pub struct Database {
     db: Db,
+    /// Held by ledger writes that read first, so two imports don't both add a transaction.
+    writing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Database {
     /// Connect and apply pending migrations.
     pub async fn open(db: Db) -> Res<Self> {
-        let s = Self { db };
+        let s = Self {
+            db,
+            writing: Arc::default(),
+        };
         s.migrate().await?;
         Ok(s)
     }

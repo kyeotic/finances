@@ -1,0 +1,166 @@
+//! Accounts, transactions, and the merchants, categories and buckets they belong to.
+
+use serde::{Deserialize, Serialize};
+
+/// `GET /api/accounts` lists these.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+    pub institution: Option<String>,
+    /// Its last digits.
+    pub mask: Option<String>,
+    pub transactions: u64,
+}
+
+/// An account at a source that isn't matched to one of ours yet. `GET /api/accounts/unassigned`
+/// lists these; nothing is imported for them until `POST /api/accounts/assign`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnassignedAccount {
+    pub id: String,
+    /// `plaid` or `beacon`.
+    pub source: String,
+    pub name: String,
+    pub institution: Option<String>,
+    pub mask: Option<String>,
+    /// Our accounts it may be.
+    pub choices: Vec<Account>,
+    /// The choice that is most likely it: the same bank, linked before.
+    pub suggested: Option<String>,
+}
+
+/// `POST /api/accounts/assign` takes a list of these.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssignAccount {
+    /// An [`UnassignedAccount`]'s id.
+    pub id: String,
+    /// `None` makes a new account.
+    pub account_id: Option<String>,
+}
+
+/// What an import did: `POST /api/import/beacon` (the CSV file as the body) and `POST
+/// /api/plaid/sync`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Imported {
+    /// Transactions we didn't have.
+    pub added: usize,
+    /// Ones another source had already reported.
+    pub matched: usize,
+    /// Ones this source had reported before, and changed since.
+    pub updated: usize,
+    /// Pending rows, which a Beacon import leaves out.
+    pub skipped_pending: usize,
+    /// Accounts were found that need assigning first. Their transactions aren't in yet: import again
+    /// afterwards.
+    pub needs_accounts: bool,
+    /// Plaid is still collecting a bank's history: sync again later.
+    pub preparing: bool,
+    /// Banks that failed, and why.
+    pub failed: Vec<String>,
+}
+
+/// Which list of `/api/labels/{kind}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelKind {
+    Merchants,
+    Categories,
+    Buckets,
+}
+
+/// A merchant, category or bucket. `GET /api/labels/{kind}` lists them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    /// The group a category is in. `None` for the others.
+    pub folder: Option<String>,
+    pub transactions: u64,
+    /// The sum of them; negative is money out.
+    pub total_cents: i64,
+}
+
+/// `POST /api/labels/{kind}` makes one, or finds the one with this name; `PUT
+/// /api/labels/{kind}/{id}` renames one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelName {
+    pub name: String,
+    /// Categories need one.
+    pub folder: Option<String>,
+}
+
+/// A reference to a merchant, category or bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// The user's changes to a transaction, which win over every source. `None` leaves a field to the
+/// sources. `PUT /api/transactions/{id}/edits` replaces them all.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Edits {
+    pub description: Option<String>,
+    pub note: Option<String>,
+    pub merchant_id: Option<String>,
+    pub category_id: Option<String>,
+    pub bucket_id: Option<String>,
+}
+
+/// A transaction as the user sees it, their edits applied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Transaction {
+    pub id: String,
+    /// `YYYY-MM-DD`: when it was made, or when it posted if the source doesn't say.
+    pub date: String,
+    /// Negative is money out.
+    pub amount_cents: i64,
+    pub pending: bool,
+    pub description: String,
+    pub note: Option<String>,
+    pub account: String,
+    pub merchant: Option<LabelRef>,
+    pub category: Option<LabelRef>,
+    /// Plaid's category, when we have none of our own for it.
+    pub plaid_category: Option<String>,
+    pub bucket: Option<LabelRef>,
+    pub edits: Edits,
+}
+
+/// `GET /api/transactions`, newest first. The query's `merchant`, `category`, `bucket` and
+/// `account` take an id (`none` for transactions without a merchant, category or bucket), `q`
+/// searches, and `offset` pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Transactions {
+    pub transactions: Vec<Transaction>,
+    /// How many match, on all pages, and their sums.
+    pub count: u64,
+    pub in_cents: i64,
+    pub out_cents: i64,
+}
+
+/// What one source said about a transaction. `GET /api/transactions/{id}/reports` lists them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub id: String,
+    pub source: String,
+    pub date: String,
+    pub amount_cents: i64,
+    /// The bank's text.
+    pub raw_description: String,
+}
+
+/// Two transactions that may be one. `GET /api/duplicates` lists them; `POST
+/// /api/duplicates/merge` and `/api/duplicates/dismiss` settle one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Duplicate {
+    pub a: Transaction,
+    pub b: Transaction,
+}
+
+/// The ids of a [`Duplicate`]'s transactions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pair {
+    pub a: String,
+    pub b: String,
+}

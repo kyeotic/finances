@@ -19,6 +19,16 @@ Plaid's webhooks can't reach the app through Cloudflare Access, so the server as
 the user closes the tab before returning, opening `/accounts` within the hour still picks up the
 result.
 
+## Fetching transactions
+
+**Get new transactions** on `/accounts` calls `POST /api/plaid/sync`, which asks Plaid for what changed
+at each bank since the last time (`/transactions/sync`). The first time, the user chooses which account
+each of the bank's accounts is, and nothing is stored before that. Nothing fetches on its own yet.
+
+Plaid needs a minute or so after linking to collect a bank's history, up to 24 months.
+[`docs/transactions.md`](transactions.md) says how the transactions are stored. Those of made-up banks
+are marked, and don't show in production.
+
 ## Access tokens
 
 An access token reads a bank's data until it's revoked, but only together with our client id and

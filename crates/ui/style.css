@@ -28,3 +28,76 @@ main {
   list-style: none;
   padding: 0;
 }
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: center;
+}
+a { color: inherit; }
+small { opacity: 0.7; }
+.page {
+  display: block;
+  place-items: normal;
+  max-width: 1100px;
+  margin: 0 auto;
+  text-align: left;
+}
+.page nav { justify-content: flex-start; }
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+input, select, button { font: inherit; max-width: 100%; }
+.quiet {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+}
+th, td {
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+th { font-weight: 600; }
+.date { white-space: nowrap; }
+.number {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.edit {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+}
+.edit label { display: grid; }
+.reports, .duplicates ul {
+  list-style: none;
+  padding: 0;
+}
+.duplicates li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 12px 0;
+}
+.accounts li { margin: 6px 0; }
+@media (max-width: 640px) {
+  thead { display: none; }
+  tr { display: block; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); }
+  td { display: inline-block; padding: 0 10px 0 0; border: 0; }
+}

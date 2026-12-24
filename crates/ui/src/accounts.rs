@@ -1,6 +1,8 @@
-//! `/accounts`: the linked bank logins, and linking another. Plaid's page returns here.
+//! `/accounts`: the linked bank logins, linking another, and importing transactions. Plaid's page
+//! returns here.
 
-use crate::api;
+use crate::{Nav, api, source_name};
+use finances_api::ledger::{Account, AssignAccount, Imported, UnassignedAccount};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use leptos::prelude::*;
 
@@ -19,47 +21,168 @@ async fn load() -> Result<(Option<String>, Vec<LinkedItem>), String> {
     Ok((finished.err(), items))
 }
 
+/// Where transactions come from. Kept so that an import that had to ask about accounts can be
+/// repeated once they're assigned.
+#[derive(Clone)]
+enum Import {
+    Plaid,
+    Beacon(web_sys::File),
+}
+
 #[component]
 pub fn Accounts() -> impl IntoView {
-    let accounts = LocalResource::new(load);
+    let banks = LocalResource::new(load);
+    let accounts = LocalResource::new(|| api::get::<Vec<Account>>("/api/accounts"));
+    let unassigned =
+        LocalResource::new(|| api::get::<Vec<UnassignedAccount>>("/api/accounts/unassigned"));
     let link = Action::new_local(|_: &()| async {
         let started: LinkStarted = api::post("/api/plaid/link", &()).await?;
         go(&started.url)
     });
     let link_failed = move || link.value().get().and_then(Result::err);
 
+    let last = StoredValue::new_local(None::<Import>);
+    let import = Action::new_local(move |from: &Import| {
+        let from = from.clone();
+        last.set_value(Some(from.clone()));
+        async move {
+            let done = match from {
+                Import::Plaid => api::post::<_, Imported>("/api/plaid/sync", &()).await,
+                Import::Beacon(file) => api::post_file("/api/import/beacon", file).await,
+            };
+            accounts.refetch();
+            unassigned.refetch();
+            done
+        }
+    });
+    let assigned = move || {
+        unassigned.refetch();
+        accounts.refetch();
+        if let Some(again) = last.get_value() {
+            import.dispatch_local(again);
+        }
+    };
+
     view! {
-        <main>
-            <div>
-                <h1>"Accounts"</h1>
-                {move || match accounts.get() {
-                    None => view! { <p>"Loading…"</p> }.into_any(),
-                    Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
-                    Some(Ok((failed, items))) => {
-                        view! {
-                            {failed.map(|e| view! { <p role="alert">{e}</p> })}
-                            {if items.is_empty() {
-                                view! { <p>"No bank linked yet."</p> }.into_any()
-                            } else {
-                                view! { <ul class="accounts">{items.into_iter().map(row).collect_view()}</ul> }
-                                    .into_any()
-                            }}
-                            <button
-                                disabled=move || link.pending().get()
-                                on:click=move |_| {
-                                    link.dispatch(());
-                                }
-                            >
-                                "Link a bank"
-                            </button>
-                        }
-                            .into_any()
+        <main class="page">
+            <Nav />
+            <h1>"Accounts"</h1>
+            {move || {
+                unassigned
+                    .get()
+                    .and_then(Result::ok)
+                    .filter(|u| !u.is_empty())
+                    .map(|waiting| view! { <Assign waiting done=assigned /> })
+            }}
+            {move || match accounts.get() {
+                None => view! { <p>"Loading…"</p> }.into_any(),
+                Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+                Some(Ok(all)) if all.is_empty() => view! { <p>"No accounts yet."</p> }.into_any(),
+                Some(Ok(all)) => {
+                    view! {
+                        <ul class="accounts">
+                            {all
+                                .into_iter()
+                                .map(|a| {
+                                    view! {
+                                        <li>
+                                            <a href=format!("/transactions?account={}", a.id)>
+                                                {full_name(&a.name, &a.institution, &a.mask)}
+                                            </a>
+                                            " "
+                                            <small>{a.transactions} " transactions"</small>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
                     }
-                }}
-                {move || link_failed().map(|e| view! { <p role="alert">{e}</p> })}
-            </div>
+                        .into_any()
+                }
+            }}
+            {move || {
+                import.pending().get().then(|| view! { <p>"Importing…"</p> }.into_any()).or_else(|| {
+                    import
+                        .value()
+                        .get()
+                        .map(|r| match r {
+                            Ok(done) => view! { <Outcome done /> }.into_any(),
+                            Err(e) => view! { <p role="alert">{e}</p> }.into_any(),
+                        })
+                })
+            }}
+
+            <h2>"Banks"</h2>
+            {move || match banks.get() {
+                None => view! { <p>"Loading…"</p> }.into_any(),
+                Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+                Some(Ok((failed, items))) => {
+                    view! {
+                        {failed.map(|e| view! { <p role="alert">{e}</p> })}
+                        {if items.is_empty() {
+                            view! { <p>"No bank linked yet."</p> }.into_any()
+                        } else {
+                            view! {
+                                <ul class="accounts">{items.into_iter().map(row).collect_view()}</ul>
+                                <button
+                                    disabled=move || import.pending().get()
+                                    on:click=move |_| {
+                                        import.dispatch_local(Import::Plaid);
+                                    }
+                                >
+                                    "Get new transactions"
+                                </button>
+                                " "
+                            }
+                                .into_any()
+                        }}
+                        <button
+                            disabled=move || link.pending().get()
+                            on:click=move |_| {
+                                link.dispatch(());
+                            }
+                        >
+                            "Link a bank"
+                        </button>
+                    }
+                        .into_any()
+                }
+            }}
+            {move || link_failed().map(|e| view! { <p role="alert">{e}</p> })}
+
+            <h2>"Beacon Budget"</h2>
+            <p>
+                "In Beacon, open Settings, then Export transactions, and choose All time and CSV. "
+                "Importing a newer export adds what's new and keeps your edits here."
+            </p>
+            <label class="file">
+                "Import a CSV file "
+                <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    disabled=move || import.pending().get()
+                    on:change:target=move |e| {
+                        if let Some(file) = e.target().files().and_then(|f| f.get(0)) {
+                            import.dispatch_local(Import::Beacon(file));
+                        }
+                        // So the same file can be chosen again.
+                        e.target().set_value("");
+                    }
+                />
+            </label>
         </main>
     }
+}
+
+fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) -> String {
+    let mut full = name.to_string();
+    if let Some(mask) = mask {
+        full.push_str(&format!(" {mask}"));
+    }
+    if let Some(institution) = institution {
+        full.push_str(&format!(", {institution}"));
+    }
+    full
 }
 
 fn row(item: LinkedItem) -> impl IntoView {
@@ -69,5 +192,100 @@ fn row(item: LinkedItem) -> impl IntoView {
             {item.institution.unwrap_or_else(|| "Unnamed bank".into())} " "
             <small>"linked " {since}</small>
         </li>
+    }
+}
+
+#[component]
+fn Outcome(done: Imported) -> impl IntoView {
+    let counts = format!(
+        "{} new transactions, {} already known from another source, {} updated.",
+        done.added, done.matched, done.updated
+    );
+    let any = done.added + done.matched + done.updated > 0;
+    view! {
+        {(any || !done.needs_accounts).then(|| view! { <p>{counts}</p> })}
+        {(done.skipped_pending > 0 && !done.needs_accounts)
+            .then(|| view! { <p>"Pending transactions left out: " {done.skipped_pending}</p> })}
+        {done.needs_accounts.then(|| view! { <p>"Choose which accounts these are to finish the import."</p> })}
+        {done.preparing.then(|| view! { <p>"Plaid is still collecting history. Try again in a minute."</p> })}
+        {done.failed.into_iter().map(|e| view! { <p role="alert">{e}</p> }).collect_view()}
+    }
+}
+
+/// Asks which account each new one from a source is.
+#[component]
+fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> impl IntoView {
+    let chosen: Vec<_> = waiting
+        .iter()
+        .map(|u| {
+            (
+                u.id.clone(),
+                RwSignal::new(u.suggested.clone().unwrap_or_default()),
+            )
+        })
+        .collect();
+    let answers = chosen.clone();
+    let save = Action::new_local(move |_: &()| {
+        let assign: Vec<_> = answers
+            .iter()
+            .map(|(id, account)| AssignAccount {
+                id: id.clone(),
+                account_id: Some(account.get_untracked()).filter(|a| !a.is_empty()),
+            })
+            .collect();
+        async move {
+            api::post::<_, ()>("/api/accounts/assign", &assign).await?;
+            done();
+            Ok::<_, String>(())
+        }
+    });
+    view! {
+        <section class="assign">
+            <h2>"Which accounts are these?"</h2>
+            <p>
+                "Choose the same account for one that's already here from another source, so its "
+                "transactions aren't counted twice. This can't be changed later."
+            </p>
+            <ul class="accounts">
+                {waiting
+                    .into_iter()
+                    .zip(chosen)
+                    .map(|(u, (_, account))| {
+                        let name = full_name(&u.name, &u.institution, &u.mask);
+                        view! {
+                            <li>
+                                <label>
+                                    {name} " " <small>"from " {source_name(&u.source).to_string()}</small> " "
+                                    <select on:change=move |e| account.set(event_target_value(&e))>
+                                        <option value="">"A new account"</option>
+                                        {u
+                                            .choices
+                                            .into_iter()
+                                            .map(|a| {
+                                                let selected = u.suggested.as_ref() == Some(&a.id);
+                                                view! {
+                                                    <option value=a.id.clone() selected=selected>
+                                                        {full_name(&a.name, &a.institution, &a.mask)}
+                                                    </option>
+                                                }
+                                            })
+                                            .collect_view()}
+                                    </select>
+                                </label>
+                            </li>
+                        }
+                    })
+                    .collect_view()}
+            </ul>
+            <button
+                disabled=move || save.pending().get()
+                on:click=move |_| {
+                    save.dispatch_local(());
+                }
+            >
+                "Continue"
+            </button>
+            {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+        </section>
     }
 }

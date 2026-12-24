@@ -2,11 +2,12 @@
 //! session cookie (`auth`), or is the one local user with `AUTH_MODE=none`. The internal listener
 //! ([`internal_router`]) serves the same `/api` to a bearer key.
 
+mod ledger;
 mod plaid;
 
 use crate::auth::{self, Auth};
 use crate::plaid::Plaid;
-use crate::store::Database;
+use crate::store::{Database, StoreError};
 use axum::Router;
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::request::Parts;
@@ -33,6 +34,7 @@ fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/me", get(me))
         .nest("/plaid", plaid::routes())
+        .merge(ledger::routes())
         .fallback(|| async { err(StatusCode::NOT_FOUND, "no such API route") })
         .layer(axum::middleware::from_fn(auth::require_csrf_header))
 }
@@ -285,6 +287,28 @@ impl FromRequestParts<AppState> for Sess {
 
 fn err(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(api::ApiError { error: msg.into() })).into_response()
+}
+
+/// An error response from a handler.
+struct Failed(StatusCode, String);
+
+impl IntoResponse for Failed {
+    fn into_response(self) -> Response {
+        err(self.0, self.1)
+    }
+}
+
+impl From<StoreError> for Failed {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::NotFound => Failed(StatusCode::NOT_FOUND, "not found".into()),
+            StoreError::Invalid(why) => Failed(StatusCode::BAD_REQUEST, why),
+            StoreError::Sql(e) => {
+                tracing::error!(error = %e, "database");
+                Failed(StatusCode::INTERNAL_SERVER_ERROR, "database error".into())
+            }
+        }
+    }
 }
 
 /// Ready once the database answers.

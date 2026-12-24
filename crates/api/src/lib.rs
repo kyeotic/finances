@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod ledger;
 pub mod plaid;
 
 /// The body of every error response.

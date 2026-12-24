@@ -1,13 +1,13 @@
-//! `/api/plaid`: link bank logins and list them.
+//! `/api/plaid`: link bank logins, list them, and fetch their transactions.
 
-use super::{AppState, Sess, err};
+use super::{AppState, Failed, Sess};
 use crate::plaid::Plaid;
-use crate::store::StoreError;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::Json;
 use axum::routing::{get, post};
+use finances_api::ledger::Imported;
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use std::sync::Arc;
 
@@ -16,14 +16,7 @@ pub fn routes() -> Router<AppState> {
         .route("/items", get(items))
         .route("/link", post(start))
         .route("/link/finish", post(finish))
-}
-
-struct Failed(StatusCode, String);
-
-impl IntoResponse for Failed {
-    fn into_response(self) -> Response {
-        err(self.0, self.1)
-    }
+        .route("/sync", post(sync))
 }
 
 fn configured(s: &AppState) -> Result<Arc<Plaid>, Failed> {
@@ -47,13 +40,9 @@ async fn items(
     Sess(session): Sess,
 ) -> Result<Json<Vec<LinkedItem>>, Failed> {
     let plaid = configured(&s)?;
-    s.db.plaid_items(&session.uid, plaid.environment())
-        .await
-        .map(Json)
-        .map_err(|e: StoreError| {
-            tracing::error!(error = %e, "listing plaid items");
-            Failed(StatusCode::INTERNAL_SERVER_ERROR, "database error".into())
-        })
+    Ok(Json(
+        s.db.plaid_items(&session.uid, plaid.environment()).await?,
+    ))
 }
 
 async fn start(
@@ -80,4 +69,12 @@ async fn finish(
         .and_then(|r| r)
         .map_err(plaid_failed)?;
     Ok(Json(LinkFinished { linked }))
+}
+
+async fn sync(State(s): State<AppState>, Sess(session): Sess) -> Result<Json<Imported>, Failed> {
+    let done = configured(&s)?
+        .sync(&s.db, &session.uid)
+        .await
+        .map_err(plaid_failed)?;
+    Ok(Json(done))
 }

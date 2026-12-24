@@ -1,5 +1,4 @@
-//! Calls to the server's `/api`. The starting page needs none, so these wait for your first one.
-#![allow(dead_code)]
+//! Calls to the server's `/api`.
 
 use finances_api::{ApiError, Me};
 use gloo_net::http::{Request, RequestBuilder, Response};
@@ -11,6 +10,7 @@ fn csrf(r: RequestBuilder) -> RequestBuilder {
     r.header("x-requested-with", "finances-ui")
 }
 
+#[allow(dead_code)] // no page needs it yet
 /// Who's logged in; `None` means go to `/auth/login?to=<path>` (a full page load, not a route).
 ///
 /// `None` covers a 401 from the server and a redirect, which is Cloudflare Access sending a lapsed
@@ -34,6 +34,20 @@ pub async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 pub async fn post<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
     let req = csrf(Request::post(url))
         .json(body)
+        .map_err(|e| e.to_string())?;
+    decode(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+pub async fn put<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
+    let req = csrf(Request::put(url))
+        .json(body)
+        .map_err(|e| e.to_string())?;
+    decode(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+pub async fn post_file<T: DeserializeOwned>(url: &str, file: web_sys::File) -> Result<T, String> {
+    let req = csrf(Request::post(url))
+        .body(file)
         .map_err(|e| e.to_string())?;
     decode(req.send().await.map_err(|e| e.to_string())?).await
 }

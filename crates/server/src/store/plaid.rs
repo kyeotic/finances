@@ -20,6 +20,16 @@ pub struct NewItem<'a> {
     pub access_token: Sealed,
 }
 
+/// A linked item to fetch transactions of.
+pub struct SyncItem {
+    pub id: String,
+    pub item_id: String,
+    pub institution: Option<String>,
+    pub access_token: Sealed,
+    /// `None`: never synced.
+    pub cursor: Option<String>,
+}
+
 impl Database {
     /// Remember a Link session until `expires_at`, and forget the user's expired ones.
     pub async fn start_plaid_link(
@@ -114,6 +124,34 @@ impl Database {
                     id: r.str(0)?,
                     institution: r.opt_str(1)?,
                     linked_at: r.str(2)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn plaid_items_to_sync(
+        &self,
+        user_id: &str,
+        environment: &str,
+    ) -> Res<Vec<SyncItem>> {
+        self.db
+            .query(Stmt::new(
+                "SELECT id, item_id, institution_name, access_token_sealed, access_token_key_id, sync_cursor \
+                 FROM plaid_items WHERE user_id = ? AND environment = ? ORDER BY id",
+                params![user_id, environment],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok(SyncItem {
+                    id: r.str(0)?,
+                    item_id: r.str(1)?,
+                    institution: r.opt_str(2)?,
+                    access_token: Sealed {
+                        ct: r.str(3)?,
+                        key_id: r.str(4)?,
+                    },
+                    cursor: r.opt_str(5)?,
                 })
             })
             .collect()
