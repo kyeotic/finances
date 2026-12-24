@@ -71,4 +71,4 @@ days to group by, so each row has its date.
 
 A transaction that gets another category, or becomes exempt or a transfer, leaves the list at once if it no
 longer belongs there. The diagram changes too. On `/transactions` such a row still stays until
-the list is loaded again.
+the list is loaded again, which a change to the merchant's other transactions does.

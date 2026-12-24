@@ -11,6 +11,7 @@ Beacon Budget are the sources so far, and both may report the same purchase.
 | `transaction_reports` | what one source said about a transaction, with everything it sent in `payload` |
 | `merchants`, `categories`, `buckets` | the user's own, whichever source they first came from |
 | `aliases` | which of those a source's own name means |
+| `merchant_defaults` | the category of a merchant's transactions from a day on |
 | `not_duplicates` | look-alikes the user said are two transactions |
 
 Amounts are whole cents, and money out is negative. Plaid's sign is the other way round. The date is
@@ -32,6 +33,33 @@ Without one, a row shows none.
 Right-clicking a transaction's category opens every category at once, by folder, and a click saves. On
 a touch screen a tap does it. The five that the user chose last come first: `categories.last_set_at` is
 when they last chose one, in this picker or under **Edit**. Imports and other edits don't count.
+
+## A merchant's default category
+
+A transaction's category is the first of these that there is (`category!` in `store/ledger.rs`):
+
+1. the one the user chose for it alone, `transactions.user_category_id`
+2. its merchant's default on its day, from `merchant_defaults`
+3. the sources'
+
+It's worked out on every read, so a new default reaches all of a merchant's transactions, whichever
+source reports them and whenever they are imported. It never touches the first kind: those are the
+exceptions, and they stay when the default changes.
+
+In the picker, the user can say before the click that it's for the merchant's earlier transactions,
+the later ones or all. Earlier and later are counted from the transaction they clicked and include
+its day. That transaction loses a choice of its own and follows the default. The picker says how many
+others would change, and what they are now. **Keep this category** makes an exception of a
+transaction as it is, or ends one. **Back to imported categories** takes the default away.
+
+A row of `merchant_defaults` holds from its `since` until the merchant's next row, and one without a
+category means the sources' again. Earlier transactions alone are therefore two rows: one from the
+start, and one from the day after with what held there before.
+
+If an import gives most of a merchant's transactions to another merchant, because it was renamed in
+Beacon or we learned what Plaid's name means, the defaults are copied to that one, unless it has its
+own (`resolve`). Defaults don't change what Plaid's categories are taken to mean: they say something
+about one merchant only. Without a merchant, as with some of Plaid's transactions, there is no default.
 
 ## Exempt from analysis
 

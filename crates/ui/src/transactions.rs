@@ -154,9 +154,8 @@ pub fn TransactionsPage() -> impl IntoView {
                 offset=Signal::derive(move || filter("offset").parse().unwrap_or(0))
                 page=move |to: u64| format!("/transactions{}", with(&[("offset", &to.to_string())]))
                 refresh
-                picked=move |was: &Transaction, now: &Transaction| {
-                    // It may have changed the transfer's other side, in another row.
-                    if now.edits.transfer != was.edits.transfer {
+                picked=move |_: &Transaction, _: &Transaction, others| {
+                    if others {
                         list.refetch();
                     }
                 }

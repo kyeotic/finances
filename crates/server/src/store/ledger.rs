@@ -6,7 +6,8 @@ use crate::matching::{self, Entry};
 use crate::transfers::{self, Clue};
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Flow, Imported, Label, LabelKind, LabelName,
-    LabelRef, MoneyFlow, Report, Transaction, Transactions, UnassignedAccount,
+    LabelRef, MerchantCategories, MerchantCategory, MerchantDefault, MoneyFlow, Reach, Report,
+    Transaction, Transactions, UnassignedAccount,
 };
 use finances_sql::{Row, Sql, SqlValue, Stmt, params};
 use std::collections::{HashMap, HashSet};
@@ -122,15 +123,39 @@ fn table(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// The default that covers a transaction `t`: the last one of its merchant that starts by its day.
+macro_rules! default_category {
+    () => {
+        "(SELECT d.category_id FROM merchant_defaults d \
+          WHERE d.merchant_id = COALESCE(t.user_merchant_id, t.merchant_id) AND d.since <= t.date \
+          ORDER BY d.since DESC LIMIT 1)"
+    };
+}
+
+/// The category of a transaction `t`: the user's choice for it alone, else its merchant's default,
+/// else the sources'.
+macro_rules! category {
+    () => {
+        concat!(
+            "COALESCE(t.user_category_id, ",
+            default_category!(),
+            ", t.category_id)"
+        )
+    };
+}
+const CATEGORY: &str = category!();
+
 /// Transactions with the user's edits applied. Its parameters, `?1` and `?2`, are the user and
 /// whether sandbox accounts show.
-const LEDGER: &str = "\
-    FROM transactions t \
-    JOIN accounts acc ON acc.id = t.account_id \
-    LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
-    LEFT JOIN categories c ON c.id = COALESCE(t.user_category_id, t.category_id) \
-    LEFT JOIN buckets b ON b.id = COALESCE(t.user_bucket_id, t.bucket_id) \
-    WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2";
+const LEDGER: &str = concat!(
+    "FROM transactions t \
+     JOIN accounts acc ON acc.id = t.account_id \
+     LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
+     LEFT JOIN categories c ON c.id = ",
+    category!(),
+    " LEFT JOIN buckets b ON b.id = COALESCE(t.user_bucket_id, t.bucket_id) \
+     WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2"
+);
 
 /// Whether a transaction of [`LEDGER`] is an internal transfer. The user's word wins.
 const TRANSFER: &str = "COALESCE(t.user_transfer, t.transfer)";
@@ -216,17 +241,34 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
              ORDER BY r.source = 'beacon' DESC, r.id DESC LIMIT 1)"
         )
     };
+    let merchant = label("merchant");
     [
-        format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?"),
+        format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?1"),
+        // When most of a merchant's transactions turn out to be another one's, because Beacon renamed
+        // it or taught us what Plaid's is called, its defaults go along. One that has its own keeps
+        // them.
+        format!(
+            "INSERT INTO merchant_defaults (user_id, merchant_id, since, category_id) \
+             SELECT d.user_id, moved.now, d.since, d.category_id FROM merchant_defaults d JOIN ( \
+               SELECT was, now, MAX(n) FROM ( \
+                 SELECT merchant_id AS was, {merchant} AS now, COUNT(*) AS n, \
+                   SUM(COUNT(*)) OVER (PARTITION BY merchant_id) AS total \
+                 FROM transactions WHERE user_id = ?1 AND live = 1 \
+                   AND merchant_id IN (SELECT merchant_id FROM merchant_defaults WHERE user_id = ?1) \
+                 GROUP BY 1, 2) \
+               WHERE now <> was AND n * 2 > total \
+                 AND now NOT IN (SELECT merchant_id FROM merchant_defaults WHERE user_id = ?1) \
+               GROUP BY now) moved ON moved.was = d.merchant_id \
+             WHERE d.user_id = ?1"
+        ),
         format!(
             "UPDATE transactions SET \
              (date, time, posted_date, amount_cents, pending) = (SELECT r.date, r.time, r.posted_date, r.amount_cents, r.pending \
                 {report} ORDER BY r.source = 'plaid' DESC, r.id DESC LIMIT 1), \
              (description, note) = (SELECT r.description, r.note \
                 {report} ORDER BY r.source = 'beacon' DESC, r.id DESC LIMIT 1), \
-             merchant_id = {}, category_id = {}, bucket_id = {} \
-             WHERE user_id = ? AND live = 1",
-            label("merchant"),
+             merchant_id = {merchant}, category_id = {}, bucket_id = {} \
+             WHERE user_id = ?1 AND live = 1",
             label("category"),
             label("bucket"),
         ),
@@ -703,6 +745,11 @@ impl Database {
         } else {
             ("NULL", "NULL")
         };
+        let label = if kind == LabelKind::Categories {
+            CATEGORY.into()
+        } else {
+            format!("COALESCE(t.user_{column}, t.{column})")
+        };
         let logo = if kind == LabelKind::Merchants {
             format!("l.id IN (SELECT a.target_id {LOGOS})")
         } else {
@@ -712,7 +759,7 @@ impl Database {
             .query(Stmt::new(
                 format!(
                     "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {logo}, {last_set_at} FROM {table} l \
-                     LEFT JOIN (SELECT COALESCE(t.user_{column}, t.{column}) AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
+                     LEFT JOIN (SELECT {label} AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
                        WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
                      WHERE l.user_id = ?1 ORDER BY {folder}, l.name"
@@ -986,11 +1033,12 @@ impl Database {
         }
         let changed = self
             .exec(vec![
-                // Before the edit, so that saving something else about the transaction doesn't count.
+                // Before the edit, so that only another category counts, and not saving something else
+                // or keeping the one it has.
                 Stmt::new(
                     format!(
                         "UPDATE categories SET last_set_at = {NOW} WHERE id = ? AND user_id = ? AND EXISTS \
-                         (SELECT 1 FROM transactions t WHERE t.id = ? AND t.user_id = ? AND t.user_category_id IS NOT ?)"
+                         (SELECT 1 FROM transactions t WHERE t.id = ? AND t.user_id = ? AND {CATEGORY} IS NOT ?)"
                     ),
                     params![
                         edits.category_id.as_ref(),
@@ -1017,6 +1065,112 @@ impl Database {
         if edits.transfer != was.transfer {
             self.find_transfers(user_id).await?;
         }
+        self.transaction(user_id, id).await
+    }
+
+    /// The categories of the other transactions of this one's merchant.
+    pub async fn merchant_categories(
+        &self,
+        user_id: &str,
+        sandbox: bool,
+        id: &str,
+    ) -> Res<MerchantCategories> {
+        let t = self.transaction(user_id, id).await?;
+        let merchant = t.merchant.ok_or(StoreError::NotFound)?.id;
+        let has_default = self
+            .q1(Stmt::new(
+                "SELECT 1 FROM merchant_defaults WHERE user_id = ? AND merchant_id = ? AND category_id IS NOT NULL",
+                params![user_id, &merchant],
+            ))
+            .await?
+            .is_some();
+        let others = self
+            .db
+            .query(Stmt::new(
+                format!(
+                    "SELECT c.id, c.name, t.user_category_id IS NOT NULL, SUM(t.date <= ?3), SUM(t.date >= ?3), COUNT(*) \
+                     {LEDGER} AND m.id = ?4 AND t.id <> ?5 GROUP BY 1, 3 ORDER BY 6 DESC, 2"
+                ),
+                params![user_id, sandbox, &t.date, &merchant, id],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok(MerchantCategory {
+                    category: label(r, 0)?,
+                    own: r.bool(2)?,
+                    earlier: r.u64(3)?,
+                    later: r.u64(4)?,
+                    all: r.u64(5)?,
+                })
+            })
+            .collect::<Res<_>>()?;
+        Ok(MerchantCategories {
+            has_default,
+            others,
+        })
+    }
+
+    /// Give this transaction's merchant a default category. The transaction itself follows it from
+    /// now on; the others that have a category of their own keep it.
+    pub async fn set_merchant_default(
+        &self,
+        user_id: &str,
+        id: &str,
+        default: &MerchantDefault,
+    ) -> Res<Transaction> {
+        let _one_at_a_time = self.writing.lock().await;
+        let t = self.transaction(user_id, id).await?;
+        let merchant = &t.merchant.ok_or(StoreError::NotFound)?.id;
+        let category = default.category_id.as_ref();
+        if category.is_some() {
+            self.q1(Stmt::new(
+                "SELECT 1 FROM categories WHERE id = ? AND user_id = ?",
+                params![category, user_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        }
+        let mut stmts = vec![];
+        let (since, replaced) = match default.reach {
+            Reach::All => ("", "since >= ?"),
+            Reach::Later => (t.date.as_str(), "since >= ?"),
+            Reach::Earlier => {
+                // The day after keeps what it has.
+                stmts.push(Stmt::new(
+                    "INSERT INTO merchant_defaults (user_id, merchant_id, since, category_id) \
+                     SELECT ?1, ?2, date(?3, '+1 day'), (SELECT category_id FROM merchant_defaults \
+                       WHERE merchant_id = ?2 AND since <= date(?3, '+1 day') ORDER BY since DESC LIMIT 1) \
+                     WHERE true ON CONFLICT DO NOTHING",
+                    params![user_id, merchant, &t.date],
+                ));
+                ("", "since <= ?")
+            }
+        };
+        let edge = if default.reach == Reach::All {
+            ""
+        } else {
+            &t.date
+        };
+        stmts.extend([
+            Stmt::new(
+                format!("DELETE FROM merchant_defaults WHERE user_id = ? AND merchant_id = ? AND {replaced}"),
+                params![user_id, merchant, edge],
+            ),
+            Stmt::new(
+                "INSERT INTO merchant_defaults (user_id, merchant_id, since, category_id) VALUES (?, ?, ?, ?)",
+                params![user_id, merchant, since, category],
+            ),
+            Stmt::new(
+                "UPDATE transactions SET user_category_id = NULL WHERE id = ? AND user_id = ?",
+                params![id, user_id],
+            ),
+            Stmt::new(
+                format!("UPDATE categories SET last_set_at = {NOW} WHERE id = ? AND user_id = ?"),
+                params![category, user_id],
+            ),
+        ]);
+        self.exec(stmts).await?;
         self.transaction(user_id, id).await
     }
 
@@ -1531,7 +1685,12 @@ mod tests {
         };
         assert!(recent().await.is_empty(), "an import isn't a choice");
 
-        let t = all(&db, &user).await.remove(0);
+        let list = all(&db, &user).await;
+        let of = |category: &str| {
+            let found = list.iter().find(|t| name(&t.category) == Some(category));
+            found.unwrap().clone()
+        };
+        let t = of("Snacks");
         let categories = db
             .labels(&user, LabelKind::Categories, false)
             .await
@@ -1550,7 +1709,7 @@ mod tests {
         choose("Lunch", None).await;
         choose("Coffee", None).await;
         assert_eq!(recent().await, ["Coffee", "Lunch"]);
-        let other = all(&db, &user).await.remove(1);
+        let other = of("Coffee");
         let lunch = categories.iter().find(|c| c.name == "Lunch").unwrap();
         let edits = Edits {
             category_id: Some(lunch.id.clone()),
@@ -1560,6 +1719,222 @@ mod tests {
         db.edit_transaction(&user, &other.id, &edits).await.unwrap();
         choose("Coffee", Some("only a note")).await;
         assert_eq!(recent().await, ["Lunch", "Coffee"], "a note isn't a choice");
+        let third = of("Lunch");
+        let keep = Edits {
+            category_id: third.category.map(|c| c.id),
+            ..Default::default()
+        };
+        choose("Snacks", None).await;
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        db.edit_transaction(&user, &third.id, &keep).await.unwrap();
+        assert_eq!(
+            recent().await,
+            ["Snacks", "Lunch", "Coffee"],
+            "keeping what it has isn't either"
+        );
+    }
+
+    /// The description of each transaction, oldest first, with its category.
+    async fn filed(db: &Database, user: &str) -> Vec<(String, String)> {
+        let mut list = all(db, user).await;
+        list.sort_by(|a, b| (&a.date, &a.account).cmp(&(&b.date, &b.account)));
+        list.into_iter()
+            .map(|t| {
+                (
+                    t.date[5..].to_string(),
+                    t.category.map_or_else(String::new, |c| c.name),
+                )
+            })
+            .collect()
+    }
+
+    /// The user gives the merchant of the transaction on `date` a default.
+    async fn set_default(
+        db: &Database,
+        user: &str,
+        date: &str,
+        reach: Reach,
+        category: Option<&str>,
+    ) -> Transaction {
+        let list = all(db, user).await;
+        let t = list.iter().find(|t| t.date.ends_with(date)).unwrap();
+        let category_id = match category {
+            None => None,
+            Some(name) => {
+                let label = LabelName {
+                    name: name.into(),
+                    folder: Some("Food".into()),
+                };
+                let made = db.create_label(user, LabelKind::Categories, &label).await;
+                Some(made.unwrap().id)
+            }
+        };
+        let default = MerchantDefault { category_id, reach };
+        db.set_merchant_default(user, &t.id, &default)
+            .await
+            .unwrap()
+    }
+
+    fn expect(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(date, category)| (date.to_string(), category.to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_merchants_default_covers_its_days_and_spares_the_users_own_choices() {
+        let (db, user) = setup().await;
+        let row = |date: &str, merchant: &str, category: &str| {
+            let r = report(date, &format!("2026-{date}"), -450, date);
+            beacon(r, merchant, category, "Fun")
+        };
+        let mut rows = vec![
+            row("01-31", "Cafe", "Coffee"),
+            row("02-28", "Cafe", "Lunch"),
+            row("03-01", "Cafe", "Coffee"),
+            row("03-02", "Cafe", "Coffee"),
+            row("03-03", "Other", "Coffee"),
+        ];
+        db.take_in(&user, delivery(BEACON, rows.clone()))
+            .await
+            .unwrap();
+
+        // The user chooses for one alone, the same category that it has.
+        let list = all(&db, &user).await;
+        let own = list.iter().find(|t| t.date == "2026-01-31").unwrap();
+        let edits = Edits {
+            category_id: own.category.clone().map(|c| c.id),
+            ..Default::default()
+        };
+        db.edit_transaction(&user, &own.id, &edits).await.unwrap();
+        let clicked = list.iter().find(|t| t.date == "2026-02-28").unwrap();
+        let found = db
+            .merchant_categories(&user, false, &clicked.id)
+            .await
+            .unwrap();
+        let counts: Vec<_> = found
+            .others
+            .iter()
+            .map(|c| (name(&c.category), c.own, c.earlier, c.later, c.all))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                (Some("Coffee"), false, 0, 2, 2),
+                (Some("Coffee"), true, 1, 0, 1),
+            ]
+        );
+        assert!(!found.has_default);
+
+        let t = set_default(&db, &user, "02-28", Reach::All, Some("Treats")).await;
+        assert_eq!(name(&t.category), Some("Treats"));
+        let treats = [
+            ("01-31", "Coffee"),
+            ("02-28", "Treats"),
+            ("03-01", "Treats"),
+            ("03-02", "Treats"),
+            ("03-03", "Coffee"),
+        ];
+        assert_eq!(filed(&db, &user).await, expect(&treats));
+        // Every count of a category agrees with the list.
+        let labels = db
+            .labels(&user, LabelKind::Categories, false)
+            .await
+            .unwrap();
+        let uses = |name: &str| labels.iter().find(|l| l.name == name).unwrap().transactions;
+        assert_eq!((uses("Treats"), uses("Coffee"), uses("Lunch")), (3, 2, 0));
+        let flow = db.money_flow(&user, false, "").await.unwrap();
+        let cents: Vec<_> = flow
+            .flows
+            .iter()
+            .map(|f| (name(&f.category), f.cents))
+            .collect();
+        assert_eq!(cents, [(Some("Treats"), -1350), (Some("Coffee"), -900)]);
+
+        // The default changes for a part of the days, across the end of a month. The rest keeps it.
+        set_default(&db, &user, "02-28", Reach::Earlier, Some("Early")).await;
+        set_default(&db, &user, "03-02", Reach::Later, Some("Late")).await;
+        // A newer import brings back Beacon's categories, and both sources new transactions.
+        for r in &mut rows {
+            r.payload += " changed";
+        }
+        rows.push(row("01-15", "Cafe", "Coffee"));
+        rows.push(row("04-01", "Cafe", "Coffee"));
+        db.take_in(&user, delivery(BEACON, rows)).await.unwrap();
+        let fetched = vec![
+            plaid(
+                report("a", "2026-04-02", -450, "04-01"),
+                "cafe",
+                "PLAID_COFFEE",
+            ),
+            plaid(
+                report("b", "2026-04-20", -900, "CAFE"),
+                "cafe",
+                "PLAID_COFFEE",
+            ),
+        ];
+        db.take_in(&user, delivery(PLAID, fetched)).await.unwrap();
+        let changed = [
+            ("01-15", "Early"),
+            ("01-31", "Coffee"),
+            ("02-28", "Early"),
+            ("03-01", "Treats"),
+            ("03-02", "Late"),
+            ("03-03", "Coffee"),
+            ("04-02", "Late"),
+            ("04-20", "Late"),
+        ];
+        assert_eq!(filed(&db, &user).await, expect(&changed));
+
+        // Without their own choice, the transaction follows the default. Without the default, Beacon.
+        db.edit_transaction(&user, &own.id, &Edits::default())
+            .await
+            .unwrap();
+        assert_eq!(filed(&db, &user).await[1].1, "Early");
+        set_default(&db, &user, "02-28", Reach::Later, None).await;
+        let part: Vec<_> = filed(&db, &user).await.into_iter().take(4).collect();
+        let imported = [
+            ("01-15", "Early"),
+            ("01-31", "Early"),
+            ("02-28", "Lunch"),
+            ("03-01", "Coffee"),
+        ];
+        assert_eq!(part, expect(&imported));
+    }
+
+    #[tokio::test]
+    async fn a_merchants_default_follows_it_to_another_name() {
+        let (db, user) = setup().await;
+        // Plaid's own merchant gets a default before Beacon says what the user calls it.
+        let row = |id: &str, date: &str, cents| {
+            plaid(
+                report(id, date, cents, "CAFE 12"),
+                "cafe-entity",
+                "PLAID_COFFEE",
+            )
+        };
+        let rows = vec![
+            row("a", "2026-03-01", -100),
+            row("b", "2026-03-02", -200),
+            row("c", "2026-03-03", -300),
+        ];
+        db.take_in(&user, delivery(PLAID, rows)).await.unwrap();
+        set_default(&db, &user, "03-02", Reach::All, Some("Treats")).await;
+        let export = |merchant: &str| {
+            let r = report("1", "2026-03-01", -100, "CAFE 12");
+            delivery(BEACON, vec![beacon(r, merchant, "Coffee", "Fun")])
+        };
+        let treats = [
+            ("03-01", "Treats"),
+            ("03-02", "Treats"),
+            ("03-03", "Treats"),
+        ];
+        for merchant in ["Cafe", "Cafe Twelve"] {
+            db.take_in(&user, export(merchant)).await.unwrap();
+            let list = all(&db, &user).await;
+            assert!(list.iter().all(|t| name(&t.merchant) == Some(merchant)));
+            assert_eq!(filed(&db, &user).await, expect(&treats), "{merchant}");
+        }
     }
 
     #[tokio::test]
@@ -1873,6 +2248,14 @@ mod tests {
         assert!(db.reports(&other, &t.id).await.unwrap().is_empty());
         let none = Edits::default();
         assert!(db.edit_transaction(&other, &t.id, &none).await.is_err());
+        let default = |of: &Transaction| MerchantDefault {
+            category_id: of.category.clone().map(|c| c.id),
+            reach: Reach::All,
+        };
+        let set = db.set_merchant_default(&other, &t.id, &default(&t)).await;
+        assert!(set.is_err());
+        let found = db.merchant_categories(&other, true, &t.id).await;
+        assert!(found.is_err());
         let its_report = &db.reports(&user, &t.id).await.unwrap()[0].id;
         assert!(db.separate_report(&other, its_report).await.is_err());
         let label = LabelName {
@@ -1885,7 +2268,7 @@ mod tests {
         assert!(renamed.is_err());
 
         // Nor can they put their transactions in someone else's bucket or account.
-        let row = report("1", "2026-03-02", -450, "CAFE 12");
+        let row = plaid(report("1", "2026-03-02", -450, "CAFE 12"), "cafe", "COFFEE");
         db.take_in(&other, delivery(BEACON, vec![])).await.unwrap();
         let waiting = db.unassigned_accounts(&other, false).await.unwrap();
         assert!(waiting[0].choices.is_empty());
@@ -1909,6 +2292,10 @@ mod tests {
             ..Default::default()
         };
         assert!(db.edit_transaction(&other, &mine.id, &edits).await.is_err());
+        let set = db
+            .set_merchant_default(&other, &mine.id, &default(&t))
+            .await;
+        assert!(set.is_err());
         assert_eq!(all(&db, &user).await.len(), 1);
     }
 }

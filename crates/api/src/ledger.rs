@@ -107,12 +107,53 @@ pub struct Edits {
     pub description: Option<String>,
     pub note: Option<String>,
     pub merchant_id: Option<String>,
+    /// For this transaction alone. It wins over a [`MerchantDefault`], too.
     pub category_id: Option<String>,
     pub bucket_id: Option<String>,
     /// Exempt from analysis: reports leave the transaction out. No source has a say in it.
     pub exempt: bool,
     /// Whether it's an internal transfer, instead of what we worked out.
     pub transfer: Option<bool>,
+}
+
+/// Which of a merchant's transactions a [`MerchantDefault`] covers, counted from one of them. Each
+/// covers that one's whole day, and also what is imported later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reach {
+    Earlier,
+    Later,
+    All,
+}
+
+/// `PUT /api/transactions/{id}/merchant-default`: the category of the transactions of its merchant,
+/// except those with one of their own in [`Edits::category_id`]. This transaction loses its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MerchantDefault {
+    /// `None` goes back to the sources' categories.
+    pub category_id: Option<String>,
+    pub reach: Reach,
+}
+
+/// `GET /api/transactions/{id}/merchant-categories`: what a [`MerchantDefault`] would change. Not
+/// found for a transaction without a merchant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MerchantCategories {
+    /// The merchant has a default category, for some days at least.
+    pub has_default: bool,
+    /// The merchant's transactions without this one, the most frequent category first.
+    pub others: Vec<MerchantCategory>,
+}
+
+/// How many transactions have a category, by the [`Reach`] that covers them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MerchantCategory {
+    pub category: Option<LabelRef>,
+    /// The user chose it for each of these alone, so no default changes them.
+    pub own: bool,
+    pub earlier: u64,
+    pub later: u64,
+    pub all: u64,
 }
 
 /// A transaction as the user sees it, their edits applied.

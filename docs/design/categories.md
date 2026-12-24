@@ -28,6 +28,28 @@ Chosen while building it:
 - The checkboxes save at once, since the picker has no Save button. If saving fails, the checkbox goes
   back and the picker says why.
 
+## Changing a merchant's other transactions
+
+kyeotic asked to recategorize all earlier or all later transactions of a merchant, and for exceptions
+that survive it: a recategorization makes a new default, which a choice for a single transaction
+overrides, even if the default changes later. How that works is in
+[`transactions.md`](../transactions.md#a-merchants-default-category).
+
+Chosen while building it:
+
+- Four options above the categories: "Only this one", "Earlier too", "Later too" and "All". It always
+  opens with the first, so that changing one transaction is still one click, and changing many never
+  happens by habit.
+- Earlier and later are counted from the transaction, not from today. In his history, few merchants have
+  several categories, and most of those changed once, on some day. "Later too" on the first transaction
+  after such a change does exactly that.
+- Before the click, a line says how many others change, and which categories they have now. It's what
+  shows that a shop that sells many things was sorted by hand. The line has room for two lines of text, so
+  that the categories don't move under the pointer.
+- An exception is called "Keep this category", because "exempt" already means exempt from analysis.
+  Choosing a category for one transaction checks it. It can be checked without choosing another, too.
+- The list doesn't mark exceptions. The edit form does, with "Edited" beside the category.
+
 ## Folder colors
 
 Each folder has a color, which its categories have in the list as well, so the two can be matched. The

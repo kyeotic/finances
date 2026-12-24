@@ -588,6 +588,43 @@ td.name > div {
   content: "✓";
   margin-left: auto;
 }
+/* Which transactions a click changes. */
+.reach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px 12px;
+}
+.reach > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.reach p {
+  flex: 0 0 100%;
+  /* Two lines, so that the categories stay where they are when it gets longer. */
+  min-height: 2lh;
+  max-width: none;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.reach p.others {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pick .reach p[role="alert"] { padding: 0; }
+.pick .reach button {
+  padding: 0;
+  text-decoration: underline;
+}
+.pick .reach button:hover {
+  background: none;
+  box-shadow: none;
+  color: inherit;
+}
 .recent {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -626,7 +663,7 @@ td.name > div {
   border-radius: 0 6px 6px 0;
 }
 /* On a short window, wider and tighter, so that it still all shows without scrolling. */
-@media (min-width: 761px) and (max-height: 820px) {
+@media (min-width: 761px) and (max-height: 880px) {
   .pick { width: min(1140px, 100vw - 16px); }
   .tree { columns: 6 150px; }
   .tree button {
@@ -989,6 +1026,11 @@ td.name > div {
     order: 1;
     width: 100%;
     padding-block: 6px;
+  }
+  .reach > div {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    width: 100%;
   }
   .pick button { padding-block: 9px; }
   .recent { grid-template-columns: repeat(2, 1fr); }

@@ -1,8 +1,9 @@
 //! A list of transactions with the user's edits, for every page that shows one.
 
-use crate::{Amount, Logo, api, money, source_name, when};
+use crate::{Amount, Logo, api, count, money, source_name, when};
 use finances_api::ledger::{
-    Account, Edits, Label, LabelName, LabelRef, Report, Transaction, Transactions,
+    Account, Edits, Label, LabelName, LabelRef, MerchantCategories, MerchantDefault, Reach, Report,
+    Transaction, Transactions,
 };
 use leptos::prelude::*;
 use std::collections::HashMap;
@@ -127,8 +128,9 @@ pub fn Ledger(
     page: impl Fn(u64) -> String + Copy + Send + 'static,
     /// The edit form changed a transaction: load everything again.
     refresh: impl Fn() + Copy + Send + Sync + 'static,
-    /// The category picker closed: what the transaction was before, and is now.
-    picked: impl Fn(&Transaction, &Transaction) + Copy + Send + 'static,
+    /// The category picker closed: what the transaction was before, and is now, and whether other
+    /// transactions may have changed with it.
+    picked: impl Fn(&Transaction, &Transaction, bool) + Copy + Send + 'static,
     /// The largest amounts come first, instead of the latest days. Then each row has its date.
     #[prop(optional, into)]
     by_amount: Signal<bool>,
@@ -174,9 +176,9 @@ pub fn Ledger(
         // Where the category picker opens, while it's open.
         let picking = RwSignal::new(None::<(i32, i32)>);
         let before_picking = StoredValue::new(t.clone());
-        let done_picking = move || {
+        let done_picking = move |others| {
             picking.set(None);
-            before_picking.with_value(|was| current.with_untracked(|now| picked(was, now)));
+            before_picking.with_value(|was| current.with_untracked(|now| picked(was, now, others)));
         };
         let pick = move |e: leptos::ev::MouseEvent| {
             e.prevent_default();
@@ -399,9 +401,75 @@ fn touch() -> bool {
     query.ok().flatten().is_some_and(|q| q.matches())
 }
 
+/// What the category picker saves.
+enum Change {
+    Edits(Edits),
+    Default(MerchantDefault),
+}
+
+/// What a click on a category does to the other transactions of `merchant`: without a `reach`,
+/// nothing. `date` and `own` are the transaction's: whether it has a category for itself alone.
+fn explain(
+    reach: Option<Reach>,
+    known: &MerchantCategories,
+    merchant: &str,
+    date: &str,
+    own: bool,
+) -> String {
+    let Some(reach) = reach else {
+        return if own {
+            format!("A default for {merchant} won't change this one.")
+        } else {
+            format!("The others from {merchant} stay as they are.")
+        };
+    };
+    let mut kept = 0;
+    let mut changed = 0;
+    let mut names = vec![];
+    for c in &known.others {
+        let n = match reach {
+            Reach::Earlier => c.earlier,
+            Reach::Later => c.later,
+            Reach::All => c.all,
+        };
+        if c.own {
+            kept += n;
+        } else if n > 0 {
+            changed += n;
+            let name = c.category.as_ref().map_or("No category", |c| &c.name);
+            names.push(format!("{} {name}", count(n)));
+        }
+    }
+    let others = match changed {
+        0 => "no others".into(),
+        1 => "1 other".into(),
+        n => format!("{} others", count(n)),
+    };
+    let when = when::short(date);
+    let mut text = match reach {
+        Reach::Earlier => format!("Changes this and {others} from {merchant} up to {when}"),
+        Reach::Later => format!("Changes this and {others} from {merchant} since {when}"),
+        Reach::All => format!("Changes this and {others} from {merchant}"),
+    };
+    if !names.is_empty() {
+        text += &format!(" (now {})", names.join(", "));
+    }
+    if reach != Reach::Earlier {
+        text += ", and new ones";
+    }
+    text += ".";
+    match kept {
+        0 => {}
+        1 => text += " 1 with a category of its own keeps it.",
+        n => text += &format!(" {} with a category of their own keep it.", count(n)),
+    }
+    text
+}
+
 /// Every category at once, so that one click changes the transaction's. It opens at the pointer, with
 /// the ones the user chose last on top. A phone shows it as a sheet at the bottom. The checkboxes save
-/// too, but leave it open.
+/// too, but leave it open. The click can also give other transactions of the merchant the category, if
+/// the user says so first.
 #[component]
 fn Pick(
     t: RwSignal<Transaction>,
@@ -409,7 +477,8 @@ fn Pick(
     at: (i32, i32),
     /// Called once another category is saved.
     picked: impl Fn() + Copy + 'static,
-    close: impl Fn() + Copy + 'static,
+    /// Called with whether other transactions may have changed too.
+    close: impl Fn(bool) + Copy + 'static,
 ) -> impl IntoView {
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     Effect::new(move || {
@@ -432,16 +501,37 @@ fn Pick(
     };
     let exempt = RwSignal::new(t.with_untracked(|t| t.edits.exempt));
     let transfer = RwSignal::new(t.with_untracked(|t| t.transfer));
-    let save = Action::new_local(move |edits: &Edits| {
+    let keep = RwSignal::new(t.with_untracked(|t| t.edits.category_id.is_some()));
+    let others = StoredValue::new(false);
+    let save = Action::new_local(move |change: &Change| {
         let was = t.get_untracked();
-        let edits = edits.clone();
+        let url = format!("/api/transactions/{}", was.id);
+        // Whether the user chose a category, so that this is done.
+        let (saving, chose) = match change {
+            Change::Edits(edits) => {
+                let had = was.category.as_ref().map(|c| &c.id);
+                let chose = edits.category_id.is_some() && edits.category_id.as_ref() != had;
+                (Ok(edits.clone()), chose)
+            }
+            Change::Default(default) => (Err(default.clone()), true),
+        };
         async move {
-            let saved = api::put(&format!("/api/transactions/{}/edits", was.id), &edits).await;
-            t.set(saved.inspect_err(|_| {
+            let saved: Result<Transaction, String> = match &saving {
+                Ok(edits) => api::put(&format!("{url}/edits"), edits).await,
+                Err(default) => api::put(&format!("{url}/merchant-default"), default).await,
+            };
+            let now = saved.inspect_err(|_| {
                 exempt.set(was.edits.exempt);
                 transfer.set(was.transfer);
-            })?);
-            if edits.category_id != was.edits.category_id {
+                keep.set(was.edits.category_id.is_some());
+            })?;
+            // A transfer has another side.
+            if saving.is_err() || now.edits.transfer != was.edits.transfer {
+                others.set_value(true);
+            }
+            keep.set(now.edits.category_id.is_some());
+            t.set(now);
+            if chose {
                 picked();
                 shut();
             }
@@ -450,23 +540,31 @@ fn Pick(
     });
 
     let hues = hues(&categories);
-    let current = t.with_untracked(|t| t.category.as_ref().map(|c| c.id.clone()));
+    // Which of the merchant's other transactions a click changes. `None`: none of them.
+    let reach = RwSignal::new(None::<Reach>);
     let choice = |c: &Label| {
-        let id = c.id.clone();
-        let is_current = current.as_ref() == Some(&c.id);
+        let id = StoredValue::new(c.id.clone());
+        let is_current = move || {
+            t.with(|t| id.with_value(|id| t.category.as_ref().is_some_and(|c| c.id == *id)))
+        };
         view! {
             <button
-                aria-current=is_current.then_some("true")
+                aria-current=move || is_current().then_some("true")
                 style=format!("--hue: {}", hues[&c.folder])
                 disabled=move || save.pending().get()
                 on:click=move |_| {
-                    if is_current {
+                    let category_id = Some(id.get_value());
+                    if let Some(reach) = reach.get_untracked() {
+                        save.dispatch_local(Change::Default(MerchantDefault { category_id, reach }));
+                        return;
+                    }
+                    if untrack(is_current) {
                         return shut();
                     }
-                    save.dispatch_local(Edits {
-                        category_id: Some(id.clone()),
+                    save.dispatch_local(Change::Edits(Edits {
+                        category_id,
                         ..t.get_untracked().edits
-                    });
+                    }));
                 }
             >
                 {c.name.clone()}
@@ -498,6 +596,88 @@ fn Pick(
             }
         })
         .collect_view();
+    let merchant = t.with_untracked(|t| t.merchant.clone()).map(|m| {
+        let (id, date) = t.with_untracked(|t| (t.id.clone(), t.date.clone()));
+        let found = LocalResource::new(move || {
+            let url = format!("/api/transactions/{id}/merchant-categories");
+            async move { api::get::<MerchantCategories>(&url).await }
+        });
+        // Nothing but this transaction can change before it says what would.
+        let ready = Memo::new(move |_| found.with(|f| matches!(f, Some(Ok(_)))));
+        let option = |to: Option<Reach>, name: &'static str| {
+            view! {
+                <label class="check">
+                    <input
+                        type="radio"
+                        name="reach"
+                        prop:checked=move || reach.get() == to
+                        disabled=move || to.is_some() && !ready.get()
+                        on:change=move |_| reach.set(to)
+                    />
+                    {name}
+                </label>
+            }
+        };
+        let text = move || match found.get() {
+            None => view! { <p>"Loading…"</p> }.into_any(),
+            Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+            Some(Ok(found)) => {
+                view! { <p aria-live="polite" class:others=reach.get().is_some()>{explain(reach.get(), &found, &m.name, &date, keep.get())}</p> }
+                    .into_any()
+            }
+        };
+        let last = move || match reach.get() {
+            None => t
+                .with(|t| t.category.is_some())
+                .then(|| {
+                    view! {
+                        <label class="check">
+                            <input
+                                type="checkbox"
+                                bind:checked=keep
+                                disabled=move || save.pending().get()
+                                on:change=move |e| {
+                                    let t = t.get_untracked();
+                                    let category_id = t
+                                        .category
+                                        .filter(|_| event_target_checked(&e))
+                                        .map(|c| c.id);
+                                    save.dispatch_local(Change::Edits(Edits { category_id, ..t.edits }));
+                                }
+                            />
+                            "Keep this category"
+                        </label>
+                    }
+                })
+                .into_any(),
+            Some(reach) => found
+                .with(|f| matches!(f, Some(Ok(f)) if f.has_default))
+                .then(|| {
+                    view! {
+                        <button
+                            disabled=move || save.pending().get()
+                            on:click=move |_| {
+                                let default = MerchantDefault { category_id: None, reach };
+                                save.dispatch_local(Change::Default(default));
+                            }
+                        >
+                            "Back to imported categories"
+                        </button>
+                    }
+                })
+                .into_any(),
+        };
+        view! {
+            <div class="reach">
+                <div role="radiogroup" aria-label="Which transactions to change">
+                    {option(None, "Only this one")} {option(Some(Reach::Earlier), "Earlier too")}
+                    {option(Some(Reach::Later), "Later too")} {option(Some(Reach::All), "All")}
+                </div>
+                {last}
+                {text}
+            </div>
+        }
+    });
     let title = t.with_untracked(|t| t.description.clone());
     let cents = t.with_untracked(|t| t.amount_cents);
     view! {
@@ -505,7 +685,7 @@ fn Pick(
             node_ref=dialog
             class="pick"
             aria-label=format!("Category of {title}")
-            on:close=move |_| close()
+            on:close=move |_| close(others.get_value())
             on:click=move |e| {
                 // On the dialog itself, not in it: that's the backdrop, as it has no padding.
                 if e.target() == e.current_target() {
@@ -528,10 +708,10 @@ fn Pick(
                         bind:checked=exempt
                         disabled=move || save.pending().get()
                         on:change=move |e| {
-                            save.dispatch_local(Edits {
+                            save.dispatch_local(Change::Edits(Edits {
                                 exempt: event_target_checked(&e),
                                 ..t.get_untracked().edits
-                            });
+                            }));
                         }
                     />
                     "Exempt from analysis"
@@ -542,10 +722,10 @@ fn Pick(
                         bind:checked=transfer
                         disabled=move || save.pending().get()
                         on:change=move |e| {
-                            save.dispatch_local(Edits {
+                            save.dispatch_local(Change::Edits(Edits {
                                 transfer: Some(event_target_checked(&e)),
                                 ..t.get_untracked().edits
-                            });
+                            }));
                         }
                     />
                     "Internal transfer"
@@ -553,6 +733,7 @@ fn Pick(
                 <Amount cents />
             </header>
             {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            {merchant}
             {recent}
             <div class="tree">{folders}</div>
         </dialog>
@@ -752,7 +933,7 @@ fn Edit(
             <label>
                 {named("Category", &t.edits.category_id)}
                 <Choose
-                    label="From the source"
+                    label="Default"
                     none=None
                     current=category.get_untracked()
                     options=choices.categories.iter().map(|l| (l.id.clone(), category_name(l))).collect()

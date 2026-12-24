@@ -12,7 +12,8 @@ use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Imported, Label, LabelKind, LabelName, LabelRef,
-    MoneyFlow, Pair, Report, Transaction, Transactions, UnassignedAccount,
+    MerchantCategories, MerchantDefault, MoneyFlow, Pair, Report, Transaction, Transactions,
+    UnassignedAccount,
 };
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -40,6 +41,11 @@ pub fn routes() -> Router<AppState> {
         .route("/labels/merchants/{id}/logo", get(logo))
         .route("/transactions", get(transactions))
         .route("/transactions/{id}/edits", put(edit))
+        .route(
+            "/transactions/{id}/merchant-categories",
+            get(merchant_categories),
+        )
+        .route("/transactions/{id}/merchant-default", put(merchant_default))
         .route("/transactions/{id}/reports", get(reports))
         .route("/reports/{id}/separate", post(separate))
         .route("/reports/flow", get(money_flow))
@@ -187,6 +193,27 @@ async fn edit(
     Json(edits): Json<Edits>,
 ) -> Answer<Transaction> {
     Ok(Json(s.db.edit_transaction(&me.uid, &id, &edits).await?))
+}
+
+async fn merchant_categories(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<MerchantCategories> {
+    Ok(Json(
+        s.db.merchant_categories(&me.uid, sandbox(&s), &id).await?,
+    ))
+}
+
+async fn merchant_default(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(default): Json<MerchantDefault>,
+) -> Answer<Transaction> {
+    Ok(Json(
+        s.db.set_merchant_default(&me.uid, &id, &default).await?,
+    ))
 }
 
 async fn reports(

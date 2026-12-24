@@ -939,8 +939,8 @@ fn Behind(
                     list.refetch();
                     known.refetch();
                 }
-                picked=move |was, now| {
-                    if was.edits != now.edits {
+                picked=move |was, now, others| {
+                    if others || was.edits != now.edits {
                         changed();
                         list.refetch();
                     }
