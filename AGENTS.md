@@ -25,6 +25,8 @@ you change what they describe.
 
 ## Rules
 
+- **Read `docs/design.md` before changing the UI**, and of the pages it lists, only those for the area
+  you change. Update them when a design choice changes.
 - **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
   image, database, state key, cookies, host paths). The address is `finance.kye.dev`, singular.
 - **Never read or print a secret.** Not `.env`, not `infra/stack.env`, not a container's environment.
