@@ -25,6 +25,10 @@ you change what they describe.
 
 ## Rules
 
+- **Commit finished work and merge it to `main` without asking**, once `just check` passes. If the work
+  isn't finished, a check fails or the user said to hold it, don't merge, and say why. Pushing to
+  GitHub and deploying each need the user's yes every time. Threads share the main checkout, so commit
+  only your own files and leave other uncommitted work alone.
 - **Read `docs/design.md` before changing the UI**, and of the pages it lists, only those for the area
   you change. Update them when a design choice changes.
 - **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
