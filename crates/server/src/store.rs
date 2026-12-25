@@ -29,6 +29,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         8,
         include_str!("../../../migrations/0008_merchant_defaults.sql"),
     ),
+    (9, include_str!("../../../migrations/0009_logos.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

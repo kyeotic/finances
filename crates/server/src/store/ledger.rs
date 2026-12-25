@@ -2,6 +2,7 @@
 //! (docs/transactions.md).
 
 use super::{Database, NOW, Res, StoreError};
+use crate::logos::BeaconLogos;
 use crate::matching::{self, Entry};
 use crate::transfers::{self, Clue};
 use finances_api::ledger::{
@@ -782,18 +783,68 @@ impl Database {
             .collect()
     }
 
-    /// Where a merchant's logo is: the latest that a source sent for it.
-    pub async fn logo_url(&self, user_id: &str, merchant_id: &str) -> Res<String> {
-        Ok(self
-            .q1(Stmt::new(
-                format!(
-                    "SELECT r.logo_url {LOGOS} AND a.target_id = ?2 ORDER BY r.id DESC LIMIT 1"
-                ),
-                params![user_id, merchant_id],
+    /// The latest logo a source sent for a merchant: its address, and the image in base64 if it's
+    /// saved. A saved one goes first, so a new address that can't be fetched doesn't hide the old.
+    pub async fn logo(
+        &self,
+        user_id: &str,
+        merchant_id: &str,
+    ) -> Res<Option<(String, Option<String>)>> {
+        self.q1(Stmt::new(
+            format!(
+                "SELECT r.logo_url, (SELECT l.image FROM logos l WHERE l.user_id = ?1 AND l.url = r.logo_url) AS image \
+                 {LOGOS} AND a.target_id = ?2 ORDER BY image IS NULL, r.id DESC LIMIT 1"
+            ),
+            params![user_id, merchant_id],
+        ))
+        .await?
+        .map(|r| Ok((r.str(0)?, r.opt_str(1)?)))
+        .transpose()
+    }
+
+    /// Where the logos are that we haven't saved.
+    pub async fn missing_logos(&self, user_id: &str) -> Res<Vec<String>> {
+        self.db
+            .query(Stmt::new(
+                "SELECT DISTINCT logo_url FROM transaction_reports WHERE user_id = ?1 AND logo_url IS NOT NULL \
+                 AND logo_url NOT IN (SELECT url FROM logos WHERE user_id = ?1)",
+                params![user_id],
             ))
             .await?
-            .ok_or(StoreError::NotFound)?
-            .str(0)?)
+            .iter()
+            .map(|r| Ok(r.str(0)?))
+            .collect()
+    }
+
+    /// Keep a logo's image, in base64.
+    pub async fn save_logo(&self, user_id: &str, url: &str, image: &str) -> Res<()> {
+        self.exec(vec![save_logo(user_id, url, image)]).await?;
+        Ok(())
+    }
+
+    /// Give the merchants that Beacon reported their logos, and return how many got one.
+    pub async fn take_in_beacon_logos(&self, user_id: &str, logos: &BeaconLogos) -> Res<usize> {
+        let _one_at_a_time = self.writing.lock().await;
+        let mut stmts: Vec<_> = logos
+            .merchants
+            .iter()
+            .map(|(name, url)| {
+                Stmt::new(
+                    "UPDATE transaction_reports SET logo_url = ? \
+                     WHERE user_id = ? AND source = 'beacon' AND merchant_key = ?",
+                    params![url, user_id, name.trim()],
+                )
+            })
+            .collect();
+        stmts.extend(
+            logos
+                .images
+                .iter()
+                .map(|(url, image)| save_logo(user_id, url, image)),
+        );
+        let changed = self.exec(stmts).await?;
+        let merchants = &changed[..logos.merchants.len()];
+        Ok(merchants.iter().filter(|n| **n > 0).count())
     }
 
     /// The label with this name, made if there is none.
@@ -1305,6 +1356,14 @@ impl Database {
     }
 }
 
+fn save_logo(user_id: &str, url: &str, image: &str) -> Stmt {
+    Stmt::new(
+        "INSERT INTO logos (user_id, url, image) VALUES (?, ?, ?) \
+         ON CONFLICT DO UPDATE SET image = excluded.image, saved_at = excluded.saved_at",
+        params![user_id, url, image],
+    )
+}
+
 fn not_duplicates(user_id: &str, a: &str, b: &str) -> Stmt {
     let (a, b) = if a < b { (a, b) } else { (b, a) };
     Stmt::new(
@@ -1348,7 +1407,7 @@ fn save_report(
            pending = excluded.pending, raw_description = excluded.raw_description, description = excluded.description, \
            note = excluded.note, merchant_key = excluded.merchant_key, category_key = excluded.category_key, \
            bucket_key = excluded.bucket_key, payload = excluded.payload, time = excluded.time, \
-           logo_url = excluded.logo_url, removed_at = NULL \
+           logo_url = COALESCE(excluded.logo_url, logo_url), removed_at = NULL \
          WHERE payload <> excluded.payload OR removed_at IS NOT NULL",
         params![
             id(),
@@ -1652,8 +1711,17 @@ mod tests {
             "newest first within a day, and a logo without a report from Plaid"
         );
         let cafe = list[3].merchant.clone().unwrap().id;
-        let url = db.logo_url(&user, &cafe).await.unwrap();
-        assert_eq!(url, "https://logos.test/cafe.png");
+        let from_plaid = "https://logos.test/cafe.png".to_string();
+        let logo = db.logo(&user, &cafe).await.unwrap();
+        assert_eq!(logo, Some((from_plaid.clone(), None)));
+        assert_eq!(
+            db.missing_logos(&user).await.unwrap(),
+            [from_plaid.as_str()]
+        );
+        db.save_logo(&user, &from_plaid, "UExBSUQ=").await.unwrap();
+        assert!(db.missing_logos(&user).await.unwrap().is_empty());
+        let logo = db.logo(&user, &cafe).await.unwrap();
+        assert_eq!(logo, Some((from_plaid, Some("UExBSUQ=".into()))));
         let merchants = db.labels(&user, LabelKind::Merchants, false).await.unwrap();
         let logos: Vec<_> = merchants
             .iter()
@@ -1664,7 +1732,48 @@ mod tests {
 
         db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
         let someone = db.upsert_oidc_user("b", None, None).await.unwrap();
-        assert!(db.logo_url(&someone, &cafe).await.is_err());
+        assert_eq!(db.logo(&someone, &cafe).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn logos_from_beacon_survive_the_next_import() {
+        let (db, user) = setup().await;
+        let row = |id, merchant, category| {
+            beacon(
+                report(id, "2026-01-02", -450, id),
+                merchant,
+                category,
+                "Fun",
+            )
+        };
+        let rows = vec![row("1", "Cafe", "Coffee"), row("2", "Other", "Coffee")];
+        db.take_in(&user, delivery(BEACON, rows)).await.unwrap();
+        let url = "https://logos.test/cafe.png".to_string();
+        let logos = BeaconLogos {
+            merchants: [
+                ("Cafe".into(), url.clone()),
+                ("Unknown".into(), url.clone()),
+            ]
+            .into(),
+            images: [(url.clone(), "QkVBQ09O".into())].into(),
+        };
+        assert_eq!(db.take_in_beacon_logos(&user, &logos).await.unwrap(), 1);
+
+        // Changed in Beacon since, in an export that has no logos.
+        let rows = vec![row("1", "Cafe", "Lunch")];
+        db.take_in(&user, delivery(BEACON, rows)).await.unwrap();
+        let list = all(&db, &user).await;
+        let shown = |name: &str| {
+            let t = list.iter().find(|t| t.description == name).unwrap();
+            (t.logo, t.merchant.clone().unwrap().id)
+        };
+        let (logo, cafe) = shown("Cafe");
+        assert!(logo);
+        assert!(!shown("Other").0);
+        assert_eq!(
+            db.logo(&user, &cafe).await.unwrap(),
+            Some((url, Some("QkVBQ09O".into())))
+        );
     }
 
     #[tokio::test]

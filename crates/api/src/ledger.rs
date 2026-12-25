@@ -59,6 +59,13 @@ pub struct Imported {
     pub failed: Vec<String>,
 }
 
+/// What `POST /api/import/beacon-logos` did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedLogos {
+    /// Merchants of ours that have a logo from the file.
+    pub merchants: usize,
+}
+
 /// Which list of `/api/labels/{kind}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

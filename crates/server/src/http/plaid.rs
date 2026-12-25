@@ -1,6 +1,7 @@
 //! `/api/plaid`: link bank logins, list them, and fetch their transactions.
 
 use super::{AppState, Failed, Sess};
+use crate::logos;
 use crate::plaid::Plaid;
 use axum::Router;
 use axum::extract::State;
@@ -76,5 +77,7 @@ async fn sync(State(s): State<AppState>, Sess(session): Sess) -> Result<Json<Imp
         .sync(&s.db, &session.uid)
         .await
         .map_err(plaid_failed)?;
+    // Its logos are kept here too, but nobody has to wait for them.
+    tokio::spawn(logos::save_missing(s.db, session.uid));
     Ok(Json(done))
 }

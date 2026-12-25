@@ -1,9 +1,9 @@
 //! Accounts, imports, transactions, and the merchants, categories and buckets they belong to.
 
 use super::{AppState, Failed, Sess};
-use crate::beacon;
+use crate::store::StoreError;
 use crate::store::ledger::Filter;
-use anyhow::ensure;
+use crate::{beacon, logos};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -11,19 +11,16 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
 use finances_api::ledger::{
-    Account, AssignAccount, Duplicate, Edits, Imported, Label, LabelKind, LabelName, LabelRef,
-    MerchantCategories, MerchantDefault, MoneyFlow, Pair, Report, Transaction, Transactions,
-    UnassignedAccount,
+    Account, AssignAccount, Duplicate, Edits, Imported, ImportedLogos, Label, LabelKind, LabelName,
+    LabelRef, MerchantCategories, MerchantDefault, MoneyFlow, Pair, Report, Transaction,
+    Transactions, UnassignedAccount,
 };
-use std::sync::LazyLock;
-use std::time::Duration;
 
 /// Beacon's exports have about 110 bytes per transaction.
 const MAX_IMPORT: usize = 20 << 20;
 
-/// Where Plaid keeps merchants' logos: 100×100 PNGs.
-const LOGO_HOST: &str = "plaid-merchant-logos.plaid.com";
-const MAX_LOGO: u64 = 1 << 20;
+/// A logo of 100×100 pixels has about 10 KB.
+const MAX_LOGO_IMPORT: usize = 50 << 20;
 
 type Answer<T> = Result<Json<T>, Failed>;
 
@@ -35,6 +32,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/import/beacon",
             post(import_beacon).layer(DefaultBodyLimit::max(MAX_IMPORT)),
+        )
+        .route(
+            "/import/beacon-logos",
+            post(import_beacon_logos).layer(DefaultBodyLimit::max(MAX_LOGO_IMPORT)),
         )
         .route("/labels/{kind}", get(labels).post(create_label))
         .route("/labels/{kind}/{id}", put(rename_label))
@@ -113,51 +114,41 @@ async fn rename_label(
     Ok(Json(s.db.rename_label(&me.uid, kind, &id, &label).await?))
 }
 
-/// A merchant's logo, fetched from Plaid so that the browser asks nobody but us. The browser keeps it
-/// for a week.
+/// A merchant's logo, from here so that the browser asks nobody but us. The browser keeps it for a
+/// week.
 async fn logo(
     State(s): State<AppState>,
     Sess(me): Sess,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, Failed> {
-    let url = s.db.logo_url(&me.uid, &id).await?;
-    let png = fetch_logo(&url).await.map_err(|e| {
-        tracing::warn!(error = %format!("{e:#}"), "merchant logo");
-        Failed(StatusCode::BAD_GATEWAY, "can't fetch the logo".into())
-    })?;
+    let image = logos::logo(&s.db, &me.uid, &id)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "merchant logo");
+            Failed(StatusCode::BAD_GATEWAY, "can't fetch the logo".into())
+        })?
+        .ok_or(StoreError::NotFound)?;
     Ok((
         [
-            (header::CONTENT_TYPE, "image/png"),
+            (
+                header::CONTENT_TYPE,
+                logos::content_type(&image).unwrap_or("application/octet-stream"),
+            ),
             (header::CACHE_CONTROL, "private, max-age=604800"),
         ],
-        png,
+        image,
     ))
 }
 
-async fn fetch_logo(url: &str) -> anyhow::Result<Bytes> {
-    static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("the client's settings are fixed")
-    });
-    let url = reqwest::Url::parse(url)?;
-    ensure!(
-        url.scheme() == "https" && url.host_str() == Some(LOGO_HOST),
-        "it isn't at {LOGO_HOST}"
-    );
-    let resp = HTTP.get(url).send().await?.error_for_status()?;
-    let png = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .is_some_and(|t| t == "image/png");
-    ensure!(png, "it isn't a PNG");
-    ensure!(
-        resp.content_length().is_some_and(|n| n <= MAX_LOGO),
-        "it's too large"
-    );
-    Ok(resp.bytes().await?)
+async fn import_beacon_logos(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    file: Bytes,
+) -> Answer<ImportedLogos> {
+    let logos =
+        logos::read_beacon(&file).map_err(|e| Failed(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let merchants = s.db.take_in_beacon_logos(&me.uid, &logos).await?;
+    Ok(Json(ImportedLogos { merchants }))
 }
 
 async fn transactions(

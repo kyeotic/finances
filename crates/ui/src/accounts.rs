@@ -2,7 +2,7 @@
 //! returns here.
 
 use crate::{Logo, Nav, api, count, source_name, when};
-use finances_api::ledger::{Account, AssignAccount, Imported, UnassignedAccount};
+use finances_api::ledger::{Account, AssignAccount, Imported, ImportedLogos, UnassignedAccount};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use leptos::prelude::*;
 
@@ -173,7 +173,69 @@ pub fn Accounts() -> impl IntoView {
                     }
                 />
             </label>
+            <BeaconLogos />
         </main>
+    }
+}
+
+/// Runs in Beacon's web app, because its export has no logos.
+const SAVE_LOGOS: &str = include_str!("beacon-logos.js");
+
+/// Imports merchants' logos from Beacon.
+#[component]
+fn BeaconLogos() -> impl IntoView {
+    let copied = RwSignal::new(false);
+    let import = Action::new_local(|file: &web_sys::File| {
+        let file = file.clone();
+        async move { api::post_file::<ImportedLogos>("/api/import/beacon-logos", file).await }
+    });
+    view! {
+        <h3>"Merchants' logos"</h3>
+        <p>"Beacon's export has no logos, but a script can save them from its web app:"</p>
+        <ol>
+            <li>
+                "Copy the script. "
+                <button on:click=move |_| {
+                    let _ = window().navigator().clipboard().write_text(SAVE_LOGOS);
+                    copied.set(true);
+                }>{move || if copied.get() { "Copied" } else { "Copy script" }}</button>
+            </li>
+            <li>
+                "Open "
+                <a href="https://app.dasbudget.com" target="_blank" rel="noreferrer">
+                    "Beacon's web app"
+                </a> ", log in and wait for your transactions."
+            </li>
+            <li>"Press F12, choose Console, paste the script and press Enter. It saves beacon-logos.json."</li>
+        </ol>
+        <label class="file">
+            "Import beacon-logos.json "
+            <input
+                type="file"
+                accept=".json,application/json"
+                disabled=move || import.pending().get()
+                on:change:target=move |e| {
+                    if let Some(file) = e.target().files().and_then(|f| f.get(0)) {
+                        import.dispatch_local(file);
+                    }
+                    e.target().set_value("");
+                }
+            />
+        </label>
+        {move || {
+            if import.pending().get() {
+                return Some(view! { <p>"Importing…"</p> }.into_any());
+            }
+            import
+                .value()
+                .get()
+                .map(|r| match r {
+                    Ok(done) => {
+                        view! { <p>{count(done.merchants as u64)} " merchants have a logo from Beacon."</p> }.into_any()
+                    }
+                    Err(e) => view! { <p role="alert">{e}</p> }.into_any(),
+                })
+        }}
     }
 }
 

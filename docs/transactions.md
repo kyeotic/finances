@@ -112,10 +112,20 @@ day, pending or not.
 
 ## Logos
 
-Plaid sends the address of a merchant's logo. The browser loads nothing from other sites, so it asks
-`/api/labels/merchants/{id}/logo`, and the server fetches the image from Plaid's logo host, the only
-one it accepts. A logo follows the merchant (through `aliases`), so older transactions that only Beacon
-reported get it too. A merchant without one shows its first letter.
+Logos come from Plaid and Beacon only. kyeotic decided against a separate logo service, and wants every
+logo kept locally. So the `logos` table has the images, and none is fetched twice or lost when its source
+is gone. The browser loads nothing from other sites: it asks `/api/labels/merchants/{id}/logo`.
+
+- **Plaid** sends the address of a merchant's logo. After each sync the server saves the ones it doesn't
+  have, from Plaid's two logo hosts, the only ones it fetches from. One that failed is tried again when a
+  page asks for it.
+- **Beacon** has logos in its app but not in its export. `crates/ui/src/beacon-logos.js`, which the user
+  copies from `/accounts` and runs in Beacon's web app, saves merchants' names and images from the
+  browser's copy of the transactions. `POST /api/import/beacon-logos` takes that file. If Beacon has several
+  logos under one name, the one on most of its transactions counts, and none if no logo is on more than half.
+
+A logo follows the merchant (through `aliases`), so its transactions from other sources get it too. If
+both sources sent one, the latest transaction's counts. A merchant without one shows its first letter.
 
 ## Sources never overwrite the user
 

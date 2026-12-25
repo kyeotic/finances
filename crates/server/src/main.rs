@@ -2,6 +2,7 @@ mod auth;
 mod beacon;
 mod http;
 mod internal_tls;
+mod logos;
 mod matching;
 mod plaid;
 mod secrets;
