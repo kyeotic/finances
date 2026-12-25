@@ -9,8 +9,8 @@ kyeotic asked for this one, the first report at `/reports`:
 
 - A Sankey diagram. Money comes in from the left, joins into a total, and splits into the categories on
   the right, with subcategories as parts of them.
-- One can choose the period: a month, the year to date, an old year or all time. It starts with the
-  current month.
+- One can choose the period: a month, the whole of this year or an old one, or all time. It starts with
+  the current month.
 - Categories can be hidden.
 - What a period has left over is called **Surplus** and is green. What it is short of, the **Shortfall**, is
   red.
@@ -51,8 +51,8 @@ there is no room between the columns. Long names are cut off; the list has them 
 
 ### Periods
 
-One menu has them all, and the arrows beside it go to the month or year before or after. "Year to date" is
-the current year.
+One menu has them all, and the arrows beside it go to the month or year before or after. "This year" is
+the current year. It was called "Year to date" until kyeotic asked for the whole year, which it already showed.
 
 ### Hiding
 

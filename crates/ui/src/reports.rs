@@ -165,7 +165,7 @@ fn period_name(period: &str) -> String {
     match period {
         "" => "This month".into(),
         "all" => "All time".into(),
-        year if when::this_month().starts_with(year) => "Year to date".into(),
+        year if when::this_month().starts_with(year) => "This year".into(),
         month if month.contains('-') => when::month(month),
         year => year.into(),
     }
@@ -378,8 +378,9 @@ fn Period(
     let options = move || {
         let current = period.get();
         let option = |period: String| {
+            // The property, as the attribute does nothing to an option that was chosen before.
             view! {
-                <option value=period.clone() selected=period == current>
+                <option value=period.clone() prop:selected=period == current>
                     {period_name(&period)}
                 </option>
             }
