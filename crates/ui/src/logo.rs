@@ -6,6 +6,7 @@ use finances_api::ledger::{LabelRef, Logo, LookUpLogo, MAX_LOGO};
 use leptos::html;
 use leptos::portal::Portal;
 use leptos::prelude::*;
+use leptos::wasm_bindgen::JsCast;
 use std::collections::HashMap;
 
 /// The logos changed since the page loaded, by merchant, so that every row of the merchant shows the
@@ -133,6 +134,37 @@ fn bytes(url: &str) -> Option<js_sys::Uint8Array> {
     Some(js_sys::Uint8Array::from(&data[..]))
 }
 
+/// The first `<svg>` in code copied from a page, as a `data:` URL. A page's code isn't yet an image file:
+/// it can leave out the namespace, quotes and more, so the browser reads it and writes it out again. It
+/// runs no script that it reads this way.
+fn svg_code(code: &str) -> Result<String, String> {
+    let none = "There is no complete <svg> in this code.";
+    let page = web_sys::DomParser::new()
+        .and_then(|p| p.parse_from_string(code, web_sys::SupportedType::TextHtml))
+        .map_err(|_| none)?;
+    let svg = page.query_selector("svg").ok().flatten().ok_or(none)?;
+    // Some pages keep their pictures in one place, and an icon only names its own.
+    let uses = svg.query_selector_all("use").map_err(|_| none)?;
+    for i in 0..uses.length() {
+        let part: web_sys::Element = uses.item(i).ok_or(none)?.unchecked_into();
+        let href = part.get_attribute("href");
+        let href = href.or_else(|| part.get_attribute("xlink:href"));
+        let here = href.and_then(|h| {
+            let id = h.strip_prefix('#')?;
+            svg.query_selector(&format!("[id=\"{id}\"]")).ok()?
+        });
+        if here.is_none() {
+            return Err(
+                "This code only points to a picture somewhere else on the page, so it's empty by itself."
+                    .into(),
+            );
+        }
+    }
+    let file = web_sys::XmlSerializer::new().and_then(|s| s.serialize_to_string(&svg));
+    let file = String::from(js_sys::encode_uri_component(&file.map_err(|_| none)?));
+    Ok(format!("data:image/svg+xml,{file}"))
+}
+
 /// Chooses a merchant's logo: a file, or an image from the web. An upload saves at once. Images from the
 /// web are shown first, and a click on one saves it.
 #[component]
@@ -162,6 +194,11 @@ fn Choose(
         async move {
             match look {
                 Look::At(address) => {
+                    let address = if address.trim_start().starts_with('<') {
+                        svg_code(&address)?
+                    } else {
+                        address
+                    };
                     let found: Vec<String> =
                         api::post("/api/logos/look-up", &LookUpLogo { address }).await?;
                     if found.is_empty() {
@@ -276,9 +313,25 @@ fn Choose(
                     save.value().set(None);
                     look.dispatch_local(Look::At(address.get_untracked()));
                 }>
-                    <label for="logo-address">"Address of an image or a website"</label>
+                    <label for="logo-address">"Address of an image or a website, or SVG code"</label>
                     <div class="bar">
-                        <input id="logo-address" inputmode="url" autocapitalize="none" placeholder="example.com" required bind:value=address />
+                        <input
+                            id="logo-address"
+                            inputmode="url"
+                            autocapitalize="none"
+                            placeholder="example.com"
+                            required
+                            bind:value=address
+                            on:paste=move |e| {
+                                // The field drops line breaks, which can be all that keeps two numbers in
+                                // SVG code apart.
+                                let text = e.clipboard_data().and_then(|d| d.get_data("text").ok());
+                                if let Some(text) = text.filter(|t| t.trim_start().starts_with('<')) {
+                                    e.prevent_default();
+                                    address.set(text.replace(['\r', '\n'], " "));
+                                }
+                            }
+                        />
                         <button disabled=busy>"Look up"</button>
                     </div>
                 </form>
