@@ -45,6 +45,22 @@ pub async fn put<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Resu
     decode(req.send().await.map_err(|e| e.to_string())?).await
 }
 
+pub async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    let req = csrf(Request::delete(url));
+    decode(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+/// `file` is one the user picked, or bytes.
+pub async fn put_file<T: DeserializeOwned>(
+    url: &str,
+    file: impl Into<leptos::wasm_bindgen::JsValue>,
+) -> Result<T, String> {
+    let req = csrf(Request::put(url))
+        .body(file)
+        .map_err(|e| e.to_string())?;
+    decode(req.send().await.map_err(|e| e.to_string())?).await
+}
+
 pub async fn post_file<T: DeserializeOwned>(url: &str, file: web_sys::File) -> Result<T, String> {
     let req = csrf(Request::post(url))
         .body(file)

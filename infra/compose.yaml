@@ -46,6 +46,7 @@ services:
       - { source: plaid_client_id, uid: "65532", mode: 0400 }
       - { source: plaid_secret, uid: "65532", mode: 0400 }
       - { source: plaid_token_key, uid: "65532", mode: 0400 }
+      - { source: anthropic_api_key, uid: "65532", mode: 0400 }
     networks:
       - default      # the tunnel reaches http://finances:8080 here
       - monitoring   # Uptime Kuma checks http://finances:8080/readyz (no port, no auth, no Access token)
@@ -99,6 +100,7 @@ secrets:
   plaid_client_id: { environment: PLAID_CLIENT_ID }
   plaid_secret: { environment: PLAID_SANDBOX_SECRET }   # the secret of PLAID_ENV's environment
   plaid_token_key: { environment: PLAID_TOKEN_KEY }
+  anthropic_api_key: { environment: ANTHROPIC_API_KEY }   # may be empty: then Claude is off
   tunnel_token: { environment: TUNNEL_TOKEN }
 
 networks:

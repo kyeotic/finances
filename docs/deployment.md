@@ -107,12 +107,29 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `PLAID_ENV` | unset (Plaid is off) | `sandbox` or `production`; needs `PUBLIC_URL` too |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | required with `PLAID_ENV` | Plaid's credentials for that environment |
 | `PLAID_TOKEN_KEY` | required with `PLAID_ENV` | seals the Plaid access tokens in the database |
+| `ANTHROPIC_API_KEY` | unset (Claude is off) | Claude looks for merchants' logos: see [Claude](#claude) |
 | `LOG_FORMAT`, `RUST_LOG` | `json`, `info` in the image | |
 
 To rotate a generated secret:
 `cargo run -p finances-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
 `just deploy-env` and `just redeploy`. Rotating `SESSION_KEY` logs everyone out.
 `PLAID_TOKEN_KEY` can't be rotated: the bank logins stored under it would have to be linked again.
+
+## Claude
+
+With a key, the dialog that chooses a merchant's logo offers "Ask Claude to find it"
+([`transactions.md`](transactions.md#logos)). A click sends Claude that merchant's name and nothing
+else. It costs 1 to 3 cents, mostly for the web searches ($10 per 1,000, at most three per click), and
+every user's clicks are billed to the one key.
+
+1. Make a key in the [Claude Console](https://platform.claude.com/settings/keys). A Claude subscription
+   isn't enough by itself: other apps can't use its login. Max, Ultra and Team include monthly API credits,
+   claimed in Claude's settings under Billing > API credits, which links a Console organization. With
+   Pro, buy credits in the Console.
+2. Put it in `.env` as `ANTHROPIC_API_KEY`, then `vault-sync push`, `just deploy-env` and
+   `just redeploy`. `just dev` picks it up by itself.
+
+To turn it off, blank the line and do the same.
 
 ## The stack
 

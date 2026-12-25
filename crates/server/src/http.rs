@@ -6,6 +6,7 @@ mod ledger;
 mod plaid;
 
 use crate::auth::{self, Auth};
+use crate::claude::Claude;
 use crate::plaid::Plaid;
 use crate::store::{Database, StoreError};
 use axum::Router;
@@ -26,6 +27,8 @@ pub struct AppState {
     pub db: Database,
     /// `None`: Plaid is off.
     pub plaid: Option<Arc<Plaid>>,
+    /// `None`: Claude is off.
+    pub claude: Option<Arc<Claude>>,
 }
 
 /// The `/api` routes, shared by both listeners (the auth in `AppState` decides who's calling).
@@ -332,6 +335,7 @@ async fn me(State(s): State<AppState>, Sess(session): Sess) -> Json<api::Me> {
         email: session.email,
         name: session.name,
         auth_mode: s.auth.mode().into(),
+        claude: s.claude.is_some(),
     })
 }
 
@@ -482,6 +486,7 @@ mod tests {
                 auth,
                 db,
                 plaid: None,
+                claude: None,
             },
             None,
         );
@@ -518,6 +523,7 @@ mod tests {
                 auth,
                 db,
                 plaid: None,
+                claude: None,
             },
             None,
         );
@@ -544,6 +550,7 @@ mod tests {
             auth,
             db,
             plaid: None,
+            claude: None,
         });
         let res = send(app.clone(), "GET", "/api/me").await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);

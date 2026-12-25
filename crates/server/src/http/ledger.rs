@@ -3,17 +3,19 @@
 use super::{AppState, Failed, Sess};
 use crate::store::StoreError;
 use crate::store::ledger::Filter;
-use crate::{beacon, logos};
+use crate::{beacon, logos, web};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Imported, ImportedLogos, Label, LabelKind, LabelName,
-    LabelRef, MerchantCategories, MerchantDefault, MoneyFlow, Pair, Report, Transaction,
-    Transactions, UnassignedAccount,
+    LabelRef, Logo, LookUpLogo, MAX_LOGO, MerchantCategories, MerchantDefault, MoneyFlow, Pair,
+    Report, Transaction, Transactions, UnassignedAccount,
 };
 
 /// Beacon's exports have about 110 bytes per transaction.
@@ -39,7 +41,15 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/labels/{kind}", get(labels).post(create_label))
         .route("/labels/{kind}/{id}", put(rename_label))
-        .route("/labels/merchants/{id}/logo", get(logo))
+        .route(
+            "/labels/merchants/{id}/logo",
+            get(logo)
+                .put(choose_logo)
+                .delete(unchoose_logo)
+                .layer(DefaultBodyLimit::max(MAX_LOGO)),
+        )
+        .route("/labels/merchants/{id}/logo/find", post(find_logo))
+        .route("/logos/look-up", post(look_up_logo))
         .route("/transactions", get(transactions))
         .route("/transactions/{id}/edits", put(edit))
         .route(
@@ -138,6 +148,51 @@ async fn logo(
         ],
         image,
     ))
+}
+
+async fn choose_logo(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    image: Bytes,
+) -> Answer<Option<Logo>> {
+    logos::check(&image).map_err(|e| Failed(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let image = STANDARD.encode(&image);
+    Ok(Json(s.db.choose_logo(&me.uid, &id, Some(&image)).await?))
+}
+
+async fn unchoose_logo(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<Option<Logo>> {
+    Ok(Json(s.db.choose_logo(&me.uid, &id, None).await?))
+}
+
+async fn look_up_logo(Sess(_): Sess, Json(look): Json<LookUpLogo>) -> Answer<Vec<String>> {
+    let found = web::look_up(&look.address)
+        .await
+        .map_err(|e| Failed(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(found))
+}
+
+/// Have Claude say where a merchant's logo may be, and look there. It gets the merchant's name and
+/// nothing else about the user.
+async fn find_logo(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<Vec<String>> {
+    let claude = s.claude.ok_or(StoreError::NotFound)?;
+    let name = s.db.merchant_name(&me.uid, &id).await?;
+    let pages = claude.logo_pages(&name).await.map_err(|e| {
+        tracing::warn!(error = %format!("{e:#}"), "asking Claude for a logo");
+        Failed(
+            StatusCode::BAD_GATEWAY,
+            format!("Claude didn't answer: {e}"),
+        )
+    })?;
+    Ok(Json(web::look_up_all(&pages).await))
 }
 
 async fn import_beacon_logos(

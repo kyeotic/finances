@@ -19,4 +19,6 @@ pub struct Me {
     pub name: Option<String>,
     /// `oidc`, `none` (local development) or `key` (the internal API).
     pub auth_mode: String,
+    /// Claude can look for merchants' logos.
+    pub claude: bool,
 }

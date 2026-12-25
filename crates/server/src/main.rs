@@ -1,5 +1,6 @@
 mod auth;
 mod beacon;
+mod claude;
 mod http;
 mod internal_tls;
 mod logos;
@@ -10,6 +11,7 @@ mod snapshot;
 mod sqlexec;
 mod store;
 mod transfers;
+mod web;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -56,6 +58,8 @@ struct ServeArgs {
     internal: InternalArgs,
     #[command(flatten)]
     plaid: plaid::PlaidArgs,
+    #[command(flatten)]
+    claude: claude::ClaudeArgs,
     #[arg(long, env = "BIND", default_value = "0.0.0.0:8080")]
     bind: String,
     /// Directory with the built UI (index.html + assets). Unset = API only.
@@ -285,6 +289,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         auth: auth_args,
         internal,
         plaid,
+        claude,
         bind,
         ui_dir,
     } = args;
@@ -293,6 +298,10 @@ async fn serve(args: ServeArgs) -> Result<()> {
     let plaid = plaid.checked(auth_args.public_url.as_deref())?;
     if let Some(p) = &plaid {
         tracing::info!(environment = p.environment(), "Plaid is on");
+    }
+    let claude = claude.client()?;
+    if claude.is_some() {
+        tracing::info!("Claude is on");
     }
     let oidc = match auth_args.auth_mode.as_str() {
         "oidc" => Some(auth_args.oidc()?),
@@ -333,6 +342,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         auth,
         db,
         plaid: plaid.map(std::sync::Arc::new),
+        claude: claude.map(std::sync::Arc::new),
     };
     // The internal listener acts as the owner, the first user.
     let internal_app = match internal {

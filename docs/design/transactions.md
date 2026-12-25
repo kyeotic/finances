@@ -31,6 +31,16 @@ kyeotic asked for the description column to be called Name, and for a Note colum
 kyeotic asked for the merchant's logo on the row if there is one. Without one, the row shows the name's
 first letter on a pale tint, so that rows line up either way. The same name always gets the same tint.
 
+He wants to fill in the missing ones himself: a click on a missing logo offers an upload, an address or
+an LLM that finds one. A click on any logo does it, there and on the Merchants page, so that a wrong one can
+be replaced too.
+
+- An upload saves at once. What comes from an address or from Claude is a guess, so its images are shown
+  first, and a click on one saves it.
+- The new logo appears on all of the merchant's rows without loading the list again.
+- "Ask Claude to find it" says what Claude gets, because merchants' names are private. Without a key, it
+  isn't there.
+
 ## What a row leaves out
 
 kyeotic asked for "Edited" to go from the list, and was fine with it in the edit form. There, each field

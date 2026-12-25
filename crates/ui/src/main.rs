@@ -2,6 +2,7 @@ mod accounts;
 mod api;
 mod labels;
 mod ledger;
+mod logo;
 mod reports;
 mod transactions;
 mod when;
@@ -18,6 +19,7 @@ fn main() {
 
 #[component]
 fn App() -> impl IntoView {
+    provide_context(logo::Changed::default());
     view! {
         <Router>
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
@@ -71,29 +73,6 @@ fn Links() -> impl IntoView {
             <A href="/merchants">"Merchants"</A>
             <A href="/accounts">"Accounts"</A>
         </nav>
-    }
-}
-
-/// A merchant's logo, or the first letter of `name` when it has none or it doesn't load.
-#[component]
-pub fn Logo(name: String, merchant: Option<String>) -> impl IntoView {
-    let letter = name.chars().find(|c| c.is_alphanumeric());
-    let letter = letter.map(|c| c.to_uppercase().to_string());
-    // The same name always gets the same tint.
-    let tint = name
-        .bytes()
-        .fold(0u32, |h, b| h.wrapping_mul(31) + b as u32)
-        % 6;
-    let src = RwSignal::new(merchant.map(|id| format!("/api/labels/merchants/{id}/logo")));
-    view! {
-        <span class=format!("logo tint{tint}") aria-hidden="true">
-            {move || match src.get() {
-                Some(src_url) => {
-                    view! { <img src=src_url alt="" loading="lazy" on:error=move |_| src.set(None) /> }.into_any()
-                }
-                None => letter.clone().unwrap_or_else(|| "·".into()).into_any(),
-            }}
-        </span>
     }
 }
 

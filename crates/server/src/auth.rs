@@ -1036,6 +1036,7 @@ mod tests {
             auth: Auth::Oidc(Arc::new(oidc)),
             db: db.clone(),
             plaid: None,
+            claude: None,
         };
         let app = crate::http::router(state, Some(dir.clone()));
         let open = |path: &'static str, accept: &'static str, cookie: &str| {

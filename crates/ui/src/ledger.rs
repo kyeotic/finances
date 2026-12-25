@@ -1,6 +1,7 @@
 //! A list of transactions with the user's edits, for every page that shows one.
 
-use crate::{Amount, Logo, api, count, money, source_name, when};
+use crate::logo::{Logo, MerchantLogo, place};
+use crate::{Amount, api, count, money, source_name, when};
 use finances_api::ledger::{
     Account, Edits, Label, LabelName, LabelRef, MerchantCategories, MerchantDefault, Reach, Report,
     Transaction, Transactions,
@@ -156,7 +157,13 @@ pub fn Ledger(
         let link = |kind: &str, l: &LabelRef| {
             view! { <a href=format!("/transactions?{kind}={}", l.id)>{l.name.clone()}</a> }
         };
-        let logo = t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone());
+        let logo = match t.merchant.clone() {
+            Some(merchant) => {
+                view! { <MerchantLogo name=t.description.clone() merchant logo=t.logo.clone() /> }
+                    .into_any()
+            }
+            None => view! { <Logo name=t.description.clone() logo=None /> }.into_any(),
+        };
         // Saving a note or anything in the category picker changes it here, for the edit form too.
         let current = RwSignal::new(t.clone());
         let details = move || {
@@ -228,7 +235,7 @@ pub fn Ledger(
         view! {
             <tr class="row" class:pending=t.pending>
                 <td class="name">
-                    <Logo name=t.description.clone() merchant=logo />
+                    {logo}
                     <div>
                         {match &t.merchant {
                             Some(m) => {
@@ -474,14 +481,7 @@ fn Pick(
     Effect::new(move || {
         let Some(d) = dialog.get() else { return };
         let _ = d.show_modal();
-        let Some(window) = document().document_element() else {
-            return;
-        };
-        // Down and right of the pointer, or as far as it fits in the window.
-        let fit = |at: i32, size: i32, window: i32| at.min(window - size - 8).max(8);
-        let x = fit(at.0, d.offset_width(), window.client_width());
-        let y = fit(at.1, d.offset_height(), window.client_height());
-        let _ = d.set_attribute("style", &format!("--x: {x}px; --y: {y}px"));
+        place(&d, at);
     });
     // Closing the dialog puts the focus back, then `on:close` takes it off the page.
     let shut = move || {
@@ -647,7 +647,7 @@ fn Pick(
     view! {
         <dialog
             node_ref=dialog
-            class="pick"
+            class="sheet pick"
             aria-label=format!("Category of {title}")
             on:close=move |_| close(others.get_value())
             on:click=move |e| {

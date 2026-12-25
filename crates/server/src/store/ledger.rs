@@ -7,8 +7,8 @@ use crate::matching::{self, Entry};
 use crate::transfers::{self, Clue};
 use finances_api::ledger::{
     Account, AssignAccount, Duplicate, Edits, Flow, Imported, Label, LabelKind, LabelName,
-    LabelRef, MerchantCategories, MerchantCategory, MerchantDefault, MoneyFlow, Reach, Report,
-    Transaction, Transactions, UnassignedAccount,
+    LabelRef, Logo, MerchantCategories, MerchantCategory, MerchantDefault, MoneyFlow, Reach,
+    Report, Transaction, Transactions, UnassignedAccount,
 };
 use finances_sql::{Row, Sql, SqlValue, Stmt, params};
 use std::collections::{HashMap, HashSet};
@@ -177,6 +177,28 @@ const LOGOS: &str = "\
         AND a.external_key = r.merchant_key \
     WHERE r.user_id = ?1 AND r.logo_url IS NOT NULL";
 
+/// When the user chose the logo of the merchant whose id is `id`; empty if a source sent it, and NULL
+/// without one. The user is `?1`. [`logo`] reads it.
+fn logo_since(id: &str) -> String {
+    format!(
+        "COALESCE((SELECT saved_at FROM merchant_logos WHERE merchant_id = {id}), \
+         CASE WHEN {id} IN (SELECT a.target_id {LOGOS}) THEN '' END)"
+    )
+}
+
+fn logo(merchant_id: &str, since: Option<String>) -> Option<Logo> {
+    let since = since?;
+    let url = format!("/api/labels/merchants/{merchant_id}/logo");
+    Some(if since.is_empty() {
+        Logo { url, chosen: false }
+    } else {
+        Logo {
+            url: format!("{url}?since={since}"),
+            chosen: true,
+        }
+    })
+}
+
 fn columns() -> String {
     format!(
         "t.id, t.date, t.amount_cents, t.pending, \
@@ -186,9 +208,10 @@ fn columns() -> String {
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
              ORDER BY r.id DESC LIMIT 1) END, \
          t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id, \
-         t.time, COALESCE(m.id IN (SELECT a.target_id {LOGOS}), 0), t.exempt, \
+         t.time, {}, t.exempt, \
          {TRANSFER}, t.user_transfer, (SELECT a.name FROM transactions o JOIN accounts a ON a.id = o.account_id \
-             WHERE o.id = t.transfer_with AND {TRANSFER})"
+             WHERE o.id = t.transfer_with AND {TRANSFER})",
+        logo_since("m.id")
     )
 }
 
@@ -201,6 +224,8 @@ fn label(r: &Row, i: usize) -> Res<Option<LabelRef>> {
 }
 
 fn transaction(r: &Row) -> Res<Transaction> {
+    let merchant = label(r, 7)?;
+    let since = r.opt_str(20)?;
     Ok(Transaction {
         id: r.str(0)?,
         date: r.str(1)?,
@@ -209,7 +234,8 @@ fn transaction(r: &Row) -> Res<Transaction> {
         description: r.str(4)?,
         note: r.opt_str(5)?.filter(|n| !n.is_empty()),
         account: r.str(6)?,
-        merchant: label(r, 7)?,
+        logo: merchant.as_ref().and_then(|m| logo(&m.id, since)),
+        merchant,
         category: label(r, 9)?,
         bucket: label(r, 11)?,
         plaid_category: r.opt_str(13)?,
@@ -223,7 +249,6 @@ fn transaction(r: &Row) -> Res<Transaction> {
             transfer: r.opt_i64(23)?.map(|v| v != 0),
         },
         time: r.opt_str(19)?,
-        logo: r.bool(20)?,
         transfer: r.bool(22)?,
         transfer_account: r.opt_str(24)?,
     })
@@ -243,25 +268,29 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
         )
     };
     let merchant = label("merchant");
-    [
-        format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?1"),
-        // When most of a merchant's transactions turn out to be another one's, because Beacon renamed
-        // it or taught us what Plaid's is called, its defaults go along. One that has its own keeps
-        // them.
+    // When most of a merchant's transactions turn out to be another one's, because Beacon renamed it
+    // or taught us what Plaid's is called, what the user chose for it goes along: its rows in `table`,
+    // with these `columns`. One that has its own keeps them.
+    let follow = |table: &str, columns: &str| {
         format!(
-            "INSERT INTO merchant_defaults (user_id, merchant_id, since, category_id) \
-             SELECT d.user_id, moved.now, d.since, d.category_id FROM merchant_defaults d JOIN ( \
+            "INSERT INTO {table} (user_id, merchant_id, {columns}) \
+             SELECT user_id, moved.now, {columns} FROM {table} d JOIN ( \
                SELECT was, now, MAX(n) FROM ( \
                  SELECT merchant_id AS was, {merchant} AS now, COUNT(*) AS n, \
                    SUM(COUNT(*)) OVER (PARTITION BY merchant_id) AS total \
                  FROM transactions WHERE user_id = ?1 AND live = 1 \
-                   AND merchant_id IN (SELECT merchant_id FROM merchant_defaults WHERE user_id = ?1) \
+                   AND merchant_id IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
                  GROUP BY 1, 2) \
                WHERE now <> was AND n * 2 > total \
-                 AND now NOT IN (SELECT merchant_id FROM merchant_defaults WHERE user_id = ?1) \
+                 AND now NOT IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
                GROUP BY now) moved ON moved.was = d.merchant_id \
              WHERE d.user_id = ?1"
-        ),
+        )
+    };
+    [
+        format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?1"),
+        follow("merchant_defaults", "since, category_id"),
+        follow("merchant_logos", "image, saved_at"),
         format!(
             "UPDATE transactions SET \
              (date, time, posted_date, amount_cents, pending) = (SELECT r.date, r.time, r.posted_date, r.amount_cents, r.pending \
@@ -751,15 +780,15 @@ impl Database {
         } else {
             format!("COALESCE(t.user_{column}, t.{column})")
         };
-        let logo = if kind == LabelKind::Merchants {
-            format!("l.id IN (SELECT a.target_id {LOGOS})")
+        let since = if kind == LabelKind::Merchants {
+            logo_since("l.id")
         } else {
-            "0".into()
+            "NULL".into()
         };
         self.db
             .query(Stmt::new(
                 format!(
-                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {logo}, {last_set_at} FROM {table} l \
+                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {since}, {last_set_at} FROM {table} l \
                      LEFT JOIN (SELECT {label} AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
                        WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
@@ -770,17 +799,74 @@ impl Database {
             .await?
             .iter()
             .map(|r| {
+                let id = r.str(0)?;
                 Ok(Label {
-                    id: r.str(0)?,
+                    logo: logo(&id, r.opt_str(5)?),
+                    id,
                     name: r.str(1)?,
                     folder: r.opt_str(2)?,
                     transactions: r.u64(3)?,
                     total_cents: r.i64(4)?,
-                    logo: r.bool(5)?,
                     last_set_at: r.opt_str(6)?,
                 })
             })
             .collect()
+    }
+
+    /// The logo the user chose for a merchant, in base64.
+    pub async fn chosen_logo(&self, user_id: &str, merchant_id: &str) -> Res<Option<String>> {
+        self.q1(Stmt::new(
+            "SELECT image FROM merchant_logos WHERE user_id = ? AND merchant_id = ?",
+            params![user_id, merchant_id],
+        ))
+        .await?
+        .map(|r| Ok(r.str(0)?))
+        .transpose()
+    }
+
+    /// Give a merchant the logo the user chose, in base64, or with `None` go back to the source's.
+    /// Returns the merchant's logo from now on.
+    pub async fn choose_logo(
+        &self,
+        user_id: &str,
+        merchant_id: &str,
+        image: Option<&str>,
+    ) -> Res<Option<Logo>> {
+        self.exec(vec![match image {
+            Some(image) => Stmt::new(
+                "INSERT INTO merchant_logos (merchant_id, user_id, image) \
+                 SELECT id, user_id, ? FROM merchants WHERE id = ? AND user_id = ? \
+                 ON CONFLICT DO UPDATE SET image = excluded.image, saved_at = excluded.saved_at",
+                params![image, merchant_id, user_id],
+            ),
+            None => Stmt::new(
+                "DELETE FROM merchant_logos WHERE merchant_id = ? AND user_id = ?",
+                params![merchant_id, user_id],
+            ),
+        }])
+        .await?;
+        let r = self
+            .q1(Stmt::new(
+                format!(
+                    "SELECT {} FROM merchants m WHERE m.user_id = ?1 AND m.id = ?2",
+                    logo_since("m.id")
+                ),
+                params![user_id, merchant_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        Ok(logo(merchant_id, r.opt_str(0)?))
+    }
+
+    pub async fn merchant_name(&self, user_id: &str, merchant_id: &str) -> Res<String> {
+        let r = self
+            .q1(Stmt::new(
+                "SELECT name FROM merchants WHERE user_id = ? AND id = ?",
+                params![user_id, merchant_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        Ok(r.str(0)?)
     }
 
     /// The latest logo a source sent for a merchant: its address, and the image in base64 if it's
@@ -1698,7 +1784,7 @@ mod tests {
         let list = all(&db, &user).await;
         let shown: Vec<_> = list
             .iter()
-            .map(|t| (t.date.as_str(), t.time.as_deref(), t.logo))
+            .map(|t| (t.date.as_str(), t.time.as_deref(), t.logo.is_some()))
             .collect();
         assert_eq!(
             shown,
@@ -1726,7 +1812,7 @@ mod tests {
         let logos: Vec<_> = merchants
             .iter()
             .filter(|m| m.transactions > 0)
-            .map(|m| (m.name.as_str(), m.logo))
+            .map(|m| (m.name.as_str(), m.logo.is_some()))
             .collect();
         assert_eq!(logos, [("Cafe", true), ("Other", false)]);
 
@@ -1765,7 +1851,7 @@ mod tests {
         let list = all(&db, &user).await;
         let shown = |name: &str| {
             let t = list.iter().find(|t| t.description == name).unwrap();
-            (t.logo, t.merchant.clone().unwrap().id)
+            (t.logo.is_some(), t.merchant.clone().unwrap().id)
         };
         let (logo, cafe) = shown("Cafe");
         assert!(logo);
@@ -1773,6 +1859,75 @@ mod tests {
         assert_eq!(
             db.logo(&user, &cafe).await.unwrap(),
             Some((url, Some("QkVBQ09O".into())))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_logo_the_user_chose_wins_and_stays_with_the_merchant() {
+        let (db, user) = setup().await;
+        let export = |cafe: &str, category: &str| {
+            let row = |id, merchant| {
+                let r = report(id, "2026-01-02", -450, id);
+                beacon(r, merchant, category, "Fun")
+            };
+            delivery(BEACON, vec![row("1", cafe), row("2", "Other")])
+        };
+        db.take_in(&user, export("Cafe", "Coffee")).await.unwrap();
+        let shown = async |merchant: &str| {
+            let list = all(&db, &user).await;
+            let t = list.iter().find(|t| t.description == merchant).unwrap();
+            let merchants = db.labels(&user, LabelKind::Merchants, false).await.unwrap();
+            let id = t.merchant.clone().unwrap().id;
+            let listed = merchants.iter().find(|m| m.id == id).unwrap();
+            assert_eq!(listed.logo, t.logo);
+            (id, t.logo.clone())
+        };
+        let (cafe, none) = shown("Cafe").await;
+        assert_eq!(none, None);
+        let first = db.choose_logo(&user, &cafe, Some("T05F")).await.unwrap();
+        assert!(first.as_ref().unwrap().chosen);
+        assert_eq!(shown("Cafe").await.1, first);
+        assert_eq!(shown("Other").await.1, None);
+
+        // A source's doesn't replace it, but is there once the user takes theirs away.
+        let url = "https://logos.test/cafe.png".to_string();
+        let logos = BeaconLogos {
+            merchants: [("Cafe".into(), url.clone())].into(),
+            images: [(url, "QkVBQ09O".into())].into(),
+        };
+        db.take_in_beacon_logos(&user, &logos).await.unwrap();
+        assert_eq!(shown("Cafe").await.1, first);
+        let back = db.choose_logo(&user, &cafe, None).await.unwrap().unwrap();
+        assert!(!back.chosen);
+        assert_eq!(db.chosen_logo(&user, &cafe).await.unwrap(), None);
+
+        // Another image has another address, or the browser would keep showing the first.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let second = db.choose_logo(&user, &cafe, Some("VFdP")).await.unwrap();
+        assert_ne!(second, first);
+
+        // Beacon calls the merchant something else from now on.
+        db.take_in(&user, export("Cafe Twelve", "Lunch"))
+            .await
+            .unwrap();
+        let (renamed, logo) = shown("Cafe Twelve").await;
+        assert_ne!(renamed, cafe);
+        assert!(logo.unwrap().chosen);
+        let image = db.chosen_logo(&user, &renamed).await.unwrap();
+        assert_eq!(image.as_deref(), Some("VFdP"));
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let someone = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert_eq!(db.chosen_logo(&someone, &renamed).await.unwrap(), None);
+        for image in [Some("RVZJTA=="), None] {
+            let e = db.choose_logo(&someone, &renamed, image).await;
+            assert!(matches!(e, Err(StoreError::NotFound)));
+        }
+        let image = db.chosen_logo(&user, &renamed).await.unwrap();
+        assert_eq!(
+            image.as_deref(),
+            Some("VFdP"),
+            "untouched by the other user"
         );
     }
 

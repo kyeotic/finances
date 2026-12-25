@@ -89,8 +89,9 @@ from_litestream=(              # the same, but only with TF_VAR_litestream=true
 from_env=(SESSION_KEY INTERNAL_API_KEY INTERNAL_TLS_KEY)   # copied from the admin .env
 # Settings that aren't secret (INTERNAL_BIND) are written in infra/compose.yaml itself.
 from_env+=(PLAID_CLIENT_ID PLAID_SANDBOX_SECRET PLAID_TOKEN_KEY)   # docs/plaid.md
+from_env_optional=(ANTHROPIC_API_KEY)   # the same, but may be blank or missing in .env
 
-allowed="$(printf '%s\n' "${from_terraform[@]%%=*}" "${from_litestream[@]%%=*}" "${from_env[@]}" | sort)"
+allowed="$(printf '%s\n' "${from_terraform[@]%%=*}" "${from_litestream[@]%%=*}" "${from_env[@]}" "${from_env_optional[@]}" | sort)"
 # ${NAME} but not the escaped $${NAME}, plus the secrets' `environment: NAME`; grep -E
 # and sed, since macOS's grep has no -P.
 used="$( {
@@ -135,6 +136,10 @@ if [[ "${litestream}" == true || "${litestream}" == litestream ]]; then
 fi
 for pair in "${from_terraform[@]}"; do value "${pair}" | put "${pair%%=*}"; done
 for name in "${from_env[@]}"; do printf '%s' "${!name}" | put "${name}"; done
+# Compose refuses a secret whose variable isn't set at all, so a blank one gets its line too.
+for name in "${from_env_optional[@]}"; do
+  if [[ -n "${!name:-}" ]]; then printf '%s' "${!name}" | put "${name}"; else echo "${name}=" >>"${tmp}"; fi
+done
 mv "${tmp}" "${out}"
 echo "${out}: written ($(grep -c = "${out}") allowlisted names)."
 (( status == 0 )) || { echo "terraform apply failed or was cancelled" >&2; exit "${status}"; }

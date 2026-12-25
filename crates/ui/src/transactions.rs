@@ -1,7 +1,8 @@
 //! `/transactions`: the ledger, filtered by the page's query, with the user's edits.
 
 use crate::ledger::{Choose, Known, Ledger, category_name};
-use crate::{Amount, Logo, Nav, api, count, when};
+use crate::logo::Logo;
+use crate::{Amount, Nav, api, count, when};
 use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
@@ -187,7 +188,7 @@ fn Duplicates(
     let one = |t: &Transaction| {
         view! {
             <div>
-                <Logo name=t.description.clone() merchant=t.merchant.as_ref().filter(|_| t.logo).map(|m| m.id.clone()) />
+                <Logo name=t.description.clone() logo=t.logo.clone() />
                 <span>
                     {t.description.clone()} <small>{when::short(&t.date)} " · " {t.account.clone()}</small>
                 </span>

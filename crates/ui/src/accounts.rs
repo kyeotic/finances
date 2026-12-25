@@ -1,7 +1,8 @@
 //! `/accounts`: the linked bank logins, linking another, and importing transactions. Plaid's page
 //! returns here.
 
-use crate::{Logo, Nav, api, count, source_name, when};
+use crate::logo::Logo;
+use crate::{Nav, api, count, source_name, when};
 use finances_api::ledger::{Account, AssignAccount, Imported, ImportedLogos, UnassignedAccount};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use leptos::prelude::*;
@@ -88,7 +89,7 @@ pub fn Accounts() -> impl IntoView {
                                 .map(|a| {
                                     view! {
                                         <li>
-                                            <Logo name=a.institution.clone().unwrap_or_else(|| a.name.clone()) merchant=None />
+                                            <Logo name=a.institution.clone().unwrap_or_else(|| a.name.clone()) logo=None />
                                             <a href=format!("/transactions?account={}", a.id)>
                                                 {full_name(&a.name, &a.institution, &a.mask)}
                                             </a>
@@ -255,7 +256,7 @@ fn row(item: LinkedItem) -> impl IntoView {
     let bank = item.institution.unwrap_or_else(|| "Unnamed bank".into());
     view! {
         <li>
-            <Logo name=bank.clone() merchant=None />
+            <Logo name=bank.clone() logo=None />
             <span>{bank}</span>
             <small>"Linked " {since}</small>
         </li>

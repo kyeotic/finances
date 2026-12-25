@@ -47,6 +47,7 @@ before trying another branch with a migration: `just stop`, `just prod-sync`, `j
 | `crates/ui` | the UI (Leptos, client-side rendered, built by trunk): a file per page, and `ledger.rs`, the list of transactions they share; its colors and font are set at the top of `style.css`, and [`docs/design.md`](docs/design.md) has the reasons for how it looks and works |
 | `crates/server` | the server: `http.rs` (routes), `auth.rs` (login), `store.rs` (database) |
 | `crates/server/src/plaid.rs` | linking banks through Plaid ([`docs/plaid.md`](docs/plaid.md)) |
+| `crates/server/src/logos.rs`, `web.rs`, `claude.rs` | merchants' logos: keeping them, looking for them on the web, asking Claude where they are ([`docs/transactions.md`](docs/transactions.md#logos)) |
 | `crates/server/src/store/ledger.rs` | transactions from every source ([`docs/transactions.md`](docs/transactions.md)) |
 | `crates/api` | JSON types shared by the server and the UI |
 | `crates/sql`, `crates/crypto` | a small SQL layer; authenticated encryption |

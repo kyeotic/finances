@@ -1,6 +1,7 @@
 //! `/merchants`, `/categories` and `/buckets`: each with its transactions' total, and renaming.
 
-use crate::{Amount, Logo, Nav, api, count};
+use crate::logo::MerchantLogo;
+use crate::{Amount, Nav, api, count};
 use finances_api::ledger::{Label, LabelKind, LabelName, LabelRef};
 use leptos::prelude::*;
 
@@ -32,15 +33,20 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
         }
     });
     let row = move |l: Label| {
-        let logo =
-            (kind == LabelKind::Merchants).then(|| (l.name.clone(), l.logo.then(|| l.id.clone())));
+        let logo = (kind == LabelKind::Merchants).then(|| {
+            let merchant = LabelRef {
+                id: l.id.clone(),
+                name: l.name.clone(),
+            };
+            view! { <MerchantLogo name=l.name.clone() merchant logo=l.logo /> }
+        });
         let href = format!("/transactions?{filter}={}", l.id);
         let (id, open_id) = (l.id.clone(), l.id.clone());
         let current = (l.name.clone(), l.folder.clone().unwrap_or_default());
         view! {
             <tr>
                 <td class="name">
-                    {logo.map(|(name, merchant)| view! { <Logo name merchant /> })}
+                    {logo}
                     {move || {
                         if editing.get().as_ref() == Some(&id) {
                             let (name, folder) = (RwSignal::new(current.0.clone()), RwSignal::new(current.1.clone()));

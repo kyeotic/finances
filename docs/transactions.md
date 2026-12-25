@@ -114,20 +114,33 @@ day, pending or not.
 
 ## Logos
 
-Logos come from Plaid and Beacon only. kyeotic decided against a separate logo service, and wants every
-logo kept locally. So the `logos` table has the images, and none is fetched twice or lost when its source
+Logos come from Plaid, Beacon and the user. kyeotic decided against a separate logo service, and wants
+every logo kept locally. So the database has the images, and none is fetched twice or lost when its source
 is gone. The browser loads nothing from other sites: it asks `/api/labels/merchants/{id}/logo`.
 
 - **Plaid** sends the address of a merchant's logo. After each sync the server saves the ones it doesn't
-  have, from Plaid's two logo hosts, the only ones it fetches from. One that failed is tried again when a
+  have, and only from Plaid's two logo hosts. One that failed is tried again when a
   page asks for it.
 - **Beacon** has logos in its app but not in its export. `crates/ui/src/beacon-logos.js`, which the user
   copies from `/accounts` and runs in Beacon's web app, saves merchants' names and images from the
   browser's copy of the transactions. `POST /api/import/beacon-logos` takes that file. If Beacon has several
   logos under one name, the one on most of its transactions counts, and none if no logo is on more than half.
 
-A logo follows the merchant (through `aliases`), so its transactions from other sources get it too. If
-both sources sent one, the latest transaction's counts. A merchant without one shows its first letter.
+Those are in the `logos` table. A logo follows the merchant (through `aliases`), so its transactions from
+other sources get it too. If both sources sent one, the latest transaction's counts. A merchant without
+one shows its first letter.
+
+**The user's own choice** wins over both, and no import changes it. It's in `merchant_logos`, one for each
+merchant, and removing it brings the source's back. A click on a logo offers three ways to choose one:
+
+- **Upload** a PNG, JPEG, GIF, WebP or ICO file of up to 1 MB. SVG is refused, as it can hold scripts.
+- **An address**, of an image or a website. For a website, `crates/server/src/web.rs` finds its icons and
+  its preview image, and the user picks one. The server is inside the home network, so it only connects
+  to public IPv4 addresses, over https, and checks each redirect too. Some sites, such as McDonald's, turn
+  away anything that isn't a browser.
+- **Claude** (`claude.rs`), if the server has a key ([`deployment.md`](deployment.md#claude)). It gets the
+  merchant's name, searches the web and names up to four pages, which are then looked up like an address
+  the user gave. Its answer is never saved without the user picking an image.
 
 ## Sources never overwrite the user
 

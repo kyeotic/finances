@@ -1,10 +1,11 @@
-//! Merchants' logos (docs/transactions.md): fetched from Plaid or imported from Beacon Budget once,
-//! then served from the database.
+//! Merchants' logos (docs/transactions.md): fetched from Plaid, imported from Beacon Budget or chosen by
+//! the user, then served from the database. [`crate::web`] looks for ones to choose from.
 
 use crate::store::Database;
 use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use finances_api::ledger::MAX_LOGO;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -15,7 +16,6 @@ const PLAID_HOSTS: [&str; 2] = [
     "plaid-merchant-logos.plaid.com",
     "plaid-counterparty-logos.plaid.com",
 ];
-const MAX_LOGO: usize = 1 << 20;
 
 /// What `crates/ui/src/beacon-logos.js` saves from Beacon's web app.
 #[derive(Deserialize)]
@@ -40,7 +40,17 @@ pub fn read_beacon(file: &[u8]) -> Result<BeaconLogos> {
 }
 
 fn usable(image: &[u8]) -> bool {
-    image.len() <= MAX_LOGO && content_type(image).is_some()
+    check(image).is_ok()
+}
+
+/// Whether we can keep this file as a logo. The error is for the user.
+pub fn check(image: &[u8]) -> Result<()> {
+    ensure!(image.len() <= MAX_LOGO, "It's larger than 1 MB.");
+    ensure!(
+        content_type(image).is_some(),
+        "It isn't a PNG, JPEG, GIF, WebP or ICO image."
+    );
+    Ok(())
 }
 
 /// The type of an image from its first bytes. Only bitmaps: an SVG can hold scripts.
@@ -49,6 +59,7 @@ pub fn content_type(image: &[u8]) -> Option<&'static str> {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [0, 0, 1, 0, ..] => Some("image/x-icon"),
         [
             b'R',
             b'I',
@@ -68,8 +79,12 @@ pub fn content_type(image: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// A merchant's logo. One that isn't saved yet is fetched and saved first.
+/// A merchant's logo: the user's choice, else a source's. One that isn't saved yet is fetched and saved
+/// first.
 pub async fn logo(db: &Database, user_id: &str, merchant_id: &str) -> Result<Option<Vec<u8>>> {
+    if let Some(image) = db.chosen_logo(user_id, merchant_id).await? {
+        return Ok(Some(STANDARD.decode(image).context("a chosen logo")?));
+    }
     let Some((url, image)) = db.logo(user_id, merchant_id).await? else {
         return Ok(None);
     };

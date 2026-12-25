@@ -59,6 +59,28 @@ pub struct Imported {
     pub failed: Vec<String>,
 }
 
+/// The largest logo the server takes, in bytes.
+pub const MAX_LOGO: usize = 1 << 20;
+
+/// A merchant's logo. `PUT /api/labels/merchants/{id}/logo` takes an image and makes it the user's
+/// choice, and `DELETE` goes back to the source's, if there is one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Logo {
+    /// Where the image is. It's another address each time the user chooses one, as browsers keep
+    /// images.
+    pub url: String,
+    /// The user chose it, instead of a source.
+    pub chosen: bool,
+}
+
+/// `POST /api/logos/look-up`: the images that could be a logo at an address, the best first, as
+/// `data:` URLs. `POST /api/labels/merchants/{id}/logo/find` has Claude find the addresses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LookUpLogo {
+    /// An image or a web page. `https://` can be left out.
+    pub address: String,
+}
+
 /// What `POST /api/import/beacon-logos` did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImportedLogos {
@@ -82,8 +104,8 @@ pub struct Label {
     pub name: String,
     /// The group a category is in. `None` for the others.
     pub folder: Option<String>,
-    /// A merchant with a logo, at `/api/labels/merchants/{id}/logo`.
-    pub logo: bool,
+    /// A merchant's, if it has one.
+    pub logo: Option<Logo>,
     pub transactions: u64,
     /// The sum of them; negative is money out.
     pub total_cents: i64,
@@ -178,8 +200,8 @@ pub struct Transaction {
     pub note: Option<String>,
     pub account: String,
     pub merchant: Option<LabelRef>,
-    /// The merchant has a logo, at `/api/labels/merchants/{id}/logo`.
-    pub logo: bool,
+    /// The merchant's, if it has one.
+    pub logo: Option<Logo>,
     pub category: Option<LabelRef>,
     /// Plaid's category, when we have none of our own for it.
     pub plaid_category: Option<String>,

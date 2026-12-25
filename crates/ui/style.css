@@ -340,6 +340,8 @@ input[type="file"] {
   place-items: center;
   width: 36px;
   height: 36px;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   border-radius: 10px;
   background: oklch(var(--tint-back) var(--hue));
@@ -351,7 +353,9 @@ input[type="file"] {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
+button.logo:hover { box-shadow: 0 0 0 2px var(--accent); }
 .tint0 { --hue: 255; }
 .tint1 { --hue: 85; }
 .tint2 { --hue: 305; }
@@ -536,11 +540,10 @@ td.name > div {
   .row:hover .add, .row .add:focus-visible { opacity: 1; }
 }
 
-/* The category picker. Each folder's `--hue` colors it, there and in the table. */
-.pick {
+/* A dialog at the pointer. On a phone it's at the bottom of the screen. */
+.sheet {
   position: fixed;
   inset: var(--y, 8px) auto auto var(--x, 8px);
-  width: min(960px, 100vw - 16px);
   max-height: calc(100dvh - 16px);
   margin: 0;
   padding: 0;
@@ -554,7 +557,10 @@ td.name > div {
   font-size: 14px;
   white-space: normal;
 }
-.pick::backdrop { background: rgb(8 14 28 / 12%); }
+.sheet::backdrop { background: rgb(8 14 28 / 12%); }
+
+/* The category picker. Each folder's `--hue` colors it, there and in the table. */
+.pick { width: min(960px, 100vw - 16px); }
 .pick header {
   display: flex;
   flex-wrap: wrap;
@@ -671,6 +677,53 @@ td.name > div {
     line-height: 20px;
   }
   .tree section { margin-bottom: 6px; }
+}
+
+/* The dialog that chooses a merchant's logo. */
+.choose-logo { width: min(420px, 100vw - 16px); }
+.choose-logo > div {
+  display: grid;
+  gap: 18px;
+  padding: 14px 18px 18px;
+}
+.choose-logo header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  font-size: 16px;
+}
+.choose-logo header button { margin-right: -10px; }
+.choose-logo form {
+  display: grid;
+  gap: 8px;
+  font-weight: 600;
+}
+.choose-logo form .bar { flex-wrap: nowrap; }
+.choose-logo form input {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+}
+.choose-logo form button { flex: none; }
+.choose-logo small {
+  display: block;
+  margin-top: 6px;
+}
+.found:not(:has(*)) { display: none; }
+.found p { margin: 0 0 10px; }
+.found button {
+  width: 64px;
+  height: 64px;
+  padding: 6px;
+  background: #ffffff;
+}
+.found button:hover { box-shadow: 0 0 0 2px var(--accent); }
+.found img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .editing td {
@@ -1010,8 +1063,8 @@ td.name > div {
   /* An empty one would take up a line: the edit form can add it. */
   .ledger .row td:empty, .ledger .row .note:has(.add) { display: none; }
 
-  /* The category picker is a sheet, with room for a thumb. */
-  .pick {
+  /* A dialog is a sheet, with room for a thumb. */
+  .sheet {
     inset: auto 0 0;
     width: 100%;
     max-width: none;
