@@ -48,12 +48,17 @@ pub fn check(image: &[u8]) -> Result<()> {
     ensure!(image.len() <= MAX_LOGO, "It's larger than 1 MB.");
     ensure!(
         content_type(image).is_some(),
-        "It isn't a PNG, JPEG, GIF, WebP or ICO image."
+        "It isn't a PNG, JPEG, GIF, WebP, SVG or ICO image."
     );
     Ok(())
 }
 
-/// The type of an image from its first bytes. Only bitmaps: an SVG can hold scripts.
+/// What a browser may do with a logo that is opened as a page of its own. An SVG can hold scripts and
+/// load things from elsewhere. An `<img>` never lets it, and this forbids it everywhere else.
+pub const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
+     font-src data:; frame-ancestors 'none'; sandbox";
+
+/// The type of an image from its first bytes. Serve it only with [`POLICY`].
 pub fn content_type(image: &[u8]) -> Option<&'static str> {
     match image {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -75,8 +80,36 @@ pub fn content_type(image: &[u8]) -> Option<&'static str> {
             b'P',
             ..,
         ] => Some("image/webp"),
-        _ => None,
+        _ => is_svg(&String::from_utf8_lossy(image)).then_some("image/svg+xml"),
     }
+}
+
+/// Whether a file's first element is an `<svg>`, after what XML allows before it. Without the
+/// namespace, as when it's copied out of a page, a browser wouldn't show it.
+fn is_svg(file: &str) -> bool {
+    let mut rest = file.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        let end = if rest.starts_with("<?") {
+            "?>"
+        } else if rest.starts_with("<!--") {
+            "-->"
+        } else if rest.starts_with("<!") {
+            // A doctype. Illustrator's has definitions in brackets.
+            match (rest.find('['), rest.find('>')) {
+                (Some(open), Some(close)) if open < close => "]>",
+                _ => ">",
+            }
+        } else {
+            break;
+        };
+        let Some((_, after)) = rest.split_once(end) else {
+            return false;
+        };
+        rest = after.trim_start();
+    }
+    rest.strip_prefix("<svg")
+        .is_some_and(|r| r.starts_with(|c: char| c.is_whitespace() || c == '>'))
+        && file.contains("http://www.w3.org/2000/svg")
 }
 
 /// A merchant's logo: the user's choice, else a source's. One that isn't saved yet is fetched and saved
@@ -144,15 +177,44 @@ mod tests {
     #[test]
     fn a_file_from_beacon_loses_what_a_browser_shouldnt_show() {
         let png = STANDARD.encode(b"\x89PNG\r\n\x1a\nrest");
-        let svg = STANDARD.encode(b"<svg onload='alert(1)'/>");
+        let page = STANDARD.encode(b"<!doctype html><script>alert(1)</script>");
         let file = serde_json::json!({
             "merchants": { "Cafe": "https://a.test/1", "Bad": "https://a.test/2", "Gone": "https://a.test/3" },
-            "images": { "https://a.test/1": png, "https://a.test/2": svg },
+            "images": { "https://a.test/1": png, "https://a.test/2": page },
         });
         let read = read_beacon(file.to_string().as_bytes()).unwrap();
         assert_eq!(read.merchants.keys().collect::<Vec<_>>(), ["Cafe"]);
         assert_eq!(read.images.keys().collect::<Vec<_>>(), ["https://a.test/1"]);
         assert!(read_beacon(b"Date,Amount").is_err());
+    }
+
+    #[test]
+    fn an_svg_is_known_by_its_first_element() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+        let doctype = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/x.dtd""#;
+        for before in [
+            "",
+            "\u{feff}\n",
+            "<?xml version=\"1.0\"?>\n<!-- by <b>hand</b> -->\n",
+            &format!("{doctype}>"),
+            &format!("{doctype} [\n<!ENTITY ns \"http://x.test/\">\n]>"),
+        ] {
+            let file = format!("{before}{svg}");
+            assert_eq!(
+                content_type(file.as_bytes()),
+                Some("image/svg+xml"),
+                "{file}"
+            );
+        }
+        for file in [
+            format!("<!doctype html><html><body>{svg}</body></html>"),
+            format!("<!-- never closed {svg}"),
+            format!("text {svg}"),
+            "<svg><path/></svg>".into(),
+            "<svgfoo xmlns='http://www.w3.org/2000/svg'/>".into(),
+        ] {
+            assert_eq!(content_type(file.as_bytes()), None, "{file}");
+        }
     }
 
     #[tokio::test]

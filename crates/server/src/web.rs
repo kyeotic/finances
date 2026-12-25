@@ -96,18 +96,14 @@ pub async fn look_up_all(addresses: &[String]) -> Vec<String> {
 fn inline(url: &str) -> Result<Vec<u8>> {
     let incomplete = "The image's data isn't complete. Copy all of it.";
     let (kind, data) = url.split_once(',').context(incomplete)?;
+    let data: Vec<u8> = percent_encoding::percent_decode_str(data).collect();
     if !kind.ends_with(";base64") {
-        // Text, such as an SVG.
-        return Ok(data.into());
+        // Text, as an SVG often is.
+        return Ok(data);
     }
-    // Some pages escape what base64 has besides letters and digits, or leave out the padding.
-    let data = data
-        .replace("%2B", "+")
-        .replace("%2F", "/")
-        .replace("%3D", "=");
-    STANDARD_NO_PAD
-        .decode(data.trim_end_matches('='))
-        .context(incomplete)
+    // Some leave out the padding.
+    let end = data.iter().rposition(|b| *b != b'=').map_or(0, |i| i + 1);
+    STANDARD_NO_PAD.decode(&data[..end]).context(incomplete)
 }
 
 fn data_url(image: &[u8]) -> String {
@@ -209,7 +205,8 @@ fn images(page: &Url, front: bool, html: &str) -> Vec<Url> {
             let usual = if rel.contains("apple-touch-icon") {
                 180
             } else if rel.split_whitespace().any(|r| r == "icon") {
-                32
+                // An SVG is sharp at any size.
+                if get("type").contains("svg") { 180 } else { 32 }
             } else {
                 continue;
             };
@@ -314,12 +311,19 @@ mod tests {
         ] {
             assert_eq!(look_up(address).await.unwrap(), [padded], "{address}");
         }
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' fill='#fff'/>";
+        let escaped = svg.replace('<', "%3C").replace('#', "%23");
+        for svg_address in [
+            format!("data:image/svg+xml,{escaped}"),
+            format!("data:image/svg+xml;utf8,{svg}"),
+        ] {
+            let found = look_up(&svg_address).await.unwrap();
+            assert_eq!(found, [data_url(svg.as_bytes())], "{svg_address}");
+        }
         for (address, why) in [
             ("data:image/png;base64", "isn't complete"),
             ("data:image/png;base64,iVBORw0KG…AAA", "isn't complete"),
-            ("data:image/svg+xml,<svg/>", "isn't a PNG"),
-            ("data:image/svg+xml;base64,PHN2Zy8+", "isn't a PNG"),
-            ("data:image/png;base64,PHN2Zy8+", "isn't a PNG"),
+            ("data:text/html,<p>Hello", "isn't a PNG"),
         ] {
             let e = look_up(address).await.unwrap_err().to_string();
             assert!(e.contains(why), "{address}: {e}");

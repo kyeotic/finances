@@ -504,6 +504,36 @@ mod tests {
         assert_eq!(res.status(), StatusCode::FORBIDDEN, "no CSRF header");
     }
 
+    /// An SVG can hold scripts, so a logo opened as a page must not run any.
+    #[tokio::test]
+    async fn a_logo_comes_with_a_policy_that_forbids_scripts() {
+        let db = Database::in_memory().await;
+        let local_user = db.local_user().await.unwrap();
+        let name = api::ledger::LabelName {
+            name: "Cafe".into(),
+            folder: None,
+        };
+        let kind = api::ledger::LabelKind::Merchants;
+        let cafe = db.create_label(&local_user, kind, &name).await.unwrap().id;
+        // `<svg xmlns="http://www.w3.org/2000/svg"/>`
+        let svg = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=";
+        db.choose_logo(&local_user, &cafe, Some(svg)).await.unwrap();
+        let state = AppState {
+            auth: Auth::None { local_user },
+            db,
+            plaid: None,
+            claude: None,
+        };
+        let path = format!("/api/labels/merchants/{cafe}/logo");
+        for app in [router(state.clone(), None), internal_router(state)] {
+            let res = send(app, "GET", &path).await;
+            assert_eq!(res.headers()["content-type"], "image/svg+xml");
+            let policy = res.headers()["content-security-policy"].to_str().unwrap();
+            assert!(policy.contains("default-src 'none'") && policy.contains("sandbox"));
+            assert!(!policy.contains("script-src"));
+        }
+    }
+
     /// Requests that didn't come through Cloudflare Access get the health checks and nothing else.
     #[tokio::test]
     async fn oidc_mode_refuses_requests_around_access() {

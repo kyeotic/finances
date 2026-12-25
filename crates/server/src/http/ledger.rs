@@ -148,6 +148,7 @@ async fn logo(
                 logos::content_type(&image).unwrap_or("application/octet-stream"),
             ),
             (header::CACHE_CONTROL, "private, max-age=604800"),
+            (header::CONTENT_SECURITY_POLICY, logos::POLICY),
         ],
         image,
     ))

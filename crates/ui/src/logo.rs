@@ -261,7 +261,7 @@ fn Choose(
                     "Upload an image"
                     <input
                         type="file"
-                        accept="image/png,image/jpeg,image/gif,image/webp,.ico"
+                        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.ico"
                         disabled=busy
                         on:change:target=move |e| {
                             if let Some(file) = e.target().files().and_then(|f| f.get(0)) {

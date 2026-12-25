@@ -133,7 +133,9 @@ one shows its first letter.
 **The user's own choice** wins over both, and no import changes it. It's in `merchant_logos`, one for each
 merchant, and removing it brings the source's back. A click on a logo offers three ways to choose one:
 
-- **Upload** a PNG, JPEG, GIF, WebP or ICO file of up to 1 MB. SVG is refused, as it can hold scripts.
+- **Upload** a PNG, JPEG, GIF, WebP, SVG or ICO file of up to 1 MB. An SVG can hold scripts, but a browser
+  never runs them in an `<img>`, and `POLICY` in `logos.rs` forbids them if someone opens the logo's
+  address itself.
 - **An address**, of an image or a website. For a website, `crates/server/src/web.rs` finds its icons and
   its preview image, and the user picks one. The server is inside the home network, so it only connects
   to public IPv4 addresses, over https, and checks each redirect too. Some sites, such as McDonald's, turn
