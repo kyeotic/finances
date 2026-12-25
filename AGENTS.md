@@ -14,9 +14,14 @@ you change what they describe.
   calling a change done.
 - `just dev`: http://127.0.0.1:18080 on `target/local/finances.db`. It rebuilds and restarts itself on
   changes, so never stop it, or tell the user to, to pick one up: they refresh the browser.
-  `just dev-status` lists what's running. If the user's is running, use it. If you start one, do it in
-  the background and stop it by its PID before your turn ends: `just stop` stops the user's too.
-- Don't run `just ui` or `trunk build` next to `just dev`: its page goes blank until the next change.
+  `just dev-status` lists what's running. The user's runs from the main checkout, so it doesn't show
+  your branch. To see yours, build it in your worktree (`cargo build -p finances-server`, and
+  `env -u NO_COLOR trunk build` in `crates/ui`: trunk rejects the `NO_COLOR=1` agent shells set) and
+  serve it on a free port, with a database of its own:
+  `env -i AUTH_MODE=none BIND=127.0.0.1:PORT UI_DIR=crates/ui/dist DATABASE_PATH=target/local/finances.db target/debug/finances serve`.
+  Run it in the background and stop it by its PID before your turn ends: `just stop` stops the user's too.
+- Don't run `just ui` or `trunk build` in a checkout where `just dev` runs: its page goes blank until
+  the next change.
 - `just drill` after touching `snapshot.rs` or SQLite pragmas.
 - `just infra-validate` after touching `infra/*.tf`; it needs no credentials.
 - `scripts/api prod|dev METHOD PATH [JSON-FILE|-]` calls the internal API as the owner. Against
@@ -25,10 +30,20 @@ you change what they describe.
 
 ## Rules
 
-- **Commit finished work and merge it to `main` without asking**, once `just check` passes. If the work
-  isn't finished, a check fails or the user said to hold it, don't merge, and say why. Pushing to
-  GitHub and deploying each need the user's yes every time. Threads share the main checkout, so commit
-  only your own files and leave other uncommitted work alone.
+- **Work on a branch in a worktree of your own, not in the main checkout** (`/home/kyeotic/dev/finances`).
+  That one stays on `main`, for the user. If you were started there, run
+  `git worktree add -b NAME ../finances-NAME main` and work in that directory.
+- **Commit finished work to your branch without asking, but don't merge it to `main`.** Commit once
+  `just check` passes. If the work isn't finished, a check fails or the user said to hold it, don't
+  commit, and say why. Then tell the user how to try it, in the main checkout:
+  `git switch --detach NAME`, which a running `just dev` picks up, and `git switch main` to go back.
+- **Shipping means deploying and merging to `main`, both, and only when the user says to ship.** Rebase
+  your branch on `main` and run `just check`. Then, in the main checkout: `git switch --detach NAME`,
+  `just deploy`, and once that succeeds `git switch main && git merge --ff-only NAME`. If the deploy
+  fails, switch back to `main` without merging and report it. If that checkout has uncommitted changes
+  or isn't on `main`, ask first. A deploy also releases what is on `main` and not live yet: say what.
+  Afterwards remove your worktree and branch. Pushing to GitHub isn't part of shipping and needs its
+  own yes.
 - **Read `docs/design.md` before changing the UI**, and of the pages it lists, only those for the area
   you change. Update them when a design choice changes.
 - **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
@@ -40,6 +55,8 @@ you change what they describe.
 - **Migrations are append-only.** Never edit one a database has applied; add
   `migrations/000N_*.sql` and register it in `MIGRATIONS` (`crates/server/src/store.rs`). Finish the
   SQL before you register it: a running `just dev` applies it to the local database seconds later.
+  Another branch may have taken your number, and a database that has that number skips yours without
+  an error: check `main` when you rebase, and renumber yours if it's taken.
 - **No interactive transactions.** The `Sql` trait has reads and atomic batches: read first, then
   write one guarded batch. Inserts use ULIDs made by the server.
 - **`AUTH_MODE` defaults to `oidc`.** Local runs need `AUTH_MODE=none` and a loopback `BIND`; the

@@ -27,6 +27,19 @@ just dev     # http://127.0.0.1:18080, local database, no login
 - `just drill`: snapshot a database and restore it, end to end
 - `just deploy`: build the image, push it to the homelab registry and redeploy the stack
 
+### Trying a branch
+
+Agent threads work on a branch each, in worktrees next to this checkout (`git worktree list`). To try
+one here, with `just dev` running:
+
+```sh
+git switch --detach BRANCH   # just dev rebuilds; refresh the browser
+git switch main              # go back
+```
+
+If the branch adds a migration, the local database keeps it after you go back. Replace the database
+before trying another branch with a migration: `just stop`, `just prod-sync`, `just dev`.
+
 ## Layout
 
 | Path | What |
