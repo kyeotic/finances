@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// `POST /api/plaid/link`: a new Link session.
+/// `POST /api/plaid/link`: a new Link session. `POST /api/plaid/items/{id}/link`: one to log in at that
+/// bank again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkStarted {
     /// Plaid's page, to send the browser to. It comes back to `/accounts`.

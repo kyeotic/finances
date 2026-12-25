@@ -4,7 +4,7 @@ use super::{AppState, Failed, Sess};
 use crate::logos;
 use crate::plaid::Plaid;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post};
@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/items", get(items))
+        .route("/items/{id}/link", post(start_again))
         .route("/link", post(start))
         .route("/link/finish", post(finish))
         .route("/sync", post(sync))
@@ -51,7 +52,19 @@ async fn start(
     Sess(session): Sess,
 ) -> Result<Json<LinkStarted>, Failed> {
     let url = configured(&s)?
-        .start_link(&s.db, &session.uid)
+        .start_link(&s.db, &session.uid, None)
+        .await
+        .map_err(plaid_failed)?;
+    Ok(Json(LinkStarted { url }))
+}
+
+async fn start_again(
+    State(s): State<AppState>,
+    Sess(session): Sess,
+    Path(id): Path<String>,
+) -> Result<Json<LinkStarted>, Failed> {
+    let url = configured(&s)?
+        .start_link(&s.db, &session.uid, Some(&id))
         .await
         .map_err(plaid_failed)?;
     Ok(Json(LinkStarted { url }))

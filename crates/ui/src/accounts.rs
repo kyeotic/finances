@@ -37,9 +37,16 @@ pub fn Accounts() -> impl IntoView {
     let accounts = LocalResource::new(|| api::get::<Vec<Account>>("/api/accounts"));
     let unassigned =
         LocalResource::new(|| api::get::<Vec<UnassignedAccount>>("/api/accounts/unassigned"));
-    let link = Action::new_local(|_: &()| async {
-        let started: LinkStarted = api::post("/api/plaid/link", &()).await?;
-        go(&started.url)
+    // A new bank, or with an item's id a new login at that one.
+    let link = Action::new_local(|item: &Option<String>| {
+        let url = match item {
+            Some(id) => format!("/api/plaid/items/{id}/link"),
+            None => "/api/plaid/link".into(),
+        };
+        async move {
+            let started: LinkStarted = api::post(&url, &()).await?;
+            go(&started.url)
+        }
     });
     let link_failed = move || link.value().get().and_then(Result::err);
 
@@ -127,7 +134,7 @@ pub fn Accounts() -> impl IntoView {
                             view! { <p class="empty">"No bank linked yet."</p> }.into_any()
                         } else {
                             view! {
-                                <ul class="list">{items.into_iter().map(row).collect_view()}</ul>
+                                <ul class="list banks">{items.into_iter().map(|item| row(item, link)).collect_view()}</ul>
                                 <button
                                     class="primary"
                                     disabled=move || import.pending().get()
@@ -144,7 +151,7 @@ pub fn Accounts() -> impl IntoView {
                         <button
                             disabled=move || link.pending().get()
                             on:click=move |_| {
-                                link.dispatch(());
+                                link.dispatch_local(None);
                             }
                         >
                             "Link a bank"
@@ -254,7 +261,7 @@ fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) ->
     full
 }
 
-fn row(item: LinkedItem) -> impl IntoView {
+fn row(item: LinkedItem, link: Action<Option<String>, Result<(), String>>) -> impl IntoView {
     let since = when::short(item.linked_at.get(..10).unwrap_or_default());
     let bank = item.institution.unwrap_or_else(|| "Unnamed bank".into());
     view! {
@@ -262,6 +269,14 @@ fn row(item: LinkedItem) -> impl IntoView {
             <Logo name=bank.clone() logo=None />
             <span>{bank}</span>
             <small>"Linked " {since}</small>
+            <button
+                disabled=move || link.pending().get()
+                on:click=move |_| {
+                    link.dispatch_local(Some(item.id.clone()));
+                }
+            >
+                "Log in again"
+            </button>
         </li>
     }
 }
@@ -283,7 +298,11 @@ fn Outcome(done: Imported) -> impl IntoView {
     }
 }
 
-/// Asks which account each new one from a source is.
+/// The choice in [`Assign`] of an account that isn't here yet.
+const NEW: &str = "new";
+
+/// Asks which account each new one from a source is. It never picks a new account by itself when there
+/// are others: a wrong one would import everything twice.
 #[component]
 fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> impl IntoView {
     let chosen: Vec<_> = waiting
@@ -291,17 +310,25 @@ fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> 
         .map(|u| {
             (
                 u.id.clone(),
-                RwSignal::new(u.suggested.clone().unwrap_or_default()),
+                RwSignal::new(match &u.suggested {
+                    Some(account) => account.clone(),
+                    None if u.choices.is_empty() => NEW.into(),
+                    None => String::new(),
+                }),
             )
         })
         .collect();
+    let unanswered = {
+        let chosen = chosen.clone();
+        move || chosen.iter().any(|(_, a)| a.get().is_empty())
+    };
     let answers = chosen.clone();
     let save = Action::new_local(move |_: &()| {
         let assign: Vec<_> = answers
             .iter()
             .map(|(id, account)| AssignAccount {
                 id: id.clone(),
-                account_id: Some(account.get_untracked()).filter(|a| !a.is_empty()),
+                account_id: Some(account.get_untracked()).filter(|a| a != NEW),
             })
             .collect();
         async move {
@@ -328,7 +355,17 @@ fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> 
                                 <label>
                                     {name} " " <small>"from " {source_name(&u.source).to_string()}</small> " "
                                     <select on:change=move |e| account.set(event_target_value(&e))>
-                                        <option value="">"A new account"</option>
+                                        {account
+                                            .get_untracked()
+                                            .is_empty()
+                                            .then(|| {
+                                                view! {
+                                                    <option value="" disabled selected>
+                                                        "Choose…"
+                                                    </option>
+                                                }
+                                            })}
+                                        <option value=NEW>"A new account"</option>
                                         {u
                                             .choices
                                             .into_iter()
@@ -350,7 +387,7 @@ fn Assign(waiting: Vec<UnassignedAccount>, done: impl Fn() + Copy + 'static) -> 
             </ul>
             <button
                 class="primary"
-                disabled=move || save.pending().get()
+                disabled=move || save.pending().get() || unanswered()
                 on:click=move |_| {
                     save.dispatch_local(());
                 }

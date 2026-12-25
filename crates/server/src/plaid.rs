@@ -220,6 +220,7 @@ fn report(payload: &Value) -> Result<NewReport> {
         amount_cents: -(t.amount * 100.0).round() as i64,
         pending: t.pending,
         raw_description: t.original_description.unwrap_or_else(|| t.name.clone()),
+        name: Some(t.name.clone()),
         description: merchant.clone().unwrap_or(t.name),
         note: None,
         merchant: merchant.map(|name| Named {
@@ -301,6 +302,10 @@ impl Plaid {
             return resp.json().await.context("unexpected answer from Plaid");
         }
         Err(match resp.json::<PlaidError>().await {
+            // Plaid's own text is for developers.
+            Ok(e) if e.error_code == "ITEM_LOGIN_REQUIRED" => {
+                anyhow!("the bank wants you to log in again")
+            }
             Ok(e) => anyhow!(
                 "Plaid: {} ({}, request {})",
                 e.error_message,
@@ -311,26 +316,35 @@ impl Plaid {
         })
     }
 
-    /// Start a Link session for the user and return the URL of Plaid's page.
-    pub async fn start_link(&self, db: &Database, user_id: &str) -> Result<String> {
-        let link: LinkToken = self
-            .call(
-                "/link/token/create",
-                json!({
-                    "client_name": "KyFy",
-                    "language": "en",
-                    "country_codes": ["US"],
-                    "user": { "client_user_id": user_id },
-                    // Plaid wants at least one product, and in production bills for the ones here.
-                    "products": ["transactions"],
-                    "transactions": { "days_requested": HISTORY_DAYS },
-                    "hosted_link": {
-                        "completion_redirect_uri": self.return_url,
-                        "url_lifetime_seconds": LINK_URL_SECS,
-                    },
-                }),
-            )
-            .await?;
+    /// Start a Link session for the user and return the URL of Plaid's page: to link another bank, or
+    /// with an `item` to log in at that one again.
+    pub async fn start_link(
+        &self,
+        db: &Database,
+        user_id: &str,
+        item: Option<&str>,
+    ) -> Result<String> {
+        let mut request = json!({
+            "client_name": "KyFy",
+            "language": "en",
+            "country_codes": ["US"],
+            "user": { "client_user_id": user_id },
+            "hosted_link": {
+                "completion_redirect_uri": self.return_url,
+                "url_lifetime_seconds": LINK_URL_SECS,
+            },
+        });
+        if let Some(id) = item {
+            let items = db.plaid_items_to_sync(user_id, self.environment).await?;
+            let item = items.iter().find(|i| i.id == id).context("no such bank")?;
+            // Without products: the item has them.
+            request["access_token"] = self.access_token(item)?.into();
+        } else {
+            // Plaid wants at least one product, and in production bills for the ones here.
+            request["products"] = json!(["transactions"]);
+            request["transactions"] = json!({ "days_requested": HISTORY_DAYS });
+        }
+        let link: LinkToken = self.call("/link/token/create", request).await?;
         let now = auth::now() as i64;
         let expires_at = now + LINK_URL_SECS + PUBLIC_TOKEN_SECS;
         db.start_plaid_link(user_id, self.environment, &link.link_token, expires_at, now)
@@ -428,12 +442,16 @@ impl Plaid {
         Ok(all)
     }
 
-    async fn sync_item(&self, db: &Database, user_id: &str, item: &SyncItem) -> Result<Imported> {
+    fn access_token(&self, item: &SyncItem) -> Result<String> {
         let token = self
             .token_keys
             .open(&item.access_token, token_aad(&item.item_id).as_bytes())
             .context("can't open its access token")?;
-        let token = String::from_utf8(token).context("its access token")?;
+        String::from_utf8(token).context("its access token")
+    }
+
+    async fn sync_item(&self, db: &Database, user_id: &str, item: &SyncItem) -> Result<Imported> {
+        let token = self.access_token(item)?;
         let mut cursor = item.cursor.clone().unwrap_or_default();
         let mut accounts: Vec<SourceAccount> = vec![];
         let (mut reports, mut removed) = (vec![], vec![]);
@@ -511,6 +529,7 @@ mod tests {
         created: Option<Value>,
         done: bool,
         exchanged: bool,
+        expired: bool,
     }
     type Shared = Arc<Mutex<Fake>>;
 
@@ -559,6 +578,7 @@ mod tests {
                 s.exchanged = true;
                 json!({ "access_token": TOKEN, "item_id": "item-1", "request_id": "r2" })
             }
+            "/transactions/sync" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
             // Two pages, then nothing new.
             "/transactions/sync" if body["access_token"] == TOKEN => {
                 let (added, next, more) = match body["cursor"].as_str().unwrap() {
@@ -616,7 +636,7 @@ mod tests {
     #[tokio::test]
     async fn a_linked_bank_is_stored_once_with_its_token_sealed() {
         let (fake, plaid, raw, db, user) = setup("secret").await;
-        let url = plaid.start_link(&db, &user).await.unwrap();
+        let url = plaid.start_link(&db, &user, None).await.unwrap();
         assert_eq!(url, "https://secure.plaid.test/hl/1");
         let sent = fake.lock().unwrap().created.clone().unwrap();
         assert_eq!(
@@ -682,7 +702,7 @@ mod tests {
     #[tokio::test]
     async fn a_sync_waits_for_the_accounts_then_stores_every_page_once() {
         let (fake, plaid, _, db, user) = setup("secret").await;
-        plaid.start_link(&db, &user).await.unwrap();
+        plaid.start_link(&db, &user, None).await.unwrap();
         fake.lock().unwrap().done = true;
         plaid.collect_links(&db, &user).await.unwrap();
 
@@ -716,6 +736,32 @@ mod tests {
         assert_eq!(real.count, 0, "made-up banks don't show in production");
     }
 
+    #[tokio::test]
+    async fn an_expired_login_is_renewed_for_the_same_item() {
+        let (fake, plaid, _, db, user) = setup("secret").await;
+        plaid.start_link(&db, &user, None).await.unwrap();
+        fake.lock().unwrap().done = true;
+        plaid.collect_links(&db, &user).await.unwrap();
+        fake.lock().unwrap().expired = true;
+        let failed = plaid.sync(&db, &user).await.unwrap().failed;
+        assert_eq!(
+            failed,
+            ["First Platypus Bank: the bank wants you to log in again"]
+        );
+
+        let item = db.plaid_items(&user, "sandbox").await.unwrap()[0]
+            .id
+            .clone();
+        plaid.start_link(&db, &user, Some(&item)).await.unwrap();
+        let sent = fake.lock().unwrap().created.clone().unwrap();
+        assert_eq!(sent["access_token"], TOKEN);
+        assert!(sent.get("products").is_none(), "the item has them");
+
+        db.upsert_oidc_user("a", None, None).await.unwrap();
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(plaid.start_link(&db, &other, Some(&item)).await.is_err());
+    }
+
     #[test]
     fn a_time_is_kept_only_if_it_is_the_purchases() {
         let time =
@@ -745,7 +791,7 @@ mod tests {
     #[tokio::test]
     async fn plaids_refusal_is_reported_without_the_secret() {
         let (_, plaid, _, db, user) = setup("wrong-secret").await;
-        let e = plaid.start_link(&db, &user).await.unwrap_err();
+        let e = plaid.start_link(&db, &user, None).await.unwrap_err();
         let msg = format!("{e:#}");
         assert_eq!(msg, "Plaid: no good (INVALID_API_KEYS, request r1)");
     }

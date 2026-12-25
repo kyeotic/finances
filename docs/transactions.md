@@ -212,7 +212,8 @@ Then, for each report:
 2. A posted transaction that Plaid says replaces a pending one joins it, so the edits stay.
 3. Otherwise it joins a transaction of the same account and amount, dated within 5 days, that this
    source hasn't reported (`crates/server/src/matching.rs`). The one with the same bank text wins,
-   nearest date first. If the text differs, each must be the other's only candidate.
+   nearest date first. Plaid has two versions of that text, the bank's and its own (`name`), and either
+   counts. If the text differs, each must be the other's only candidate.
 4. What's left becomes a new transaction. If it looks like another, `/transactions` asks the user.
 
 One source's own rows are never merged with each other: two equal bus fares are two purchases. Linking

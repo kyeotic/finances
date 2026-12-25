@@ -56,7 +56,10 @@ pub struct NewReport {
     /// Negative is money out.
     pub amount_cents: i64,
     pub pending: bool,
+    /// The bank's text.
     pub raw_description: String,
+    /// The source's own version of it, if it has one. Another source may have passed on either.
+    pub name: Option<String>,
     pub description: String,
     pub note: Option<String>,
     pub merchant: Option<Named>,
@@ -109,6 +112,15 @@ pub fn day(date: &str) -> Option<i64> {
 
 fn need_day(date: &str) -> Res<i64> {
     day(date).ok_or_else(|| StoreError::Invalid(format!("{date:?} isn't a date")))
+}
+
+/// What to recognize a report by: the bank's text, and the source's own version of it.
+fn texts(raw_description: &str, name: Option<&str>) -> Vec<String> {
+    [Some(raw_description), name]
+        .into_iter()
+        .flatten()
+        .map(matching::normalized)
+        .collect()
 }
 
 fn id() -> String {
@@ -483,7 +495,7 @@ impl Database {
                     Ok(Entry {
                         day: need_day(&r.date)?,
                         amount_cents: r.amount_cents,
-                        texts: vec![matching::normalized(&r.raw_description)],
+                        texts: texts(&r.raw_description, r.name.as_deref()),
                     })
                 })
                 .collect::<Res<_>>()?;
@@ -653,7 +665,8 @@ impl Database {
         for r in self
             .db
             .query(Stmt::new(
-                "SELECT t.id, t.date, t.amount_cents, r.raw_description \
+                "SELECT t.id, t.date, t.amount_cents, r.raw_description, \
+                   CASE WHEN r.source = 'plaid' THEN json_extract(r.payload, '$.name') END \
                  FROM transactions t JOIN transaction_reports r ON r.transaction_id = t.id AND r.removed_at IS NULL \
                  WHERE t.user_id = ? AND t.account_id = ? AND t.live = 1 AND NOT EXISTS \
                    (SELECT 1 FROM transaction_reports x WHERE x.transaction_id = t.id AND x.account_source_id = ?) \
@@ -662,15 +675,16 @@ impl Database {
             ))
             .await?
         {
-            let (id, text) = (r.str(0)?, matching::normalized(&r.str(3)?));
+            let id = r.str(0)?;
+            let texts = texts(&r.str(3)?, r.opt_str(4)?.as_deref());
             if ids.last() == Some(&id) {
-                entries.last_mut().expect("one per id").texts.push(text);
+                entries.last_mut().expect("one per id").texts.extend(texts);
                 continue;
             }
             entries.push(Entry {
                 day: need_day(&r.str(1)?)?,
                 amount_cents: r.i64(2)?,
-                texts: vec![text],
+                texts,
             });
             ids.push(id);
         }
@@ -1549,13 +1563,14 @@ pub(super) mod tests {
             amount_cents,
             pending: false,
             raw_description: raw.into(),
+            name: None,
             description: raw.into(),
             note: None,
             merchant: None,
             category: None,
             bucket: None,
             logo_url: None,
-            payload: format!("{external_id} {date} {amount_cents}"),
+            payload: serde_json::json!([external_id, date, amount_cents]).to_string(),
         }
     }
 
@@ -2259,6 +2274,48 @@ pub(super) mod tests {
         assert_eq!((list[0].amount_cents, list[0].pending), (-2400, false));
         assert_eq!(list[0].note.as_deref(), Some("with Sam"));
         assert!(list[0].edits.exempt);
+    }
+
+    /// Two purchases of one amount, so only the text can tell which is which.
+    #[tokio::test]
+    async fn either_version_of_the_banks_text_recognizes_a_transaction() {
+        let exported = || {
+            vec![
+                report("1", "2026-03-02", -999, "StreamCo"),
+                report("2", "2026-03-03", -999, "Books & More"),
+            ]
+        };
+        let fetched = || {
+            [
+                ("a", "BKS*MORE 0042", "Books & More"),
+                ("b", "STRMCO 881", "StreamCo"),
+            ]
+            .map(|(id, raw, name)| NewReport {
+                name: Some(name.into()),
+                payload: serde_json::json!({ "name": name }).to_string(),
+                ..report(id, "2026-03-03", -999, raw)
+            })
+            .to_vec()
+        };
+        for beacon_first in [true, false] {
+            let (db, user) = setup().await;
+            let mut deliveries = [delivery(BEACON, exported()), delivery(PLAID, fetched())];
+            if !beacon_first {
+                deliveries.reverse();
+            }
+            let [first, second] = deliveries;
+            db.take_in(&user, first).await.unwrap();
+            let done = db.take_in(&user, second).await.unwrap();
+            assert_eq!((done.added, done.matched), (0, 2));
+            for t in all(&db, &user).await {
+                let raw = db.reports(&user, &t.id).await.unwrap();
+                let raw: Vec<_> = raw.iter().map(|r| r.raw_description.as_str()).collect();
+                assert!(
+                    raw == ["StreamCo", "STRMCO 881"] || raw == ["Books & More", "BKS*MORE 0042"],
+                    "{raw:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

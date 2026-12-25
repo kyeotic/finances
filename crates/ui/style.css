@@ -979,6 +979,7 @@ td.name > div {
   font-weight: 400;
   text-align: right;
 }
+.banks li > button { flex: none; }
 .list label {
   display: flex;
   flex: 1;
@@ -1166,4 +1167,7 @@ td.name > div {
   .filters form.bar { flex: 1 1 100%; }
   .filters form.bar input { flex: 1 1 110px; min-width: 0; }
   .list label select { width: 100%; }
+  .banks li { flex-wrap: wrap; gap: 6px 12px; }
+  .banks li > span:not(.logo) { flex: 1; }
+  .banks li > small { order: 1; flex: 1 0 100%; text-align: left; }
 }

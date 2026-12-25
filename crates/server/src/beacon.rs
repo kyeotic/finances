@@ -102,6 +102,7 @@ pub fn read(file: &[u8]) -> Result<(Delivery<'static>, usize)> {
             amount_cents,
             pending: false,
             raw_description: raw.into(),
+            name: None,
             merchant: named(&description),
             description,
             note: text(get("Notes")),
