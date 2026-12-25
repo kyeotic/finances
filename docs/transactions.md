@@ -148,9 +148,22 @@ merchant, and removing it brings the source's back. A click on a logo offers thr
 
 ## Notes from Amazon
 
-kyeotic asked for notes that say what an Amazon purchase was, without typing them. Amazon's "Ordered" and
-"Shipped" emails come in through a webhook ([`deployment.md`](deployment.md#webhooks)).
-`crates/server/src/amazon.rs` takes the order number, the total and the items from each.
+kyeotic asked for notes that say what an Amazon purchase was, without typing them. Amazon's emails come in
+through a webhook ([`deployment.md`](deployment.md#webhooks)). Order confirmations and shipments count, and
+he asked for deliveries, refunds and everything else to be skipped.
+
+**Every fact has a fallback**, because Amazon changes its emails now and then.
+`crates/server/src/amazon.rs` reads the subject, the text and the HTML:
+
+| Fact | From |
+|---|---|
+| it's an order | a subject that starts with "Ordered"; or else "thanks for your order" in the text or HTML, if it's from `auto-confirm@amazon.com` |
+| it's a shipment | a subject that starts with "Shipped"; or else "your package was shipped" in the text or HTML, if it's from `shipment-tracking@amazon.com` |
+| the items | the subject; or else lines such as "1 Office item" in the text or HTML |
+| the order number and total | the text; or else the HTML |
+
+The log says for each email which parts had the items and the total, so a part that has stopped working can
+be noticed while the others still do. If none has them, the email is listed as failed under its webhook.
 
 **The items are categories.** Since July 2026 Amazon's emails don't name products. The subject says
 "Ordered 3 items: Office, Pantry, and more", and the note is that text without its first word, or only

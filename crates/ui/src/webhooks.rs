@@ -1,7 +1,7 @@
 //! The webhooks on `/accounts`: addresses where other services send something, and what KyFy does with it.
 
-use crate::api;
-use finances_api::webhooks::{Receiver, Webhook, WebhookInput, WebhookSecret};
+use crate::{api, when};
+use finances_api::webhooks::{Failure, Receiver, Webhook, WebhookInput, WebhookSecret};
 use leptos::prelude::*;
 
 /// A receiver's name, and what it does.
@@ -9,7 +9,7 @@ fn about(receiver: Receiver) -> (&'static str, &'static str) {
     match receiver {
         Receiver::Amazon => (
             "Amazon orders",
-            "Reads Amazon's \"Ordered\" and \"Shipped\" emails, sent by Pigeon, and notes on each Amazon transaction what was bought.",
+            "Reads Amazon's order and shipping emails, sent by Pigeon, and notes on each Amazon transaction what was bought. Its other emails are skipped.",
         ),
     }
 }
@@ -23,10 +23,10 @@ pub fn Webhooks() -> impl IntoView {
     let row = move |w: Webhook| {
         let id = StoredValue::new(w.id.clone());
         let open = move || editing.get().as_ref() == Some(&id.get_value());
-        let state = if w.has_secret {
-            ""
-        } else {
-            " · Needs a secret"
+        let state = match w.failures.len() {
+            _ if !w.has_secret => " · Needs a secret".into(),
+            0 => String::new(),
+            n => format!(" · {n} failed"),
         };
         let shown = w.clone();
         view! {
@@ -176,7 +176,7 @@ fn Edit(webhook: Webhook, done: impl Fn() + Copy + 'static) -> impl IntoView {
             name: name.get_untracked(),
             receiver: receiver.get_untracked(),
         };
-        api::put::<_, Webhook>(&api_url.get_value(), &input).await?;
+        api::put::<_, ()>(&api_url.get_value(), &input).await?;
         done();
         Ok::<_, String>(())
     });
@@ -251,6 +251,31 @@ fn Edit(webhook: Webhook, done: impl Fn() + Copy + 'static) -> impl IntoView {
                 </button>
             </div>
             {move || failed().map(|e| view! { <p role="alert">{e}</p> })}
+            <Failures failures=webhook.failures />
         </form>
     }
+}
+
+/// What the receiver couldn't process lately.
+#[component]
+fn Failures(failures: Vec<Failure>) -> impl IntoView {
+    let row = |f: Failure| {
+        let tries = (f.tries > 1).then(|| format!(" · tried {} times", f.tries));
+        view! {
+            <li>
+                <b>{f.about.unwrap_or_else(|| "No subject".into())}</b>
+                <span>{f.why}</span>
+                <small>{when::moment(&f.failed_at)} {tries}</small>
+            </li>
+        }
+    };
+    (!failures.is_empty()).then(|| {
+        view! {
+            <section class="failures">
+                <h3>"Failed in the last 30 days"</h3>
+                <ul>{failures.into_iter().map(row).collect_view()}</ul>
+                <small>"Each one leaves this list once it's sent again and works."</small>
+            </section>
+        }
+    })
 }

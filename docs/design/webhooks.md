@@ -12,3 +12,5 @@ of its own. He also asked for the secret to be saved there, and not in `.env`.
   the address to copy and the field for the secret.
 - A saved secret is never shown again. The form says that there is one, and a new one replaces it.
 - Under the list of receivers is a sentence on what the chosen one does.
+- Opening a webhook shows what failed in the last 30 days, which kyeotic asked for: the email's subject, the
+  reason, and when. The list of webhooks says how many, so he sees it without opening one.

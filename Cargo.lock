@@ -925,6 +925,7 @@ dependencies = [
  "finances-sql",
  "getrandom 0.3.4",
  "hmac",
+ "html-escape",
  "jsonwebtoken",
  "percent-encoding",
  "rcgen",

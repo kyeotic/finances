@@ -1,7 +1,7 @@
 //! The users' webhooks, with their sealed secrets.
 
-use super::{Database, Res, StoreError};
-use finances_api::webhooks::{Receiver, WebhookInput};
+use super::{Database, NOW, Res, StoreError};
+use finances_api::webhooks::{Failure, Receiver, WebhookInput};
 use finances_crypto::Sealed;
 use finances_sql::{Row, Sql, Stmt, params};
 
@@ -16,6 +16,8 @@ pub struct WebhookRow {
 }
 
 const COLUMNS: &str = "id, user_id, name, receiver, secret_sealed, secret_key_id";
+
+const OLD_FAILURE: &str = "failed_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')";
 
 fn webhook(r: &Row) -> Res<WebhookRow> {
     let receiver = r.str(3)?;
@@ -75,19 +77,13 @@ impl Database {
         self.webhook_at(&id).await
     }
 
-    pub async fn update_webhook(
-        &self,
-        user_id: &str,
-        id: &str,
-        input: &WebhookInput,
-    ) -> Res<WebhookRow> {
+    pub async fn update_webhook(&self, user_id: &str, id: &str, input: &WebhookInput) -> Res<()> {
         let name = checked(input)?;
         self.change_webhook(Stmt::new(
             "UPDATE webhooks SET name = ?, receiver = ? WHERE id = ? AND user_id = ?",
             params![name, input.receiver.key(), id, user_id],
         ))
-        .await?;
-        self.webhook_at(id).await
+        .await
     }
 
     pub async fn save_webhook_secret(&self, user_id: &str, id: &str, secret: &Sealed) -> Res<()> {
@@ -105,6 +101,77 @@ impl Database {
             params![id, user_id],
         ))
         .await
+    }
+
+    /// The recent failures of the user's webhooks, each with its webhook's id. The newest is first.
+    pub async fn webhook_failures(&self, user_id: &str) -> Res<Vec<(String, Failure)>> {
+        self.db
+            .query(Stmt::new(
+                format!(
+                    "SELECT webhook_id, about, why, tries, failed_at FROM webhook_failures \
+                     WHERE user_id = ? AND NOT {OLD_FAILURE} ORDER BY failed_at DESC"
+                ),
+                params![user_id],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                let failure = Failure {
+                    about: r.opt_str(1)?,
+                    why: r.str(2)?,
+                    tries: r.i64(3)?,
+                    failed_at: r.str(4)?,
+                };
+                Ok((r.str(0)?, failure))
+            })
+            .collect()
+    }
+
+    /// Note whether a webhook's request was processed, and if not, `why`. `message_id` is the email's, and
+    /// recognizes one that was sent again as a new delivery.
+    pub async fn webhook_outcome(
+        &self,
+        webhook: &WebhookRow,
+        delivery: &str,
+        message_id: Option<&str>,
+        about: Option<&str>,
+        why: Option<&str>,
+    ) -> Res<()> {
+        let mut stmts = vec![Stmt::new(
+            format!(
+                "DELETE FROM webhook_failures WHERE user_id = ? AND ({OLD_FAILURE} OR webhook_id = ? \
+                 AND (message_id = ? OR delivery_id = ?) AND (? OR delivery_id <> ?))"
+            ),
+            params![
+                &webhook.user_id,
+                &webhook.id,
+                message_id,
+                delivery,
+                why.is_none(),
+                delivery
+            ],
+        )];
+        if let Some(why) = why {
+            stmts.push(Stmt::new(
+                format!(
+                    "INSERT INTO webhook_failures \
+                       (webhook_id, user_id, delivery_id, message_id, about, why, failed_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, {NOW}) \
+                     ON CONFLICT (webhook_id, delivery_id) DO UPDATE SET \
+                       why = excluded.why, tries = tries + 1, failed_at = excluded.failed_at"
+                ),
+                params![
+                    &webhook.id,
+                    &webhook.user_id,
+                    delivery,
+                    message_id,
+                    about,
+                    why
+                ],
+            ));
+        }
+        self.exec(stmts).await?;
+        Ok(())
     }
 
     async fn change_webhook(&self, stmt: Stmt) -> Res<()> {

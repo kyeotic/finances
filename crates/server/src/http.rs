@@ -675,18 +675,42 @@ mod tests {
             let status = post(sign("c", now, body), body).await;
             assert_eq!(status, StatusCode::NO_CONTENT);
         }
-        // An email sent again has a new id, and the same shipment isn't charged twice.
-        let shipped = |total: &str| {
-            let text = format!("Order # 111-0000002-0000002 Total {total} USD");
-            request("email.matched", &text)
-                .replace("Ordered 1", "Shipped 1")
-                .replacen(r#""date""#, r#""message_id":"m@amazon.com","date""#, 1)
+        assert_eq!(waiting().await, 1);
+
+        // The user sees what failed until it's processed after all, also as a new delivery.
+        let failures = async || {
+            let found = db.webhook_failures(&user).await.unwrap();
+            let found = found.into_iter().map(|(webhook, f)| {
+                assert_eq!(webhook, id);
+                (f.about.unwrap_or_default(), f.tries)
+            });
+            found.collect::<Vec<_>>()
         };
-        for id in ["d", "e"] {
-            let status = post(sign(id, now, &shipped("7.0")), &shipped("7.0")).await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
+        let only_b = |tries| vec![("Ordered 1 item: Office".to_string(), tries)];
+        assert_eq!(failures().await, only_b(1));
+        for body in [&order, r#"{"type":1}"#] {
+            post(HeaderMap::new(), body).await;
         }
-        assert_eq!(waiting().await, 2);
+        assert_eq!(failures().await.len(), 1, "no strangers' requests");
+        post(sign("past", now, &past), &past).await;
+        assert_eq!(failures().await.len(), 2);
+        post(sign("past", now, &order), &order).await;
+        assert_eq!(failures().await, only_b(1), "it worked");
+        post(sign("b", now, &changed), &changed).await;
+        assert_eq!(failures().await, only_b(2), "tried again");
+
+        let with_id = |request: &str| {
+            request.replacen(r#""date""#, r#""message_id":"m@amazon.com","date""#, 1)
+        };
+        post(sign("f", now, &with_id(&changed)), &with_id(&changed)).await;
+        assert_eq!(failures().await.len(), 2);
+        let other = with_id(&order).replace("111-0000001", "111-0000002");
+        for id in ["d", "e"] {
+            let status = post(sign(id, now, &other), &other).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            assert_eq!(waiting().await, 2, "an email counts once");
+        }
+        assert_eq!(failures().await, only_b(2), "the same email worked");
     }
 
     #[tokio::test]

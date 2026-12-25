@@ -1003,6 +1003,11 @@ td.name > div {
 .wide .bar button { flex: none; }
 .edit > p { margin: 0; }
 .edit .delete { margin-left: auto; }
+.failures { grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid var(--line); }
+.failures h3 { margin: 0; font-size: 1rem; }
+.failures ul { margin: 0 0 10px; padding: 0; list-style: none; }
+.failures ul li { display: grid; gap: 2px; padding: 10px 0; font-weight: 400; }
+.failures li > small { margin: 0; text-align: left; }
 .new-webhook {
   padding: 18px;
   border: 1px solid var(--line);

@@ -3,8 +3,8 @@
 
 use super::{AppState, Failed, Sess};
 use crate::amazon;
-use crate::store::ledger;
-use crate::webhooks::{Data, Request, Secret, Webhooks};
+use crate::store::{WebhookRow, ledger};
+use crate::webhooks::{Data, Email, Request, Secret, Webhooks};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -13,6 +13,8 @@ use axum::response::Json;
 use axum::routing::{get, post, put};
 use finances_api::webhooks::{Receiver, Webhook, WebhookInput, WebhookSecret};
 use finances_crypto::Keyring;
+use serde::Deserialize;
+use serde_json::Value;
 
 /// Pigeon asks for room for at least 10 MB.
 const MAX_BODY: usize = 25 * 1024 * 1024;
@@ -42,8 +44,14 @@ fn keys(webhooks: &Webhooks) -> Result<&Keyring, Failed> {
 }
 
 async fn list(State(s): State<AppState>, Sess(me): Sess) -> Result<Json<Vec<Webhook>>, Failed> {
+    let failures = s.db.webhook_failures(&me.uid).await?;
     let webhooks = s.db.webhooks(&me.uid).await?;
-    Ok(Json(webhooks.iter().map(|w| s.webhooks.view(w)).collect()))
+    let view = |w: &WebhookRow| {
+        let failures = failures.iter().filter(|(id, _)| *id == w.id);
+        s.webhooks
+            .view(w, failures.map(|(_, f)| f.clone()).collect())
+    };
+    Ok(Json(webhooks.iter().map(view).collect()))
 }
 
 async fn create(
@@ -53,7 +61,7 @@ async fn create(
 ) -> Result<Json<Webhook>, Failed> {
     keys(&s.webhooks)?;
     let webhook = s.db.create_webhook(&me.uid, &input).await?;
-    Ok(Json(s.webhooks.view(&webhook)))
+    Ok(Json(s.webhooks.view(&webhook, vec![])))
 }
 
 async fn update(
@@ -61,9 +69,8 @@ async fn update(
     Sess(me): Sess,
     Path(id): Path<String>,
     Json(input): Json<WebhookInput>,
-) -> Result<Json<Webhook>, Failed> {
-    let webhook = s.db.update_webhook(&me.uid, &id, &input).await?;
-    Ok(Json(s.webhooks.view(&webhook)))
+) -> Result<Json<()>, Failed> {
+    Ok(Json(s.db.update_webhook(&me.uid, &id, &input).await?))
 }
 
 async fn save_secret(
@@ -95,7 +102,7 @@ fn refused(status: StatusCode, why: &str) -> Failed {
     Failed(status, why.into())
 }
 
-/// An email that Pigeon sends. Pigeon tries again after any answer that isn't a success.
+/// A request from another service. Pigeon tries again after any answer that isn't a success.
 async fn receive(
     State(s): State<AppState>,
     Path(id): Path<String>,
@@ -118,47 +125,71 @@ async fn receive(
         .check(&headers, &body, crate::auth::now())
         .map_err(|why| refused(StatusCode::UNAUTHORIZED, why))?;
 
-    let unreadable = |why: &str| refused(StatusCode::UNPROCESSABLE_ENTITY, why);
-    let request: Request =
-        serde_json::from_slice(&body).map_err(|_| unreadable("not Pigeon's format"))?;
-    if request.kind != "email.matched" {
-        tracing::info!(kind = request.kind, "webhook");
-        return Ok(StatusCode::NO_CONTENT);
+    // From here on it's from the sender, so the user gets to see what fails.
+    let request: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let field = |path| request.pointer(path).and_then(Value::as_str);
+    let result = process(&s, &webhook, delivery, &request).await;
+    let noted = s.db.webhook_outcome(
+        &webhook,
+        delivery,
+        field("/data/email/message_id"),
+        field("/data/email/subject"),
+        result.as_ref().err().map(|Failed(_, why)| why.as_str()),
+    );
+    if let Err(e) = noted.await {
+        tracing::error!(error = %e, "can't note how a webhook's request went");
     }
-    let data: Data =
-        serde_json::from_value(request.data).map_err(|_| unreadable("not Pigeon's format"))?;
-    match webhook.receiver {
-        Receiver::Amazon => {
-            amazon_email(&s, &webhook.user_id, delivery, &request.timestamp, data).await?
+    match result {
+        // Past emails may have an older layout, which trying again doesn't change.
+        Err(Failed(StatusCode::UNPROCESSABLE_ENTITY, _))
+            if request.pointer("/data/backfill") == Some(&Value::Bool(true)) =>
+        {
+            Ok(StatusCode::NO_CONTENT)
         }
+        result => result.map(|()| StatusCode::NO_CONTENT),
     }
-    Ok(StatusCode::NO_CONTENT)
 }
 
-/// An email from Amazon. If a new one can't be read, the answer is an error, so that Pigeon tells its user:
-/// that's how they learn that Amazon has changed its emails. Past emails may have an older layout, so for
-/// those it's only logged.
+fn unreadable(why: &str) -> Failed {
+    refused(StatusCode::UNPROCESSABLE_ENTITY, why)
+}
+
+/// Let the webhook's receiver process a request.
+async fn process(
+    s: &AppState,
+    webhook: &WebhookRow,
+    delivery: &str,
+    request: &Value,
+) -> Result<(), Failed> {
+    let format = |_| unreadable("It isn't in Pigeon's format.");
+    let request = Request::deserialize(request).map_err(format)?;
+    if request.kind != "email.matched" {
+        tracing::info!(kind = request.kind, "webhook");
+        return Ok(());
+    }
+    let Data { email } = Data::deserialize(&request.data).map_err(format)?;
+    match webhook.receiver {
+        Receiver::Amazon => {
+            amazon_email(s, &webhook.user_id, delivery, &request.timestamp, email).await
+        }
+    }
+}
+
+/// An email from Amazon.
 async fn amazon_email(
     s: &AppState,
     user_id: &str,
     delivery: &str,
     matched_at: &str,
-    Data { backfill, email }: Data,
+    email: Email,
 ) -> Result<(), Failed> {
-    let unreadable = |why: &str| refused(StatusCode::UNPROCESSABLE_ENTITY, why);
     let date = email.received_at.as_deref().or(email.date.as_deref());
     let day = date
         .unwrap_or(matched_at)
         .get(..10)
         .filter(|d| ledger::day(d).is_some())
-        .ok_or_else(|| unreadable("no date"))?;
-    let purchases = match amazon::purchases(&email, day) {
-        Err(why) if backfill => {
-            tracing::warn!(why, "a past email from Amazon can't be read");
-            return Ok(());
-        }
-        found => found.map_err(unreadable)?,
-    };
+        .ok_or_else(|| unreadable("It has no date."))?;
+    let purchases = amazon::purchases(&email, day).map_err(unreadable)?;
     s.db.take_in_purchases(user_id, delivery, email.message_id.as_deref(), &purchases)
         .await?;
     tracing::info!(purchases = purchases.len(), "email from Amazon");

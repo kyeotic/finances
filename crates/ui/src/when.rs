@@ -100,9 +100,19 @@ pub fn clock(time: &str, date: &str) -> Option<String> {
     if (h, m, at.get_seconds()) == (0, 0, 0) {
         return None;
     }
+    Some(hour_and_minute(&at))
+}
+
+fn hour_and_minute(at: &Date) -> String {
+    let (h, m) = (at.get_hours(), at.get_minutes());
     let hour = if h % 12 == 0 { 12 } else { h % 12 };
-    Some(format!(
-        "{hour}:{m:02} {}",
-        if h < 12 { "AM" } else { "PM" }
-    ))
+    format!("{hour}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
+}
+
+/// A UTC time as `Mar 2, 2026, 7:41 PM` where the browser is.
+pub fn moment(time: &str) -> String {
+    let at = Date::new(&time.into());
+    let (year, month, day) = ymd(&at);
+    let day = short(&format!("{year}-{:02}-{day:02}", month + 1));
+    format!("{day}, {}", hour_and_minute(&at))
 }

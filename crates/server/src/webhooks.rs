@@ -7,7 +7,7 @@ use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use clap::Args;
-use finances_api::webhooks::Webhook;
+use finances_api::webhooks::{Failure, Webhook};
 use finances_crypto::Keyring;
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -45,13 +45,14 @@ impl Webhooks {
         format!("webhooks/secret/v1/{id}").into_bytes()
     }
 
-    pub fn view(&self, webhook: &WebhookRow) -> Webhook {
+    pub fn view(&self, webhook: &WebhookRow, failures: Vec<Failure>) -> Webhook {
         Webhook {
             id: webhook.id.clone(),
             name: webhook.name.clone(),
             receiver: webhook.receiver,
             url: format!("{}/webhooks/{}", self.origin, webhook.id),
             has_secret: webhook.secret.is_some(),
+            failures,
         }
     }
 
@@ -129,9 +130,6 @@ pub struct Request {
 
 #[derive(Deserialize)]
 pub struct Data {
-    /// The user sent an email that was in the mailbox already.
-    #[serde(default)]
-    pub backfill: bool,
     pub email: Email,
 }
 
@@ -146,6 +144,8 @@ pub struct Email {
     pub subject: Option<String>,
     pub from: Vec<Person>,
     pub text: Option<String>,
+    /// `None` too if Pigeon's webhook is set to send only the text.
+    pub html: Option<String>,
 }
 
 #[derive(Deserialize)]

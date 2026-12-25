@@ -33,6 +33,7 @@ base64 = "0.22"
 sha2 = "0.10"
 hmac = "0.12"
 csv = "1"
+html-escape = "0.2"
 percent-encoding = "2"
 time = { version = "0.3", features = ["parsing", "formatting", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }

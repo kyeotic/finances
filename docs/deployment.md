@@ -146,11 +146,12 @@ is one so far:
 
 1. On `/accounts`, make a webhook with the receiver "Amazon orders", and copy its address. It's on the
    `monitoring` network (`WEBHOOK_ORIGIN` in the compose file), so the emails never leave the host.
-2. In Pigeon, under Settings > Webhooks, add one with that address and "Just the text".
+2. In Pigeon, under Settings > Webhooks, add one with that address and "Full email (HTML)". The HTML is what
+   the receiver falls back to when Amazon changes the subject or the text.
 3. Pigeon shows its secret once. Paste it into the webhook's form in KyFy and save.
 4. Send a test from Pigeon. It should be answered with 204.
-5. Only then switch the webhook on in the rule that matches Amazon's emails. "Ordered" and "Shipped" are the
-   ones that count, and others are ignored.
+5. Only then switch the webhook on in the rule that matches Amazon's emails. Order confirmations and
+   shipments are the ones that count, and deliveries, refunds and the rest are skipped.
 6. For notes on older purchases, use "Send past emails…" on that rule.
 
 **Secrets are in the database**, not in `.env`: sealed with `PLAID_TOKEN_KEY` and bound to their webhook.
@@ -168,12 +169,17 @@ hours.
 | 204 | done, or nothing to do |
 | 401 | the signature is wrong or too old, or the secret isn't saved yet |
 | 404 | the webhook was deleted |
-| 422 | a new "Ordered" or "Shipped" email without an order number or total: Amazon probably changed its layout, and `crates/server/src/amazon.rs` needs a look |
+| 422 | an order confirmation or shipment without items, or without an order number and total: Amazon probably changed its layout, and `crates/server/src/amazon.rs` needs a look |
+
+**Failures are on `/accounts`.** Opening a webhook lists the signed requests of the last 30 days that its
+receiver couldn't process, each with the email's subject and the reason (`webhook_failures`). One goes when
+it's sent again and works. Requests with a wrong signature aren't listed, because anyone can send those, but
+Pigeon shows them as failed on its side.
 
 Pigeon tries again after any answer but a 2xx, for about 21 hours, and then notifies its user. The server's
 log has the reason, without anything from the email. Its guide suggests a 2xx for an email that can't be
-used. KyFy answers 422 on purpose, because the notification is how kyeotic learns of a new layout. A past
-email that can't be read gets 204 and a line in the log.
+used. KyFy answers 422 on purpose, so that Pigeon keeps it and can send it again once the receiver is fixed.
+A past email that can't be read gets 204, and is listed too.
 
 To add a receiver, add it to `Receiver` in `crates/api/src/webhooks.rs`. The compiler then points to the
 places that need it: its text in the UI and its handler in `crates/server/src/http/webhooks.rs`.

@@ -35,6 +35,21 @@ pub struct Webhook {
     pub url: String,
     /// The sender's secret is saved. Without it, every request is refused.
     pub has_secret: bool,
+    /// Of the last 30 days, the newest first.
+    pub failures: Vec<Failure>,
+}
+
+/// A request that its receiver couldn't process. It's listed until a later try works.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Failure {
+    /// What it was about: an email's subject.
+    pub about: Option<String>,
+    /// For the user.
+    pub why: String,
+    /// How often the sender tried.
+    pub tries: i64,
+    /// The last try, in UTC.
+    pub failed_at: String,
 }
 
 /// `POST /api/webhooks` makes one, and `PUT /api/webhooks/{id}` changes it. `DELETE` removes it.
