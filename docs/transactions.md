@@ -159,7 +159,7 @@ he asked for deliveries, refunds and everything else to be skipped.
 |---|---|
 | it's an order | a subject that starts with "Ordered"; or else "thanks for your order" in the text or HTML, if it's from `auto-confirm@amazon.com` |
 | it's a shipment | a subject that starts with "Shipped"; or else "your package was shipped" in the text or HTML, if it's from `shipment-tracking@amazon.com` |
-| the items | the subject; or else lines such as "1 Office item" in the text or HTML |
+| the items | the subject; or else lines such as "1 item: Office" or "1 Office item" in the text or HTML |
 | the order number and total | the text; or else the HTML |
 
 The log says for each email which parts had the items and the total, so a part that has stopped working can

@@ -102,7 +102,7 @@ fn in_subject(rest: &str) -> Option<String> {
     says_what.then(|| items.into())
 }
 
-/// From the lines "1 Office item" and "2 Pantry items".
+/// From lines such as "1 item: Office" and "2 Pantry items". Amazon writes both.
 fn in_body(body: &str) -> Option<String> {
     let mut found: Vec<&str> = vec![];
     for line in body.lines().map(str::trim) {
@@ -111,7 +111,9 @@ fn in_body(body: &str) -> Option<String> {
         };
         let items = rest
             .strip_suffix(" item")
-            .or_else(|| rest.strip_suffix(" items"));
+            .or_else(|| rest.strip_suffix(" items"))
+            .or_else(|| rest.strip_prefix("item: "))
+            .or_else(|| rest.strip_prefix("items: "));
         if let (Ok(count), Some(what)) = (count.parse::<u32>(), items) {
             let item = if count == 1 { what.trim() } else { line };
             if !found.contains(&item) {
@@ -310,6 +312,23 @@ mod tests {
         let rounded = TEXT.replace("1,012.5 USD", "12.339999999999998 USD");
         let found = read(&email(ORDERS_FROM, "Ordered 1 item: Office", &rounded, ""));
         assert_eq!(found.unwrap().1[0].1, -1_234);
+    }
+
+    #[test]
+    fn the_body_words_its_items_in_two_ways() {
+        for (line, items) in [
+            ("1 item: Office Fans", "Office Fans"),
+            ("1 Office Fans item", "Office Fans"),
+            (
+                "3 items: Office, Pantry, and more",
+                "3 items: Office, Pantry, and more",
+            ),
+            ("2 Pantry items", "2 Pantry items"),
+        ] {
+            let html = format!("<div>{line}</div><div>Sam - TOWN, OR</div>");
+            let found = read(&email(ORDERS_FROM, "Changed", TEXT, &html));
+            assert_eq!(found.unwrap().0, items);
+        }
     }
 
     #[test]
