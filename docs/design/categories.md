@@ -48,8 +48,10 @@ Chosen while building it:
 - Before the click, a line says how many others change, and which categories they have now. It's what
   shows that a shop that sells many things was sorted by hand. The line has room for two lines of text, so
   that the categories don't move under the pointer.
-- An exception is called "Keep this category", because "exempt" already means exempt from analysis.
-  Choosing a category for one transaction checks it. It can be checked without choosing another, too.
+- Choosing a category for "Only this one" is the only way to make an exception. There was a "Keep this
+  category" checkbox too, to protect a transaction before changing the others from another one. kyeotic
+  found it confusing: one always changes the transaction one clicked, and maybe others with it. To keep
+  an odd one, change them all and then set that one back.
 - The list doesn't mark exceptions. The edit form does, with "Edited" beside the category.
 
 ## Folder colors

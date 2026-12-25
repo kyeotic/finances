@@ -408,20 +408,10 @@ enum Change {
 }
 
 /// What a click on a category does to the other transactions of `merchant`: without a `reach`,
-/// nothing. `date` and `own` are the transaction's: whether it has a category for itself alone.
-fn explain(
-    reach: Option<Reach>,
-    known: &MerchantCategories,
-    merchant: &str,
-    date: &str,
-    own: bool,
-) -> String {
+/// nothing. `date` is the transaction's.
+fn explain(reach: Option<Reach>, known: &MerchantCategories, merchant: &str, date: &str) -> String {
     let Some(reach) = reach else {
-        return if own {
-            format!("A default for {merchant} won't change this one.")
-        } else {
-            format!("The others from {merchant} stay as they are.")
-        };
+        return format!("The others from {merchant} stay as they are.");
     };
     let mut kept = 0;
     let mut changed = 0;
@@ -501,7 +491,6 @@ fn Pick(
     };
     let exempt = RwSignal::new(t.with_untracked(|t| t.edits.exempt));
     let transfer = RwSignal::new(t.with_untracked(|t| t.transfer));
-    let keep = RwSignal::new(t.with_untracked(|t| t.edits.category_id.is_some()));
     let others = StoredValue::new(false);
     let save = Action::new_local(move |change: &Change| {
         let was = t.get_untracked();
@@ -523,13 +512,11 @@ fn Pick(
             let now = saved.inspect_err(|_| {
                 exempt.set(was.edits.exempt);
                 transfer.set(was.transfer);
-                keep.set(was.edits.category_id.is_some());
             })?;
             // A transfer has another side.
             if saving.is_err() || now.edits.transfer != was.edits.transfer {
                 others.set_value(true);
             }
-            keep.set(now.edits.category_id.is_some());
             t.set(now);
             if chose {
                 picked();
@@ -622,35 +609,13 @@ fn Pick(
             None => view! { <p>"Loading…"</p> }.into_any(),
             Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
             Some(Ok(found)) => {
-                view! { <p aria-live="polite" class:others=reach.get().is_some()>{explain(reach.get(), &found, &m.name, &date, keep.get())}</p> }
+                view! { <p aria-live="polite" class:others=reach.get().is_some()>{explain(reach.get(), &found, &m.name, &date)}</p> }
                     .into_any()
             }
         };
-        let last = move || match reach.get() {
-            None => t
-                .with(|t| t.category.is_some())
-                .then(|| {
-                    view! {
-                        <label class="check">
-                            <input
-                                type="checkbox"
-                                bind:checked=keep
-                                disabled=move || save.pending().get()
-                                on:change=move |e| {
-                                    let t = t.get_untracked();
-                                    let category_id = t
-                                        .category
-                                        .filter(|_| event_target_checked(&e))
-                                        .map(|c| c.id);
-                                    save.dispatch_local(Change::Edits(Edits { category_id, ..t.edits }));
-                                }
-                            />
-                            "Keep this category"
-                        </label>
-                    }
-                })
-                .into_any(),
-            Some(reach) => found
+        let back = move || {
+            let reach = reach.get()?;
+            found
                 .with(|f| matches!(f, Some(Ok(f)) if f.has_default))
                 .then(|| {
                     view! {
@@ -665,7 +630,6 @@ fn Pick(
                         </button>
                     }
                 })
-                .into_any(),
         };
         view! {
             <div class="reach">
@@ -673,7 +637,7 @@ fn Pick(
                     {option(None, "Only this one")} {option(Some(Reach::All), "All")}
                     {option(Some(Reach::Earlier), "Earlier too")} {option(Some(Reach::Later), "Later too")}
                 </div>
-                {last}
+                {back}
                 {text}
             </div>
         }

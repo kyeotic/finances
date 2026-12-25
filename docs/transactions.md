@@ -49,8 +49,10 @@ exceptions, and they stay when the default changes.
 In the picker, the user can say before the click that it's for the merchant's earlier transactions,
 the later ones or all. Earlier and later are counted from the transaction they clicked and include
 its day. That transaction loses a choice of its own and follows the default. The picker says how many
-others would change, and what they are now. **Keep this category** makes an exception of a
-transaction as it is, or ends one. **Back to imported categories** takes the default away.
+others would change, and what they are now. **Back to imported categories** takes the default away.
+
+Choosing a category for one transaction makes it an exception. **Default** as its category under
+**Edit** ends that.
 
 A row of `merchant_defaults` holds from its `since` until the merchant's next row, and one without a
 category means the sources' again. Earlier transactions alone are therefore two rows: one from the
