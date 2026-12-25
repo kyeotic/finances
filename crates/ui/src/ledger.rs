@@ -17,7 +17,7 @@ const RECENT: usize = 5;
 pub struct Choices {
     pub merchants: Vec<Label>,
     pub categories: Vec<Label>,
-    pub buckets: Vec<Label>,
+    pub envelopes: Vec<Label>,
     pub accounts: Vec<Account>,
 }
 
@@ -26,7 +26,7 @@ async fn choices() -> Result<Choices, String> {
     Ok(Choices {
         merchants: api::get("/api/labels/merchants").await?,
         categories: vec![],
-        buckets: api::get("/api/labels/buckets").await?,
+        envelopes: api::get("/api/labels/envelopes").await?,
         accounts: api::get("/api/accounts").await?,
     })
 }
@@ -266,7 +266,7 @@ pub fn Ledger(
                             })
                     }}
                 </td>
-                <td class="bucket">{t.bucket.as_ref().map(|b| link("bucket", b))}</td>
+                <td class="envelope">{t.envelope.as_ref().map(|b| link("envelope", b))}</td>
                 <td class="account">{t.account.clone()}</td>
                 <td class="number"><Amount cents=t.amount_cents /></td>
                 <td class="tools">
@@ -352,7 +352,7 @@ pub fn Ledger(
                             <th class="name">"Name"</th>
                             <th class="note">"Note"</th>
                             <th class="category">"Category"</th>
-                            <th>"Bucket"</th>
+                            <th>"Envelope"</th>
                             <th>"Account"</th>
                             <th class="number">"Amount"</th>
                             <th class="tools"></th>
@@ -791,7 +791,7 @@ fn Edit(
     let description = RwSignal::new(t.description.clone());
     let merchant = RwSignal::new(t.merchant.clone().map(|m| m.name).unwrap_or_default());
     let category = RwSignal::new(label(&t.category));
-    let bucket = RwSignal::new(label(&t.bucket));
+    let envelope = RwSignal::new(label(&t.envelope));
     let note = RwSignal::new(t.note.clone().unwrap_or_default());
     let exempt = RwSignal::new(t.edits.exempt);
     let transfer = RwSignal::new(t.transfer);
@@ -842,7 +842,11 @@ fn Edit(
                         &was.category,
                         was.edits.category_id,
                     ),
-                    bucket_id: chosen(bucket.get_untracked(), &was.bucket, was.edits.bucket_id),
+                    envelope_id: chosen(
+                        envelope.get_untracked(),
+                        &was.envelope,
+                        was.edits.envelope_id,
+                    ),
                     exempt: exempt.get_untracked(),
                     transfer: if transfer.get_untracked() == was.transfer {
                         was.edits.transfer
@@ -905,13 +909,13 @@ fn Edit(
                 />
             </label>
             <label>
-                {named("Bucket", &t.edits.bucket_id)}
+                {named("Envelope", &t.edits.envelope_id)}
                 <Choose
                     label="From the source"
                     none=None
-                    current=bucket.get_untracked()
-                    options=choices.buckets.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
-                    on_change=move |v| bucket.set(v)
+                    current=envelope.get_untracked()
+                    options=choices.envelopes.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
+                    on_change=move |v| envelope.set(v)
                 />
             </label>
             <label>{named("Note", &t.edits.note)} <input bind:value=note /></label>

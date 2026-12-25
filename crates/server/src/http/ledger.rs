@@ -1,4 +1,4 @@
-//! Accounts, imports, transactions, and the merchants, categories and buckets they belong to.
+//! Accounts, imports, transactions, and the merchants, categories and envelopes they belong to.
 
 use super::{AppState, Failed, Sess};
 use crate::store::StoreError;

@@ -53,7 +53,7 @@ last two weren't requested. They are there because they change what reports coun
 
 ## On a phone
 
-A transaction's card has its name and amount first, then the note, then category, bucket and account.
+A transaction's card has its name and amount first, then the note, then category, envelope and account.
 Empty fields are left out.
 
 ## The edit form

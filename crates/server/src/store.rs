@@ -47,6 +47,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         13,
         include_str!("../../../migrations/0013_webhook_requests.sql"),
     ),
+    (14, include_str!("../../../migrations/0014_envelopes.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

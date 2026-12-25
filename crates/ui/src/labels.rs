@@ -1,4 +1,4 @@
-//! `/merchants`, `/categories` and `/buckets`: each with its transactions' total, and renaming.
+//! `/merchants`, `/categories` and `/envelopes`: each with its transactions' total, and renaming.
 
 use crate::logo::MerchantLogo;
 use crate::{Amount, Nav, api, count};
@@ -10,7 +10,7 @@ fn names(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         LabelKind::Merchants => ("Merchants", "/api/labels/merchants", "merchant"),
         LabelKind::Categories => ("Categories", "/api/labels/categories", "category"),
-        LabelKind::Buckets => ("Buckets", "/api/labels/buckets", "bucket"),
+        LabelKind::Envelopes => ("Envelopes", "/api/labels/envelopes", "envelope"),
     }
 }
 

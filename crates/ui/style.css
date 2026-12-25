@@ -465,16 +465,16 @@ td.name > div {
 }
 .name small { font-weight: 400; }
 .name a { align-self: start; }
-.row .category, .row .bucket, .row .account {
+.row .category, .row .envelope, .row .account {
   color: var(--muted);
   font-size: 14px;
 }
-.category > :not(dialog), .bucket > *, .account {
+.category > :not(dialog), .envelope > *, .account {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.category > :not(dialog), .bucket > * {
+.category > :not(dialog), .envelope > * {
   display: inline-block;
   max-width: 100%;
   vertical-align: middle;
@@ -1094,7 +1094,7 @@ td.name > div {
     order: 2;
     flex: 1 0 100%;
   }
-  .ledger .row .category, .ledger .row .bucket, .ledger .row .account { order: 3; }
+  .ledger .row .category, .ledger .row .envelope, .ledger .row .account { order: 3; }
   /* An empty one would take up a line: the edit form can add it. */
   .ledger .row td:empty, .ledger .row .note:has(.add) { display: none; }
 

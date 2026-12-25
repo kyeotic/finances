@@ -110,7 +110,7 @@ pub fn read(file: &[u8]) -> Result<(Delivery<'static>, usize)> {
                 key: format!("{folder} › {name}"),
                 folder_and_name: Some((folder.into(), name)),
             }),
-            bucket: named(get("Bucket")),
+            envelope: named(get("Bucket")),
             logo_url: None,
             payload: serde_json::Value::from(payload).to_string(),
         });

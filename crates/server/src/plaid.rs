@@ -231,7 +231,7 @@ fn report(payload: &Value) -> Result<NewReport> {
             key: c.detailed,
             folder_and_name: None,
         }),
-        bucket: None,
+        envelope: None,
         logo_url: t.logo_url,
         payload: payload.to_string(),
     })

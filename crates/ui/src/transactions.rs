@@ -7,7 +7,9 @@ use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
 
-const FILTERS: [&str; 6] = ["merchant", "category", "bucket", "account", "transfer", "q"];
+const FILTERS: [&str; 6] = [
+    "merchant", "category", "envelope", "account", "transfer", "q",
+];
 
 #[component]
 pub fn TransactionsPage() -> impl IntoView {
@@ -117,11 +119,11 @@ pub fn TransactionsPage() -> impl IntoView {
                             on_change=move |v| go.run(("category", v))
                         />
                         <Choose
-                            label="All buckets"
-                            none=Some("No bucket")
-                            current=filter("bucket")
-                            options=k.buckets.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
-                            on_change=move |v| go.run(("bucket", v))
+                            label="All envelopes"
+                            none=Some("No envelope")
+                            current=filter("envelope")
+                            options=k.envelopes.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
+                            on_change=move |v| go.run(("envelope", v))
                         />
                         <Choose
                             label="With transfers"

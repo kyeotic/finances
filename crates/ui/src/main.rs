@@ -30,7 +30,7 @@ fn App() -> impl IntoView {
                 <Route path=path!("/reports") view=reports::ReportsPage />
                 <Route path=path!("/merchants") view=|| view! { <labels::Labels kind=LabelKind::Merchants /> } />
                 <Route path=path!("/categories") view=|| view! { <labels::Labels kind=LabelKind::Categories /> } />
-                <Route path=path!("/buckets") view=|| view! { <labels::Labels kind=LabelKind::Buckets /> } />
+                <Route path=path!("/envelopes") view=|| view! { <labels::Labels kind=LabelKind::Envelopes /> } />
             </Routes>
         </Router>
     }
@@ -69,7 +69,7 @@ fn Links() -> impl IntoView {
         <nav>
             <A href="/transactions">"Transactions"</A>
             <A href="/reports">"Reports"</A>
-            <A href="/buckets">"Buckets"</A>
+            <A href="/envelopes">"Envelopes"</A>
             <A href="/categories">"Categories"</A>
             <A href="/merchants">"Merchants"</A>
             <A href="/accounts">"Accounts"</A>

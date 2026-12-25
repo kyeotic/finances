@@ -26,7 +26,7 @@ pub struct SourceAccount {
     pub mask: Option<String>,
 }
 
-/// A source's name for a merchant or bucket.
+/// A source's name for a merchant or envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Named {
     pub key: String,
@@ -64,7 +64,7 @@ pub struct NewReport {
     pub note: Option<String>,
     pub merchant: Option<Named>,
     pub category: Option<NamedCategory>,
-    pub bucket: Option<Named>,
+    pub envelope: Option<Named>,
     /// The merchant's.
     pub logo_url: Option<String>,
     pub payload: String,
@@ -88,7 +88,7 @@ pub struct Delivery<'a> {
 pub struct Filter {
     pub merchant: Option<String>,
     pub category: Option<String>,
-    pub bucket: Option<String>,
+    pub envelope: Option<String>,
     pub account: Option<String>,
     pub transfer: Option<String>,
     pub q: Option<String>,
@@ -132,7 +132,7 @@ fn table(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         LabelKind::Merchants => ("merchants", "merchant", "merchant_id"),
         LabelKind::Categories => ("categories", "category", "category_id"),
-        LabelKind::Buckets => ("buckets", "bucket", "bucket_id"),
+        LabelKind::Envelopes => ("envelopes", "envelope", "envelope_id"),
     }
 }
 
@@ -166,7 +166,7 @@ const LEDGER: &str = concat!(
      LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
      LEFT JOIN categories c ON c.id = ",
     category!(),
-    " LEFT JOIN buckets b ON b.id = COALESCE(t.user_bucket_id, t.bucket_id) \
+    " LEFT JOIN envelopes b ON b.id = COALESCE(t.user_envelope_id, t.envelope_id) \
      WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2"
 );
 
@@ -224,7 +224,7 @@ fn columns() -> String {
          CASE WHEN c.id IS NULL THEN (SELECT r.category_key FROM transaction_reports r \
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
              ORDER BY r.id DESC LIMIT 1) END, \
-         t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_bucket_id, \
+         t.user_description, t.user_note, t.user_merchant_id, t.user_category_id, t.user_envelope_id, \
          t.time, {}, t.exempt, \
          {TRANSFER}, t.user_transfer, (SELECT a.name FROM transactions o JOIN accounts a ON a.id = o.account_id \
              WHERE o.id = t.transfer_with AND {TRANSFER})",
@@ -254,14 +254,14 @@ fn transaction(r: &Row) -> Res<Transaction> {
         logo: merchant.as_ref().and_then(|m| logo(&m.id, since)),
         merchant,
         category: label(r, 9)?,
-        bucket: label(r, 11)?,
+        envelope: label(r, 11)?,
         plaid_category: r.opt_str(13)?,
         edits: Edits {
             description: r.opt_str(14)?,
             note: r.opt_str(15)?,
             merchant_id: r.opt_str(16)?,
             category_id: r.opt_str(17)?,
-            bucket_id: r.opt_str(18)?,
+            envelope_id: r.opt_str(18)?,
             exempt: r.bool(21)?,
             transfer: r.opt_i64(23)?.map(|v| v != 0),
         },
@@ -317,10 +317,10 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
                 {report} ORDER BY r.source = 'plaid' DESC, r.id DESC LIMIT 1), \
              (description, note) = (SELECT r.description, r.note \
                 {report} ORDER BY r.source = 'beacon' DESC, r.id DESC LIMIT 1), \
-             merchant_id = {merchant}, category_id = {}, bucket_id = {} \
+             merchant_id = {merchant}, category_id = {}, envelope_id = {} \
              WHERE user_id = ?1 AND live = 1",
             label("category"),
-            label("bucket"),
+            label("envelope"),
         ),
     ]
     .into_iter()
@@ -361,7 +361,7 @@ fn learn(user_id: &str) -> Vec<Stmt> {
     stmts
 }
 
-/// Make sure a source's name for a merchant or bucket means one of ours: the one it already means,
+/// Make sure a source's name for a merchant or envelope means one of ours: the one it already means,
 /// else the one with the same name, else a new one.
 fn name_label(user_id: &str, source: &str, kind: LabelKind, label: &Named) -> [Stmt; 2] {
     let (table, alias, _) = table(kind);
@@ -642,8 +642,8 @@ impl Database {
                     .collect::<HashSet<_>>(),
             ),
             (
-                LabelKind::Buckets,
-                reports.iter().filter_map(|r| r.bucket.as_ref()).collect(),
+                LabelKind::Envelopes,
+                reports.iter().filter_map(|r| r.envelope.as_ref()).collect(),
             ),
         ] {
             for label in labels {
@@ -841,7 +841,7 @@ impl Database {
         Ok(())
     }
 
-    // ---- merchants, categories and buckets --------------------------------------------------
+    // ---- merchants, categories and envelopes --------------------------------------------------
 
     pub async fn labels(&self, user_id: &str, kind: LabelKind, sandbox: bool) -> Res<Vec<Label>> {
         let (table, _, column) = table(kind);
@@ -1097,7 +1097,7 @@ impl Database {
         for (column, value) in [
             ("m.id", &filter.merchant),
             ("c.id", &filter.category),
-            ("b.id", &filter.bucket),
+            ("b.id", &filter.envelope),
             ("acc.id", &filter.account),
         ] {
             match value.as_deref() {
@@ -1234,13 +1234,13 @@ impl Database {
             edits.note.as_ref(),
             edits.merchant_id.as_ref(),
             edits.category_id.as_ref(),
-            edits.bucket_id.as_ref(),
+            edits.envelope_id.as_ref(),
             edits.exempt,
             edits.transfer,
             id,
             user_id
         ];
-        for label in [&edits.merchant_id, &edits.category_id, &edits.bucket_id] {
+        for label in [&edits.merchant_id, &edits.category_id, &edits.envelope_id] {
             p.extend(params![label.as_ref(), label.as_ref(), user_id]);
         }
         let changed = self
@@ -1263,10 +1263,10 @@ impl Database {
                 Stmt::new(
                 format!(
                     "UPDATE transactions SET user_description = ?, user_note = ?, user_merchant_id = ?, \
-                     user_category_id = ?, user_bucket_id = ?, exempt = ?, user_transfer = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
+                     user_category_id = ?, user_envelope_id = ?, exempt = ?, user_transfer = ? WHERE id = ? AND user_id = ? AND {} AND {} AND {}",
                     mine("merchants"),
                     mine("categories"),
-                    mine("buckets")
+                    mine("envelopes")
                 ),
                 p,
             )])
@@ -1488,10 +1488,10 @@ impl Database {
         }
         let mut stmts = vec![
             Stmt::new(
-                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_bucket_id, exempt, user_transfer) = \
+                "UPDATE transactions SET (user_description, user_note, user_merchant_id, user_category_id, user_envelope_id, exempt, user_transfer) = \
                  (SELECT COALESCE(transactions.user_description, b.user_description), COALESCE(transactions.user_note, b.user_note), \
                    COALESCE(transactions.user_merchant_id, b.user_merchant_id), COALESCE(transactions.user_category_id, b.user_category_id), \
-                   COALESCE(transactions.user_bucket_id, b.user_bucket_id), MAX(transactions.exempt, b.exempt), \
+                   COALESCE(transactions.user_envelope_id, b.user_envelope_id), MAX(transactions.exempt, b.exempt), \
                    COALESCE(transactions.user_transfer, b.user_transfer) FROM transactions b WHERE b.id = ? AND b.user_id = ?) \
                  WHERE id = ? AND user_id = ?",
                 params![b, user_id, a, user_id],
@@ -1567,13 +1567,13 @@ fn save_report(
     Stmt::new(
         "INSERT INTO transaction_reports (id, user_id, transaction_id, account_source_id, source, external_id, \
            date, posted_date, amount_cents, pending, raw_description, description, note, \
-           merchant_key, category_key, bucket_key, payload, time, logo_url) \
+           merchant_key, category_key, envelope_key, payload, time, logo_url) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (account_source_id, external_id) DO UPDATE SET \
            date = excluded.date, posted_date = excluded.posted_date, amount_cents = excluded.amount_cents, \
            pending = excluded.pending, raw_description = excluded.raw_description, description = excluded.description, \
            note = excluded.note, merchant_key = excluded.merchant_key, category_key = excluded.category_key, \
-           bucket_key = excluded.bucket_key, payload = excluded.payload, time = excluded.time, \
+           envelope_key = excluded.envelope_key, payload = excluded.payload, time = excluded.time, \
            logo_url = COALESCE(excluded.logo_url, logo_url), removed_at = NULL \
          WHERE payload <> excluded.payload OR removed_at IS NOT NULL",
         params![
@@ -1592,7 +1592,7 @@ fn save_report(
             r.note.as_ref(),
             r.merchant.as_ref().map(|m| &m.key),
             r.category.as_ref().map(|c| &c.key),
-            r.bucket.as_ref().map(|b| &b.key),
+            r.envelope.as_ref().map(|b| &b.key),
             &r.payload,
             r.time.as_ref(),
             r.logo_url.as_ref()
@@ -1623,13 +1623,13 @@ pub(super) mod tests {
             note: None,
             merchant: None,
             category: None,
-            bucket: None,
+            envelope: None,
             logo_url: None,
             payload: serde_json::json!([external_id, date, amount_cents]).to_string(),
         }
     }
 
-    fn beacon(r: NewReport, merchant: &str, category: &str, bucket: &str) -> NewReport {
+    fn beacon(r: NewReport, merchant: &str, category: &str, envelope: &str) -> NewReport {
         let named = |name: &str| Named {
             key: name.into(),
             name: name.into(),
@@ -1641,8 +1641,8 @@ pub(super) mod tests {
                 key: format!("Food › {category}"),
                 folder_and_name: Some(("Food".into(), category.into())),
             }),
-            bucket: Some(named(bucket)),
-            payload: format!("{} {merchant} {category} {bucket}", r.payload),
+            envelope: Some(named(envelope)),
+            payload: format!("{} {merchant} {category} {envelope}", r.payload),
             ..r
         }
     }
@@ -1724,7 +1724,7 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!((done.added, done.updated), (0, 0), "nothing new");
 
-        // The user renames a category, and moves the transaction to a bucket Beacon doesn't have.
+        // The user renames a category, and moves the transaction to an envelope Beacon doesn't have.
         let coffee = db
             .labels(&user, LabelKind::Categories, false)
             .await
@@ -1742,17 +1742,17 @@ pub(super) mod tests {
             folder: None,
         };
         let mine = db
-            .create_label(&user, LabelKind::Buckets, &mine)
+            .create_label(&user, LabelKind::Envelopes, &mine)
             .await
             .unwrap();
         let id = all(&db, &user).await[0].id.clone();
         let edits = Edits {
-            bucket_id: Some(mine.id.clone()),
+            envelope_id: Some(mine.id.clone()),
             ..Default::default()
         };
         db.edit_transaction(&user, &id, &edits).await.unwrap();
 
-        // In Beacon, the merchant and the bucket change.
+        // In Beacon, the merchant and the envelope change.
         let changed = beacon(row(), "Cafe Twelve", "Coffee", "Food");
         let done = db
             .take_in(&user, delivery(BEACON, vec![changed]))
@@ -1762,7 +1762,7 @@ pub(super) mod tests {
         let t = &all(&db, &user).await[0];
         assert_eq!(t.description, "Cafe Twelve", "Beacon's change");
         assert_eq!(name(&t.category), Some("Coffee shops"), "still renamed");
-        assert_eq!(name(&t.bucket), Some("Mine"), "the user's edit wins");
+        assert_eq!(name(&t.envelope), Some("Mine"), "the user's edit wins");
         let categories = db
             .labels(&user, LabelKind::Categories, false)
             .await
@@ -1772,7 +1772,7 @@ pub(super) mod tests {
             .edit_transaction(&user, &id, &Edits::default())
             .await
             .unwrap();
-        assert_eq!(name(&t.bucket), Some("Food"), "without it, Beacon's");
+        assert_eq!(name(&t.envelope), Some("Food"), "without it, Beacon's");
     }
 
     #[tokio::test]
@@ -1819,11 +1819,11 @@ pub(super) mod tests {
         assert_eq!(new.date, "2026-03-20");
         assert_eq!(name(&new.merchant), Some("Cafe"), "Beacon's name for it");
         assert_eq!(name(&new.category), Some("Coffee"));
-        assert_eq!(new.bucket, None, "Plaid has no buckets");
+        assert_eq!(new.envelope, None, "Plaid has no envelopes");
         assert_eq!(list[0].plaid_category.as_deref(), Some("PLAID_OTHER"));
         for t in &list[2..] {
             assert_eq!(t.date, "2026-03-02", "not when Plaid says it posted");
-            assert_eq!(name(&t.bucket), Some("Fun"), "Beacon's bucket");
+            assert_eq!(name(&t.envelope), Some("Fun"), "Beacon's envelope");
         }
 
         let merchant = new.merchant.clone().unwrap().id;
@@ -2627,14 +2627,14 @@ pub(super) mod tests {
         db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
         let t = all(&db, &user).await.remove(0);
-        let bucket = t.bucket.clone().unwrap().id;
+        let envelope = t.envelope.clone().unwrap().id;
 
         assert!(all(&db, &other).await.is_empty());
         assert!(db.accounts(&other, true).await.unwrap().is_empty());
         for kind in [
             LabelKind::Merchants,
             LabelKind::Categories,
-            LabelKind::Buckets,
+            LabelKind::Envelopes,
         ] {
             assert!(db.labels(&other, kind, true).await.unwrap().is_empty());
         }
@@ -2656,11 +2656,11 @@ pub(super) mod tests {
             folder: None,
         };
         let renamed = db
-            .rename_label(&other, LabelKind::Buckets, &bucket, &label)
+            .rename_label(&other, LabelKind::Envelopes, &envelope, &label)
             .await;
         assert!(renamed.is_err());
 
-        // Nor can they put their transactions in someone else's bucket or account.
+        // Nor can they put their transactions in someone else's envelope or account.
         let row = plaid(report("1", "2026-03-02", -450, "CAFE 12"), "cafe", "COFFEE");
         db.take_in(&other, delivery(BEACON, vec![])).await.unwrap();
         let waiting = db.unassigned_accounts(&other, false).await.unwrap();
@@ -2681,7 +2681,7 @@ pub(super) mod tests {
             .unwrap();
         let mine = all(&db, &other).await.remove(0);
         let edits = Edits {
-            bucket_id: Some(bucket),
+            envelope_id: Some(envelope),
             ..Default::default()
         };
         assert!(db.edit_transaction(&other, &mine.id, &edits).await.is_err());

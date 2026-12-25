@@ -1,4 +1,4 @@
-//! Accounts, transactions, and the merchants, categories and buckets they belong to.
+//! Accounts, transactions, and the merchants, categories and envelopes they belong to.
 
 use serde::{Deserialize, Serialize};
 
@@ -94,10 +94,10 @@ pub struct ImportedLogos {
 pub enum LabelKind {
     Merchants,
     Categories,
-    Buckets,
+    Envelopes,
 }
 
-/// A merchant, category or bucket. `GET /api/labels/{kind}` lists them.
+/// A merchant, category or envelope. `GET /api/labels/{kind}` lists them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Label {
     pub id: String,
@@ -122,7 +122,7 @@ pub struct LabelName {
     pub folder: Option<String>,
 }
 
-/// A reference to a merchant, category or bucket.
+/// A reference to a merchant, category or envelope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabelRef {
     pub id: String,
@@ -138,7 +138,7 @@ pub struct Edits {
     pub merchant_id: Option<String>,
     /// For this transaction alone. It wins over a [`MerchantDefault`], too.
     pub category_id: Option<String>,
-    pub bucket_id: Option<String>,
+    pub envelope_id: Option<String>,
     /// Exempt from analysis: reports leave the transaction out. No source has a say in it.
     pub exempt: bool,
     /// Whether it's an internal transfer, instead of what we worked out.
@@ -205,7 +205,7 @@ pub struct Transaction {
     pub category: Option<LabelRef>,
     /// Plaid's category, when we have none of our own for it.
     pub plaid_category: Option<String>,
-    pub bucket: Option<LabelRef>,
+    pub envelope: Option<LabelRef>,
     /// An internal transfer: money moved between the user's own accounts, neither spending nor income.
     pub transfer: bool,
     /// The account on its other side, if that side was found.
@@ -214,8 +214,8 @@ pub struct Transaction {
 }
 
 /// `GET /api/transactions`, newest first, or with the largest amounts first if `sort` is `amount`. The
-/// query's `merchant`, `category`, `bucket` and `account` take an id, or several with commas in
-/// between (`none` for transactions without a merchant, category or bucket), `transfer` takes `none`
+/// query's `merchant`, `category`, `envelope` and `account` take an id, or several with commas in
+/// between (`none` for transactions without a merchant, category or envelope), `transfer` takes `none`
 /// or `only`, `q` searches, and `offset` pages. For the transactions behind a [`Flow`], `counted=true`
 /// leaves out what reports leave out, `period` is the report's, and `flow` takes `in` or `out`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

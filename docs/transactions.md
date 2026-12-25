@@ -9,7 +9,7 @@ Beacon Budget are the sources so far, and both may report the same purchase.
 | `account_sources` | an account as one source knows it, and which of ours it is |
 | `transactions` | a real transaction, with the user's edits in the `user_*` columns |
 | `transaction_reports` | what one source said about a transaction, with everything it sent in `payload` |
-| `merchants`, `categories`, `buckets` | the user's own, whichever source they first came from |
+| `merchants`, `categories`, `envelopes` | the user's own, whichever source they first came from |
 | `aliases` | which of those a source's own name means |
 | `merchant_defaults` | the category of a merchant's transactions from a day on |
 | `not_duplicates` | look-alikes the user said are two transactions |
@@ -198,13 +198,14 @@ recognizes its transactions.
 
 `take_in` in `crates/server/src/store/ledger.rs` stores what a source delivers. Then it works out each
 transaction again from its reports: Plaid decides the amount and whether it's pending, and Beacon
-decides the description, note, merchant, category and bucket. The [earliest date](#days-and-times)
-counts, whoever gave it. An edit in KyFy is stored apart from both and wins.
+decides the description, note, merchant, category and envelope, which Beacon calls a bucket. The
+[earliest date](#days-and-times) counts, whoever gave it. An edit in KyFy is stored apart from both and
+wins.
 
-A source's name for a merchant, category or bucket is looked up in `aliases`. Renaming one in KyFy
+A source's name for a merchant, category or envelope is looked up in `aliases`. Renaming one in KyFy
 changes only our name, so the next import still finds it.
 
-Plaid has its own merchants and categories, and no buckets. From the transactions that Beacon reported
+Plaid has its own merchants and categories, and no envelopes. From the transactions that Beacon reported
 too, KyFy learns which merchant and category Plaid's names mean, if more than half agree. Until then
 the Plaid merchant keeps its own name and the page shows Plaid's category.
 
