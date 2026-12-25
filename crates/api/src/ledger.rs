@@ -111,6 +111,8 @@ pub struct Label {
     pub total_cents: i64,
     /// When the user last put a transaction in this category, in UTC. `None` for the other kinds.
     pub last_set_at: Option<String>,
+    /// An envelope the user has put away.
+    pub archived: bool,
 }
 
 /// `POST /api/labels/{kind}` makes one, or finds the one with this name; `PUT

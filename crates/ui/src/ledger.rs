@@ -911,10 +911,14 @@ fn Edit(
             <label>
                 {named("Envelope", &t.edits.envelope_id)}
                 <Choose
-                    label="From the source"
+                    label="Default"
                     none=None
                     current=envelope.get_untracked()
-                    options=choices.envelopes.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
+                    options=choices
+                        .envelopes
+                        .iter()
+                        .filter(|l| !l.archived || l.id == envelope.get_untracked())
+                        .map(|l| (l.id.clone(), l.name.clone())).collect()
                     on_change=move |v| envelope.set(v)
                 />
             </label>

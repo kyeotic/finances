@@ -431,6 +431,72 @@ td.name > .logo {
   stroke-linejoin: round;
 }
 
+/* ---- envelopes ---- */
+
+.envelopes td { height: 49px; }
+.envelopes .name { width: 24%; }
+.envelopes .holds, .envelopes .how { color: var(--muted); }
+.envelopes .how small { display: block; white-space: nowrap; }
+.envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
+.envelopes .editing .edit + .move { margin-top: 18px; }
+.archived { margin-top: 28px; }
+.archived summary {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+.incomes { margin-bottom: 24px; }
+.incomes > ul {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  list-style: none;
+}
+.incomes > ul > li { padding: 12px 14px 12px 18px; }
+.incomes > ul > li + li { border-top: 1px solid var(--line); }
+.incomes .what, .incomes .when { flex: 1 1 220px; }
+.incomes :is(.what, .when) > * { display: block; }
+.incomes .edit { margin-top: 14px; }
+.incomes > .edit {
+  padding: 16px 18px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.move { margin-top: 14px; }
+.move input { width: 110px; }
+.move small { flex: 1 1 260px; }
+.edit div.wide > span {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.edit .wide .bar select { width: auto; }
+.edit .wide > small { display: block; margin-top: 6px; }
+.history {
+  display: grid;
+  gap: 4px;
+  max-width: 620px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.edit .history { margin-top: 0; }
+.history li {
+  display: grid;
+  grid-template-columns: 100px 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+.history button { height: 28px; margin-left: 4px; padding: 0 8px; }
+.history .off { color: var(--muted); }
+
 /* ---- transactions ---- */
 
 .ledger { table-layout: fixed; }
@@ -1000,8 +1066,8 @@ td.name > div {
 .webhooks .edit label { display: grid; }
 .webhooks .edit select { margin-left: 0; }
 .edit > .wide { grid-column: 1 / -1; }
-.wide .bar { flex-wrap: nowrap; }
-.wide .bar button { flex: none; }
+.webhooks .wide .bar { flex-wrap: nowrap; }
+.webhooks .wide .bar button { flex: none; }
 .edit > p { margin: 0; }
 .edit .delete { margin-left: auto; }
 .requests { grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -1166,6 +1232,16 @@ td.name > div {
     font-size: 14px;
   }
   .labels .uses::after { content: " transactions"; }
+  .envelopes .number { order: 0; }
+  .envelopes .holds, .envelopes .how {
+    order: 2;
+    flex: 1 1 100%;
+    font-size: 14px;
+  }
+  .envelopes .how small { display: inline-block; margin-left: 8px; }
+  .labels .holds:empty, .labels .how:empty { display: none; }
+  .envelopes tr.editing { display: block; }
+  .history li { grid-template-columns: 90px 1fr auto; }
   .labels .tools {
     order: 2;
     margin-left: auto;

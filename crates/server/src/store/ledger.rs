@@ -110,7 +110,7 @@ pub fn day(date: &str) -> Option<i64> {
         .map(|d| d.to_julian_day().into())
 }
 
-fn need_day(date: &str) -> Res<i64> {
+pub(super) fn need_day(date: &str) -> Res<i64> {
     day(date).ok_or_else(|| StoreError::Invalid(format!("{date:?} isn't a date")))
 }
 
@@ -123,7 +123,7 @@ fn texts(raw_description: &str, name: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-fn id() -> String {
+pub(super) fn id() -> String {
     ulid::Ulid::new().to_string()
 }
 
@@ -156,7 +156,32 @@ macro_rules! category {
         )
     };
 }
-const CATEGORY: &str = category!();
+pub(super) const CATEGORY: &str = category!();
+
+/// Whether a transaction `t` is an internal transfer. The user's word wins.
+macro_rules! transfer {
+    () => {
+        "COALESCE(t.user_transfer, t.transfer)"
+    };
+}
+pub(super) const TRANSFER: &str = transfer!();
+
+/// The envelope of a transaction `t`: the user's choice for it alone, else its category's on its day,
+/// else Beacon's bucket. A category has no say in transfers: a card's purchases count, so its bill
+/// doesn't.
+macro_rules! envelope {
+    () => {
+        concat!(
+            "COALESCE(t.user_envelope_id, CASE WHEN NOT ",
+            transfer!(),
+            " THEN (SELECT ce.envelope_id FROM category_envelopes ce \
+               WHERE ce.category_id = ",
+            category!(),
+            " AND ce.since <= t.date ORDER BY ce.since DESC LIMIT 1) END, t.envelope_id)"
+        )
+    };
+}
+pub(super) const ENVELOPE: &str = envelope!();
 
 /// Transactions with the user's edits applied. Its parameters, `?1` and `?2`, are the user and
 /// whether sandbox accounts show.
@@ -166,12 +191,10 @@ const LEDGER: &str = concat!(
      LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
      LEFT JOIN categories c ON c.id = ",
     category!(),
-    " LEFT JOIN envelopes b ON b.id = COALESCE(t.user_envelope_id, t.envelope_id) \
-     WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2"
+    " LEFT JOIN envelopes e ON e.id = ",
+    envelope!(),
+    " WHERE t.user_id = ?1 AND t.live = 1 AND acc.sandbox <= ?2"
 );
-
-/// Whether a transaction of [`LEDGER`] is an internal transfer. The user's word wins.
-const TRANSFER: &str = "COALESCE(t.user_transfer, t.transfer)";
 
 /// Whether a transaction of [`LEDGER`] counts in reports.
 fn counted() -> String {
@@ -220,7 +243,7 @@ fn columns() -> String {
     format!(
         "t.id, t.date, t.amount_cents, t.pending, \
          COALESCE(t.user_description, m.name, t.description), {NOTE}, acc.name, \
-         m.id, m.name, c.id, c.name, b.id, b.name, \
+         m.id, m.name, c.id, c.name, e.id, e.name, \
          CASE WHEN c.id IS NULL THEN (SELECT r.category_key FROM transaction_reports r \
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
              ORDER BY r.id DESC LIMIT 1) END, \
@@ -233,7 +256,7 @@ fn columns() -> String {
 }
 
 /// The label whose id is in column `i` and its name in the next, if there is one.
-fn label(r: &Row, i: usize) -> Res<Option<LabelRef>> {
+pub(super) fn label(r: &Row, i: usize) -> Res<Option<LabelRef>> {
     Ok(match (r.opt_str(i)?, r.opt_str(i + 1)?) {
         (Some(id), Some(name)) => Some(LabelRef { id, name }),
         _ => None,
@@ -289,26 +312,38 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
     // When most of a merchant's transactions turn out to be another one's, because Beacon renamed it
     // or taught us what Plaid's is called, what the user chose for it goes along: its rows in `table`,
     // with these `columns`. One that has its own keeps them.
+    let moved = |table: &str| {
+        format!(
+            "SELECT merchant_id AS was, now, n FROM ( \
+               SELECT merchant_id, {merchant} AS now, COUNT(*) AS n, \
+                 SUM(COUNT(*)) OVER (PARTITION BY merchant_id) AS total \
+               FROM transactions WHERE user_id = ?1 AND live = 1 \
+                 AND merchant_id IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
+               GROUP BY 1, 2) \
+             WHERE now <> merchant_id AND n * 2 > total"
+        )
+    };
     let follow = |table: &str, columns: &str| {
         format!(
             "INSERT INTO {table} (user_id, merchant_id, {columns}) \
              SELECT user_id, moved.now, {columns} FROM {table} d JOIN ( \
-               SELECT was, now, MAX(n) FROM ( \
-                 SELECT merchant_id AS was, {merchant} AS now, COUNT(*) AS n, \
-                   SUM(COUNT(*)) OVER (PARTITION BY merchant_id) AS total \
-                 FROM transactions WHERE user_id = ?1 AND live = 1 \
-                   AND merchant_id IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
-                 GROUP BY 1, 2) \
-               WHERE now <> was AND n * 2 > total \
-                 AND now NOT IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
+               SELECT was, now, MAX(n) FROM ({}) \
+               WHERE now NOT IN (SELECT merchant_id FROM {table} WHERE user_id = ?1) \
                GROUP BY now) moved ON moved.was = d.merchant_id \
-             WHERE d.user_id = ?1"
+             WHERE d.user_id = ?1",
+            moved(table)
         )
     };
     [
         format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?1"),
         follow("merchant_defaults", "since, category_id"),
         follow("merchant_logos", "image, saved_at"),
+        // So that its deposits still fund the envelopes.
+        format!(
+            "UPDATE funding_schedules SET merchant_id = moved.now FROM ({}) moved \
+             WHERE user_id = ?1 AND merchant_id = moved.was",
+            moved("funding_schedules")
+        ),
         format!(
             "UPDATE transactions SET \
              (date, time) = (SELECT r.date, r.time FROM transaction_reports r WHERE r.transaction_id = transactions.id \
@@ -567,6 +602,7 @@ impl Database {
         let changed = self.exec(stmts).await?;
         self.find_transfers(user_id).await?;
         self.match_purchases(user_id).await?;
+        self.fund(user_id).await?;
         done.updated += seen_at.into_iter().filter(|i| changed[*i] > 0).count();
         Ok(done)
     }
@@ -850,10 +886,15 @@ impl Database {
         } else {
             ("NULL", "NULL")
         };
-        let label = if kind == LabelKind::Categories {
-            CATEGORY.into()
+        let label = match kind {
+            LabelKind::Merchants => format!("COALESCE(t.user_{column}, t.{column})"),
+            LabelKind::Categories => CATEGORY.into(),
+            LabelKind::Envelopes => ENVELOPE.into(),
+        };
+        let archived = if kind == LabelKind::Envelopes {
+            "l.archived"
         } else {
-            format!("COALESCE(t.user_{column}, t.{column})")
+            "0"
         };
         let since = if kind == LabelKind::Merchants {
             logo_since("l.id")
@@ -863,7 +904,7 @@ impl Database {
         self.db
             .query(Stmt::new(
                 format!(
-                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {since}, {last_set_at} FROM {table} l \
+                    "SELECT l.id, l.name, {folder}, COALESCE(s.n, 0), COALESCE(s.total, 0), {since}, {last_set_at}, {archived} FROM {table} l \
                      LEFT JOIN (SELECT {label} AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
                        WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
@@ -883,6 +924,7 @@ impl Database {
                     transactions: r.u64(3)?,
                     total_cents: r.i64(4)?,
                     last_set_at: r.opt_str(6)?,
+                    archived: r.bool(7)?,
                 })
             })
             .collect()
@@ -1097,7 +1139,7 @@ impl Database {
         for (column, value) in [
             ("m.id", &filter.merchant),
             ("c.id", &filter.category),
-            ("b.id", &filter.envelope),
+            ("e.id", &filter.envelope),
             ("acc.id", &filter.account),
         ] {
             match value.as_deref() {
@@ -1277,6 +1319,7 @@ impl Database {
         if edits.transfer != was.transfer {
             self.find_transfers(user_id).await?;
         }
+        self.fund(user_id).await?;
         self.transaction(user_id, id).await
     }
 
@@ -1437,7 +1480,8 @@ impl Database {
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
         self.find_transfers(user_id).await?;
-        self.match_purchases(user_id).await
+        self.match_purchases(user_id).await?;
+        self.fund(user_id).await
     }
 
     // ---- possible duplicates ----------------------------------------------------------------
@@ -1505,6 +1549,14 @@ impl Database {
                 params![a, b, user_id],
             ),
             Stmt::new(
+                "UPDATE fundings SET transaction_id = ? WHERE transaction_id = ? AND user_id = ?",
+                params![a, b, user_id],
+            ),
+            Stmt::new(
+                "UPDATE OR IGNORE funding_deposits SET transaction_id = ? WHERE transaction_id = ? AND user_id = ?",
+                params![a, b, user_id],
+            ),
+            Stmt::new(
                 "DELETE FROM transactions WHERE id = ? AND user_id = ?",
                 params![b, user_id],
             ),
@@ -1513,7 +1565,8 @@ impl Database {
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
         self.find_transfers(user_id).await?;
-        self.match_purchases(user_id).await
+        self.match_purchases(user_id).await?;
+        self.fund(user_id).await
     }
 
     /// `a` and `b` are two transactions: don't ask again.
@@ -1629,7 +1682,7 @@ pub(super) mod tests {
         }
     }
 
-    fn beacon(r: NewReport, merchant: &str, category: &str, envelope: &str) -> NewReport {
+    pub fn beacon(r: NewReport, merchant: &str, category: &str, envelope: &str) -> NewReport {
         let named = |name: &str| Named {
             key: name.into(),
             name: name.into(),
@@ -1704,7 +1757,7 @@ pub(super) mod tests {
             .transactions
     }
 
-    fn name(l: &Option<LabelRef>) -> Option<&str> {
+    pub fn name(l: &Option<LabelRef>) -> Option<&str> {
         l.as_ref().map(|l| l.name.as_str())
     }
 

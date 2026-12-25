@@ -1,0 +1,41 @@
+# Design: envelopes
+
+Part of KyFy's [design](../design.md). How they work is in [`docs/envelopes.md`](../envelopes.md).
+
+kyeotic asked for Beacon's buckets to be called envelopes and to be more than read-only: he wants to edit
+them, assign categories to them and set funding rules. They still match Beacon's buckets.
+
+## Funding
+
+What he doesn't like about Beacon is that it funds on set days, whether the paycheck came or not. He asked for:
+
+- a funding schedule as an object of its own, with an expected frequency such as once a month, twice a
+  month or every two weeks
+- a paycheck associated with it, whose arrival triggers the funding, early or late
+
+On the first version, he asked for two changes:
+
+- It's called income and not a paycheck, because there can be several sources.
+- What it does is explained in the form that adds one, and not on the page all the time.
+
+Chosen while building it:
+
+- A schedule is at the top of the page, because nothing is funded without one.
+- One chooses the income by who pays it, and it gets that name until one gives it another. Below that, the
+  payer's latest deposits say which of them would have filled the envelopes. A payer may make small deposits
+  too, so a smallest amount is filled in: half of the payer's usual deposit.
+- "Next expected around" is all that the page says about the calendar, because nothing happens on that day.
+- Each income says what its next deposit adds. There is no sum of these, as they come on different days.
+- There are two kinds of rules, a fixed amount and ready by a date. Beacon's third, Flexible Catch-Up, is
+  left out. He was asked whether he uses it, and didn't say.
+
+## Balances
+
+- An overspent envelope is below zero and red, as he confirmed. Other balances are in ink, not green:
+  green is for money that comes in.
+- He settled that KyFy's rule wins over Beacon's bucket, and that Free-to-Spend waits until there are bank
+  balances. So the page can't say yet when envelopes promise more than there is.
+- Envelopes from Beacon are in a list of their own, "Without a balance", until he gives them one. Bringing
+  balances and rules over from Beacon is to be a second feature.
+- One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
+- An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.

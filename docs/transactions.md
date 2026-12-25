@@ -70,8 +70,8 @@ about one merchant only. Without a merchant, as with some of Plaid's transaction
 ## Exempt from analysis
 
 A checkbox, under **Edit** and in the category picker, sets `transactions.exempt`, off by default.
-[Reports](#reports) leave these transactions out, and the totals on the other pages still count
-them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
+[Reports](#reports) leave these transactions out, and envelopes and the totals on the other pages
+still count them. Only the user sets it: Beacon has an "Exclude from Insights", but its export doesn't include
 it.
 
 ## Internal transfers
@@ -198,9 +198,9 @@ recognizes its transactions.
 
 `take_in` in `crates/server/src/store/ledger.rs` stores what a source delivers. Then it works out each
 transaction again from its reports: Plaid decides the amount and whether it's pending, and Beacon
-decides the description, note, merchant, category and envelope, which Beacon calls a bucket. The
+decides the description, note, merchant, category and envelope, which it calls a bucket. The
 [earliest date](#days-and-times) counts, whoever gave it. An edit in KyFy is stored apart from both and
-wins.
+wins, and so does a category's envelope ([`envelopes.md`](envelopes.md#a-transactions-envelope)).
 
 A source's name for a merchant, category or envelope is looked up in `aliases`. Renaming one in KyFy
 changes only our name, so the next import still finds it.

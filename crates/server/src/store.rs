@@ -1,6 +1,7 @@
 //! The database: migrations, users and login sessions. Add your app's queries here, or in modules
 //! of their own with an `impl Database` block.
 
+mod envelopes;
 pub mod ledger;
 mod plaid;
 mod purchases;
@@ -48,6 +49,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../../migrations/0013_webhook_requests.sql"),
     ),
     (14, include_str!("../../../migrations/0014_envelopes.sql")),
+    (15, include_str!("../../../migrations/0015_funding.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -90,6 +92,7 @@ impl Database {
             let user = r.str(0)?;
             s.find_transfers(&user).await?;
             s.match_purchases(&user).await?;
+            s.fund(&user).await?;
         }
         Ok(s)
     }

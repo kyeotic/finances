@@ -2,6 +2,7 @@ mod amazon;
 mod auth;
 mod beacon;
 mod claude;
+mod funding;
 mod http;
 mod internal_tls;
 mod logos;

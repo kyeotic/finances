@@ -2,6 +2,7 @@
 //! session cookie (`auth`), or is the one local user with `AUTH_MODE=none`. The internal listener
 //! ([`internal_router`]) serves the same `/api` to a bearer key.
 
+mod envelopes;
 mod ledger;
 mod plaid;
 mod webhooks;
@@ -41,6 +42,7 @@ fn api_routes() -> Router<AppState> {
         .route("/me", get(me))
         .nest("/plaid", plaid::routes())
         .nest("/webhooks", webhooks::routes())
+        .merge(envelopes::routes())
         .merge(ledger::routes())
         .fallback(|| async { err(StatusCode::NOT_FOUND, "no such API route") })
         .layer(axum::middleware::from_fn(auth::require_csrf_header))

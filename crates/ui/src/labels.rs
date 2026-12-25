@@ -1,4 +1,4 @@
-//! `/merchants`, `/categories` and `/envelopes`: each with its transactions' total, and renaming.
+//! `/merchants` and `/categories`: each with its transactions' total, and renaming.
 
 use crate::logo::MerchantLogo;
 use crate::{Amount, Nav, api, count};
@@ -10,7 +10,7 @@ fn names(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         LabelKind::Merchants => ("Merchants", "/api/labels/merchants", "merchant"),
         LabelKind::Categories => ("Categories", "/api/labels/categories", "category"),
-        LabelKind::Envelopes => ("Envelopes", "/api/labels/envelopes", "envelope"),
+        LabelKind::Envelopes => unreachable!("they have a page of their own"),
     }
 }
 
@@ -79,7 +79,7 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
                 <div class="search">
                     <input type="search" placeholder="Search" aria-label="Search" bind:value=search />
                 </div>
-                {(kind != LabelKind::Merchants)
+                {has_folder
                     .then(|| {
                         view! {
                             <form
@@ -89,14 +89,11 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
                                     create
                                         .dispatch_local(LabelName {
                                             name: new.0.get_untracked(),
-                                            folder: has_folder.then(|| new.1.get_untracked()),
+                                            folder: Some(new.1.get_untracked()),
                                         });
                                 }
                             >
-                                {has_folder
-                                    .then(|| {
-                                        view! { <input placeholder="Folder" aria-label="Folder" bind:value=new.1 /> }
-                                    })}
+                                <input placeholder="Folder" aria-label="Folder" bind:value=new.1 />
                                 <input placeholder="New name" aria-label="New name" bind:value=new.0 />
                                 <button>"Add"</button>
                             </form>

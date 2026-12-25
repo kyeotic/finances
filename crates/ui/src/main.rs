@@ -1,5 +1,6 @@
 mod accounts;
 mod api;
+mod envelopes;
 mod labels;
 mod ledger;
 mod logo;
@@ -30,7 +31,7 @@ fn App() -> impl IntoView {
                 <Route path=path!("/reports") view=reports::ReportsPage />
                 <Route path=path!("/merchants") view=|| view! { <labels::Labels kind=LabelKind::Merchants /> } />
                 <Route path=path!("/categories") view=|| view! { <labels::Labels kind=LabelKind::Categories /> } />
-                <Route path=path!("/envelopes") view=|| view! { <labels::Labels kind=LabelKind::Envelopes /> } />
+                <Route path=path!("/envelopes") view=envelopes::EnvelopesPage />
             </Routes>
         </Router>
     }

@@ -1,0 +1,937 @@
+//! `/envelopes`: what's in each envelope, how it's filled, and the income that does it.
+
+use crate::ledger::{Choose, category_name};
+use crate::{Amount, Nav, api, money, when};
+use finances_api::envelopes::{
+    Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes, Frequency,
+    FundNow, Move, NewEnvelope, Payer, Rule, Schedule, ScheduleSettings,
+};
+use finances_api::ledger::{Label, LabelRef};
+use leptos::prelude::*;
+use std::collections::HashMap;
+
+fn frequency_name(f: Frequency) -> &'static str {
+    match f {
+        Frequency::Weekly => "Every week",
+        Frequency::EveryTwoWeeks => "Every 2 weeks",
+        Frequency::TwiceAMonth => "Twice a month",
+        Frequency::Monthly => "Once a month",
+    }
+}
+
+const REPEATS: [(&str, &str); 5] = [
+    ("1", "Every month"),
+    ("3", "Every 3 months"),
+    ("6", "Every 6 months"),
+    ("12", "Every year"),
+    ("24", "Every 2 years"),
+];
+
+/// `$1,234.5` as 123450.
+fn cents(text: &str) -> Result<i64, String> {
+    let wrong = || format!("{text:?} isn't an amount");
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(c, '$' | ',' | ' '))
+        .map(|c| if c == '\u{2212}' { '-' } else { c })
+        .collect();
+    let (sign, digits) = match plain.strip_prefix('-') {
+        Some(rest) => (-1, rest),
+        None => (1, plain.as_str()),
+    };
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    let all = format!("{whole}{part:0<2}");
+    if part.len() > 2 || digits.is_empty() || !all.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(wrong());
+    }
+    all.parse::<i64>().map(|n| sign * n).map_err(|_| wrong())
+}
+
+/// An amount as one types it, without the dollar sign.
+fn typed(cents: i64) -> String {
+    money(cents).replace('$', "")
+}
+
+/// What an envelope's rule does, in a few words.
+fn rule_text(rule: &Rule) -> String {
+    match rule {
+        Rule::Fixed { cents, stop_cents } => {
+            let stop = stop_cents.map(|s| format!(", up to {}", money(s)));
+            format!("{} each time{}", money(*cents), stop.unwrap_or_default())
+        }
+        Rule::ReadyBy {
+            cents,
+            due,
+            repeat_months,
+        } => {
+            let repeat = repeat_months.map(|m| {
+                let known = REPEATS.iter().find(|(n, _)| *n == m.to_string());
+                let text = known.map_or(format!("every {m} months"), |(_, t)| t.to_lowercase());
+                format!(", then {text}")
+            });
+            format!(
+                "{} by {}{}",
+                money(*cents),
+                when::short(due),
+                repeat.unwrap_or_default()
+            )
+        }
+    }
+}
+
+#[component]
+pub fn EnvelopesPage() -> impl IntoView {
+    let list = LocalResource::new(|| async {
+        api::get::<Envelopes>(&format!("/api/envelopes?day={}", when::today())).await
+    });
+    let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
+    let refresh = move || list.refetch();
+    let open = RwSignal::new(None::<String>);
+    let name = RwSignal::new(String::new());
+    let create = Action::new_local(move |_: &()| async move {
+        let new = NewEnvelope {
+            name: name.get_untracked(),
+            day: when::today(),
+        };
+        let made = api::post::<_, LabelRef>("/api/envelopes", &new).await?;
+        name.set(String::new());
+        open.set(Some(made.id));
+        refresh();
+        Ok::<_, String>(())
+    });
+
+    view! {
+        <Nav />
+        <main class="page">
+            {move || match list.get() {
+                None => view! { <h1>"Envelopes"</h1> <p class="empty">"Loading…"</p> }.into_any(),
+                Some(Err(e)) => view! { <h1>"Envelopes"</h1> <p role="alert">{e}</p> }.into_any(),
+                Some(Ok(all)) => {
+                    let held: i64 = all.envelopes.iter().filter(|e| !e.archived).filter_map(|e| e.balance_cents).sum();
+                    // What each schedule's next funding adds.
+                    let mut adds = HashMap::<String, i64>::new();
+                    for e in &all.envelopes {
+                        if let Some(f) = &e.funding {
+                            *adds.entry(f.schedule_id.clone()).or_default() += e.next_cents;
+                        }
+                    }
+                    let categories = categories.get().and_then(Result::ok).unwrap_or_default();
+                    let everything = StoredValue::new((all.clone(), categories));
+                    let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
+                    let (ready, waiting): (Vec<_>, Vec<_>) = rest.into_iter().partition(|e| e.balance_cents.is_some());
+                    let none = ready.is_empty() && waiting.is_empty();
+                    let table = move |rows: Vec<Envelope>| {
+                        (!rows.is_empty()).then(|| view! { <Table rows everything open refresh /> })
+                    };
+                    view! {
+                        <div class="head">
+                            <h1>"Envelopes"</h1>
+                            <dl class="summary">
+                                <div><dt>"In envelopes"</dt><dd class:out=held < 0>{money(held)}</dd></div>
+                            </dl>
+                        </div>
+                        <Schedules schedules=all.schedules adds refresh />
+                        <div class="bar filters">
+                            <form
+                                class="bar"
+                                on:submit=move |e| {
+                                    e.prevent_default();
+                                    create.dispatch_local(());
+                                }
+                            >
+                                <input placeholder="New envelope" aria-label="New envelope" bind:value=name />
+                                <button>"Add"</button>
+                            </form>
+                        </div>
+                        {move || create.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+                        {none.then(|| view! { <p class="empty">"None yet."</p> })}
+                        {table(ready)}
+                        {(!waiting.is_empty())
+                            .then(|| {
+                                view! {
+                                    <h2>"Without a balance"</h2>
+                                    <p>
+                                        "These came from Beacon, which doesn't export what's in them. Give one a balance, and KyFy funds it and counts its transactions from the next day on."
+                                    </p>
+                                }
+                            })}
+                        {table(waiting)}
+                        {(!archived.is_empty())
+                            .then(|| {
+                                view! {
+                                    <details class="archived">
+                                        <summary>"Archived"</summary>
+                                        {table(archived)}
+                                    </details>
+                                }
+                            })}
+                    }
+                        .into_any()
+                }
+            }}
+        </main>
+    }
+}
+
+#[component]
+fn Table(
+    rows: Vec<Envelope>,
+    /// All envelopes and schedules, and all categories.
+    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    open: RwSignal<Option<String>>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let row = move |e: Envelope| {
+        let id = StoredValue::new(e.id.clone());
+        let is_open = move || open.get() == Some(id.get_value());
+        let categories: Vec<_> = e.categories.iter().map(|c| c.name.clone()).collect();
+        let form = e.clone();
+        view! {
+            <tr>
+                <td class="name">
+                    <a href=format!("/transactions?envelope={}", e.id)>{e.name}</a>
+                </td>
+                <td class="holds">{categories.join(", ")}</td>
+                <td class="how">
+                    {e.funding.map(|f| rule_text(&f.rule))}
+                    {(e.next_cents > 0).then(|| view! { <small>{format!("+{} next", money(e.next_cents))}</small> })}
+                </td>
+                <td class="number">
+                    {e.balance_cents.map(|b| view! { <span class="amount" class:out=b < 0>{money(b)}</span> })}
+                </td>
+                <td class="tools">
+                    <button
+                        class="quiet"
+                        aria-expanded=move || is_open().to_string()
+                        on:click=move |_| open.set((!is_open()).then(|| id.get_value()))
+                    >
+                        {if e.balance_cents.is_some() { "Edit" } else { "Set up" }}
+                    </button>
+                </td>
+            </tr>
+            {move || {
+                is_open()
+                    .then(|| {
+                        let e = form.clone();
+                        view! {
+                            <tr class="editing">
+                                <td colspan="5">
+                                    <EditEnvelope e everything refresh close=move || open.set(None) />
+                                </td>
+                            </tr>
+                        }
+                    })
+            }}
+        }
+    };
+    view! {
+        <table class="labels envelopes">
+            <thead>
+                <tr>
+                    <th>"Name"</th>
+                    <th>"Categories"</th>
+                    <th>"Funding"</th>
+                    <th class="number">"Balance"</th>
+                    <th class="tools"></th>
+                </tr>
+            </thead>
+            <tbody>{rows.into_iter().map(row).collect_view()}</tbody>
+        </table>
+    }
+}
+
+#[component]
+fn EditEnvelope(
+    e: Envelope,
+    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+    close: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let id = StoredValue::new(e.id.clone());
+    let name = RwSignal::new(e.name.clone());
+    let had = e.balance_cents;
+    let balance = RwSignal::new(had.map(typed).unwrap_or_default());
+    let chosen = RwSignal::new(
+        e.categories
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>(),
+    );
+
+    let schedules = everything.with_value(|(all, _)| all.schedules.clone());
+    let first = schedules.first().map(|s| s.id.clone()).unwrap_or_default();
+    let schedule = RwSignal::new(e.funding.as_ref().map_or(first, |f| f.schedule_id.clone()));
+    let (mut was, mut amount, mut stop, mut due, mut repeat) =
+        ("", None, None, String::new(), String::new());
+    match e.funding.map(|f| f.rule) {
+        None => {}
+        Some(Rule::Fixed { cents, stop_cents }) => {
+            (was, amount, stop) = ("fixed", Some(cents), stop_cents);
+        }
+        Some(Rule::ReadyBy {
+            cents,
+            due: date,
+            repeat_months,
+        }) => {
+            (was, amount, due) = ("by", Some(cents), date);
+            repeat = repeat_months.map(|m| m.to_string()).unwrap_or_default();
+        }
+    }
+    let kind = RwSignal::new(was.to_string());
+    let amount = RwSignal::new(amount.map(typed).unwrap_or_default());
+    let stop = RwSignal::new(stop.map(typed).unwrap_or_default());
+    let due = RwSignal::new(due);
+    let repeat = RwSignal::new(repeat);
+
+    let save = Action::new_local(move |archived: &bool| {
+        let archived = *archived;
+        async move {
+            let rule = match kind.get_untracked().as_str() {
+                "fixed" => Some(Rule::Fixed {
+                    cents: cents(&amount.get_untracked())?,
+                    stop_cents: match stop.get_untracked().trim() {
+                        "" => None,
+                        text => Some(cents(text)?),
+                    },
+                }),
+                "by" => {
+                    let due = due.get_untracked();
+                    if due.is_empty() {
+                        return Err("choose the day it has to be ready by".to_string());
+                    }
+                    Some(Rule::ReadyBy {
+                        cents: cents(&amount.get_untracked())?,
+                        due,
+                        repeat_months: repeat.get_untracked().parse().ok(),
+                    })
+                }
+                _ => None,
+            };
+            let balance = balance.get_untracked();
+            let balance_cents = match balance.trim() {
+                "" => None,
+                text => Some(cents(text)?).filter(|b| Some(*b) != had),
+            };
+            let settings = EnvelopeSettings {
+                name: name.get_untracked(),
+                archived,
+                categories: chosen.get_untracked(),
+                funding: rule.map(|rule| EnvelopeFunding {
+                    schedule_id: schedule.get_untracked(),
+                    rule,
+                }),
+                balance_cents,
+                day: when::today(),
+            };
+            let url = format!("/api/envelopes/{}", id.get_value());
+            api::put::<_, ()>(&url, &settings).await?;
+            close();
+            refresh();
+            Ok::<_, String>(())
+        }
+    });
+
+    // A category in another envelope says so, as it leaves that one.
+    let options = StoredValue::new(everything.with_value(|(all, categories)| {
+        let option = |c: &Label| {
+            let its =
+                |e: &&Envelope| e.id != id.get_value() && e.categories.iter().any(|l| l.id == c.id);
+            let from = all.envelopes.iter().find(its);
+            let from = from.map(|e| format!(" (now in {})", e.name));
+            (c.id.clone(), category_name(c), from.unwrap_or_default())
+        };
+        categories.iter().map(option).collect::<Vec<_>>()
+    }));
+    let picked = move || {
+        let (mine, others): (Vec<_>, Vec<_>) = options
+            .get_value()
+            .into_iter()
+            .partition(|(id, ..)| chosen.with(|all| all.contains(id)));
+        let others = others
+            .into_iter()
+            .map(|(id, name, from)| (id, name + &from));
+        view! {
+            {mine
+                .into_iter()
+                .map(|(id, name, _)| {
+                    let label = format!("Remove {name}");
+                    view! {
+                        <button
+                            type="button"
+                            class="chip"
+                            aria-label=label
+                            on:click=move |_| chosen.update(|all| all.retain(|c| *c != id))
+                        >
+                            {name}
+                            " ×"
+                        </button>
+                    }
+                })
+                .collect_view()}
+            <select
+                aria-label="Add a category"
+                on:change=move |ev| {
+                    chosen.update(|all| all.push(event_target_value(&ev)));
+                    // The next one is added the same way.
+                    event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
+                }
+            >
+                <option value="">"Add a category"</option>
+                {others.map(|(id, name)| view! { <option value=id>{name}</option> }).collect_view()}
+            </select>
+        }
+    };
+    let text = |label: &'static str, value: RwSignal<String>, placeholder: &'static str| {
+        view! { <label>{label} <input inputmode="decimal" placeholder=placeholder bind:value=value /></label> }
+    };
+    let no_schedule = schedules.is_empty();
+    let schedules: Vec<_> = schedules.into_iter().map(|s| (s.id, s.name)).collect();
+    let funding = move || {
+        let kind = kind.get();
+        if kind.is_empty() {
+            return None;
+        }
+        let pick = view! {
+            <label>
+                "Funded by"
+                <select on:change=move |ev| schedule.set(event_target_value(&ev))>
+                    {schedules
+                        .iter()
+                        .map(|(id, name)| {
+                            let selected = *id == schedule.get_untracked();
+                            view! { <option value=id.clone() selected=selected>{name.clone()}</option> }
+                        })
+                        .collect_view()}
+                </select>
+            </label>
+        };
+        Some(if kind == "fixed" {
+            view! {
+                {pick}
+                {text("Add each time ($)", amount, "0.00")}
+                {text("Stop at a balance of ($)", stop, "No limit")}
+            }
+            .into_any()
+        } else {
+            view! {
+                {pick}
+                {text("Have ready ($)", amount, "0.00")}
+                <label>"By" <input type="date" bind:value=due /></label>
+                <label>
+                    "Then again"
+                    <select on:change=move |ev| repeat.set(event_target_value(&ev))>
+                        <option value="">"Never"</option>
+                        {REPEATS
+                            .into_iter()
+                            .map(|(months, name)| {
+                                let selected = months == repeat.get_untracked();
+                                view! { <option value=months selected=selected>{name}</option> }
+                            })
+                            .collect_view()}
+                    </select>
+                </label>
+            }
+            .into_any()
+        })
+    };
+    let archived = e.archived;
+
+    view! {
+        <form
+            class="edit"
+            on:submit=move |ev| {
+                ev.prevent_default();
+                save.dispatch_local(archived);
+            }
+        >
+            <label>"Name" <input bind:value=name /></label>
+            {text("Balance ($)", balance, "Not set")}
+            <div class="wide">
+                <span>"Categories"</span>
+                <div class="bar">{picked}</div>
+                <small>
+                    {if had.is_some() {
+                        "Transactions in these categories go here, from today on."
+                    } else {
+                        "Transactions in these categories go here, from today on. The balance counts them from tomorrow."
+                    }}
+                </small>
+            </div>
+            <label>
+                "Funding"
+                <select disabled=no_schedule on:change=move |ev| kind.set(event_target_value(&ev))>
+                    {[("", "None"), ("fixed", "A fixed amount"), ("by", "Ready by a date")]
+                        .into_iter()
+                        .map(|(value, name)| view! { <option value=value selected=value == was>{name}</option> })
+                        .collect_view()}
+                </select>
+            </label>
+            {funding}
+            {no_schedule.then(|| view! { <small class="wide">"To fund it, add income at the top of the page first."</small> })}
+            <div class="bar wide">
+                <button class="primary">"Save"</button>
+                <button
+                    type="button"
+                    class="quiet"
+                    on:click=move |_| {
+                        save.dispatch_local(!archived);
+                    }
+                >
+                    {if archived { "Bring back" } else { "Archive" }}
+                </button>
+                <button type="button" class="quiet" on:click=move |_| close()>
+                    "Cancel"
+                </button>
+            </div>
+            {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert" class="wide">{e}</p> })}
+        </form>
+        {had.is_some().then(|| view! { <MoveMoney from=id everything refresh /> <History id /> })}
+    }
+}
+
+#[component]
+fn MoveMoney(
+    from: StoredValue<String>,
+    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let others: Vec<_> = everything.with_value(|(all, _)| {
+        let others = all
+            .envelopes
+            .iter()
+            .filter(|e| e.balance_cents.is_some() && !e.archived && e.id != from.get_value());
+        others.map(|e| (e.id.clone(), e.name.clone())).collect()
+    });
+    let amount = RwSignal::new(String::new());
+    let to = RwSignal::new(String::new());
+    let go = Action::new_local(move |_: &()| async move {
+        let to = to.get_untracked();
+        if to.is_empty() {
+            return Err("choose an envelope to move it to".to_string());
+        }
+        let money = Move {
+            from: from.get_value(),
+            to,
+            cents: cents(&amount.get_untracked())?,
+            day: when::today(),
+        };
+        api::post::<_, ()>("/api/envelopes/move", &money).await?;
+        refresh();
+        Ok(())
+    });
+    (!others.is_empty()).then(|| {
+        view! {
+            <form
+                class="bar move"
+                on:submit=move |e| {
+                    e.prevent_default();
+                    go.dispatch_local(());
+                }
+            >
+                <span>"Move $"</span>
+                <input inputmode="decimal" aria-label="Amount to move" placeholder="0.00" bind:value=amount />
+                <Choose
+                    label="To an envelope"
+                    none=None
+                    current=String::new()
+                    options=others
+                    on_change=move |id| to.set(id)
+                />
+                <button>"Move"</button>
+                {move || go.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            </form>
+        }
+    })
+}
+
+/// What went in and out besides transactions.
+#[component]
+fn History(id: StoredValue<String>) -> impl IntoView {
+    let entries = LocalResource::new(move || {
+        let url = format!("/api/envelopes/{}/entries", id.get_value());
+        async move { api::get::<Vec<Entry>>(&url).await }
+    });
+    move || {
+        let entries = entries.get().and_then(Result::ok).unwrap_or_default();
+        (!entries.is_empty()).then(|| {
+            view! {
+                <ul class="history">
+                    {entries
+                        .into_iter()
+                        .map(|e| {
+                            let with = e.with.unwrap_or_default();
+                            let what = match e.kind {
+                                EntryKind::Start => "Starting balance".to_string(),
+                                EntryKind::Funding => format!("Funded by {with}"),
+                                EntryKind::Move if e.cents < 0 => format!("Moved to {with}"),
+                                EntryKind::Move => format!("Moved from {with}"),
+                                EntryKind::Correction => "Balance corrected".into(),
+                            };
+                            view! {
+                                <li>
+                                    <small>{when::short(&e.date)}</small>
+                                    <span>{what}</span>
+                                    <Amount cents=e.cents />
+                                </li>
+                            }
+                        })
+                        .collect_view()}
+                </ul>
+            }
+        })
+    }
+}
+
+#[component]
+fn Schedules(
+    schedules: Vec<Schedule>,
+    /// What the next funding of each adds, by its id.
+    adds: HashMap<String, i64>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    // The id of the one that is open; empty for a new one.
+    let open = RwSignal::new(None::<String>);
+    let act = Action::new_local(move |(url, body): &(String, Option<FundNow>)| {
+        let (url, body) = (url.clone(), body.clone());
+        async move {
+            api::post::<_, ()>(&url, &body).await?;
+            refresh();
+            Ok::<_, String>(())
+        }
+    });
+    let none = schedules.is_empty();
+    let row = move |s: Schedule| {
+        let id = StoredValue::new(s.id.clone());
+        let is_open = move || open.get() == Some(id.get_value());
+        let from = s.payer.as_ref().filter(|p| p.name != s.name);
+        let from = from.map(|p| format!(" from {}", p.name));
+        let adds = adds
+            .get(&s.id)
+            .filter(|cents| **cents > 0)
+            .map(|cents| money(*cents));
+        let last = s.fundings.first().cloned();
+        let form = s.clone();
+        view! {
+            <li>
+                <div class="bar">
+                    <div class="what">
+                        <strong>{s.name}</strong>
+                        <small>{frequency_name(s.frequency)} {from}</small>
+                    </div>
+                    <div class="when">
+                        {match (last, s.next) {
+                            (Some(last), Some(next)) => {
+                                let how = if last.by_deposit { "Paid" } else { "Funded by you" };
+                                view! {
+                                    <span>{format!("{how} {}, {} into envelopes", when::short(&last.date), money(last.cents))}</span>
+                                    <small>
+                                        {format!("Next expected around {}", when::short(&next))}
+                                        {adds.map(|adds| format!(", adds {adds}"))}
+                                    </small>
+                                }
+                                    .into_any()
+                            }
+                            _ => {
+                                view! {
+                                    <small>
+                                        "Waiting for the first deposit" {adds.map(|adds| format!(", which adds {adds}"))}
+                                    </small>
+                                }
+                                    .into_any()
+                            }
+                        }}
+                    </div>
+                    <button
+                        class="quiet"
+                        aria-expanded=move || is_open().to_string()
+                        on:click=move |_| open.set((!is_open()).then(|| id.get_value()))
+                    >
+                        "Edit"
+                    </button>
+                </div>
+                {move || {
+                    is_open()
+                        .then(|| {
+                            let s = form.clone();
+                            let fundings = s.fundings.clone();
+                            view! {
+                                <EditSchedule s=Some(s) refresh close=move || open.set(None) />
+                                <div class="bar move">
+                                    <button on:click=move |_| {
+                                        let now = FundNow { day: when::today() };
+                                        act.dispatch_local((format!("/api/funding/{}/fund", id.get_value()), Some(now)));
+                                    }>"Fund now"</button>
+                                    <small>"Without waiting for a deposit. If one comes within a few days, it won't fund again."</small>
+                                </div>
+                                <ul class="history">
+                                    {fundings
+                                        .into_iter()
+                                        .map(|f| {
+                                            view! {
+                                                <li>
+                                                    <small>{when::short(&f.date)}</small>
+                                                    <span>
+                                                        {if f.by_deposit { "Funded by a deposit" } else { "Funded by you" }}
+                                                        <button
+                                                            class="quiet"
+                                                            on:click=move |_| {
+                                                                act.dispatch_local((format!("/api/fundings/{}/undo", f.id), None));
+                                                            }
+                                                        >
+                                                            "Undo"
+                                                        </button>
+                                                    </span>
+                                                    <span class="amount">{money(f.cents)}</span>
+                                                </li>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                            }
+                        })
+                }}
+            </li>
+        }
+    };
+    view! {
+        <section class="incomes">
+            {(!none).then(|| view! { <ul>{schedules.into_iter().map(row).collect_view()}</ul> })}
+            {move || act.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            {move || {
+                if open.get().is_some_and(|id| id.is_empty()) {
+                    view! { <EditSchedule s=None refresh close=move || open.set(None) /> }.into_any()
+                } else {
+                    view! {
+                        <button class:primary=none class:quiet=!none on:click=move |_| open.set(Some(String::new()))>
+                            "Add income"
+                        </button>
+                    }
+                        .into_any()
+                }
+            }}
+        </section>
+    }
+}
+
+/// Which of a payer's deposits, the latest first, would have funded the envelopes, and why others
+/// wouldn't. The server decides the same way when one comes (`fund` in `store/envelopes.rs`).
+fn judge(
+    deposits: &[Deposit],
+    frequency: Frequency,
+    min_cents: i64,
+) -> Vec<Result<(), &'static str>> {
+    let mut last = None;
+    let mut all: Vec<_> = deposits
+        .iter()
+        .rev()
+        .map(|d| {
+            if d.cents < min_cents {
+                return Err("too small");
+            }
+            let near = last.and_then(|last| when::days_between(last, &d.date));
+            if near.is_some_and(|days| days < frequency.min_days_apart()) {
+                return Err("too soon after the last");
+            }
+            last = Some(&d.date);
+            Ok(())
+        })
+        .collect();
+    all.reverse();
+    all
+}
+
+/// Half of the middle one of the payer's deposits, in whole dollars.
+fn suggested_min(deposits: &[Deposit]) -> i64 {
+    let mut cents: Vec<_> = deposits.iter().map(|d| d.cents).collect();
+    cents.sort_unstable();
+    cents.get(cents.len() / 2).map_or(0, |c| c / 200 * 100)
+}
+
+#[component]
+fn EditSchedule(
+    /// `None` for a new one.
+    s: Option<Schedule>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+    close: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let payers = LocalResource::new(|| api::get::<Vec<Payer>>("/api/funding/payers"));
+    let id = StoredValue::new(s.as_ref().map(|s| s.id.clone()));
+    let name = RwSignal::new(s.as_ref().map(|s| s.name.clone()).unwrap_or_default());
+    let frequency = RwSignal::new(s.as_ref().map_or(Frequency::TwiceAMonth, |s| s.frequency));
+    let payer = RwSignal::new(
+        s.as_ref()
+            .and_then(|s| s.payer.clone())
+            .map(|p| p.id)
+            .unwrap_or_default(),
+    );
+    let min = RwSignal::new(s.as_ref().map(|s| typed(s.min_cents)).unwrap_or_default());
+    let was = StoredValue::new(id.get_value().map(|_| {
+        (
+            frequency.get_untracked(),
+            payer.get_untracked(),
+            min.get_untracked(),
+        )
+    }));
+
+    let save = Action::new_local(move |_: &()| async move {
+        let settings = ScheduleSettings {
+            name: name.get_untracked(),
+            frequency: frequency.get_untracked(),
+            payer_id: Some(payer.get_untracked()).filter(|p| !p.is_empty()),
+            min_cents: match min.get_untracked().trim() {
+                "" => 0,
+                text => cents(text)?,
+            },
+            day: when::today(),
+        };
+        match id.get_value() {
+            Some(id) => api::put::<_, ()>(&format!("/api/funding/{id}"), &settings).await?,
+            None => api::post::<_, ()>("/api/funding", &settings).await?,
+        }
+        close();
+        refresh();
+        Ok::<_, String>(())
+    });
+    let delete = Action::new_local(move |_: &()| async move {
+        let id = id.get_value().unwrap_or_default();
+        api::delete::<()>(&format!("/api/funding/{id}")).await?;
+        close();
+        refresh();
+        Ok::<_, String>(())
+    });
+    let failed = move || {
+        let failed = save.value().get().and_then(Result::err);
+        failed.or_else(|| delete.value().get().and_then(Result::err))
+    };
+    let payer_name = move |id: &str| {
+        let payers = payers.get_untracked().and_then(Result::ok);
+        let its = payers.into_iter().flatten().find(|p| p.merchant.id == id);
+        its.map(|p| p.merchant.name).unwrap_or_default()
+    };
+    let deposits = move || {
+        let payers = payers.get().and_then(Result::ok).unwrap_or_default();
+        let its = payers.into_iter().find(|p| p.merchant.id == payer.get());
+        its.map(|p| p.deposits).unwrap_or_default()
+    };
+
+    view! {
+        <form
+            class="edit"
+            on:submit=move |e| {
+                e.prevent_default();
+                save.dispatch_local(());
+            }
+        >
+            {id
+                .get_value()
+                .is_none()
+                .then(|| {
+                    view! {
+                        <p class="wide">
+                            "Income fills your envelopes when it arrives, whether it's early or late. Say who pays you and how often, and then how much each envelope gets."
+                        </p>
+                    }
+                })}
+            <label>
+                "Paid by"
+                {move || {
+                    let options = payers.get().and_then(Result::ok).unwrap_or_default();
+                    view! {
+                        <Choose
+                            label="Nobody: only I fund it"
+                            none=None
+                            current=payer.get_untracked()
+                            options=options.into_iter().map(|p| (p.merchant.id, p.merchant.name)).collect()
+                            on_change=move |id| {
+                                // Until the user names it, it's called after who pays.
+                                let now = name.get_untracked();
+                                if now.trim().is_empty() || now == payer_name(&payer.get_untracked()) {
+                                    name.set(payer_name(&id));
+                                }
+                                payer.set(id);
+                                min.set(typed(suggested_min(&untrack(deposits))));
+                            }
+                        />
+                    }
+                }}
+            </label>
+            <label>"Name" <input bind:value=name /></label>
+            <label>
+                "How often to expect it"
+                <select on:change=move |e| {
+                    let name = event_target_value(&e);
+                    if let Some(f) = Frequency::ALL.into_iter().find(|f| frequency_name(*f) == name) {
+                        frequency.set(f);
+                    }
+                }>
+                    {Frequency::ALL
+                        .into_iter()
+                        .map(|f| {
+                            let selected = f == frequency.get_untracked();
+                            view! { <option selected=selected>{frequency_name(f)}</option> }
+                        })
+                        .collect_view()}
+                </select>
+            </label>
+            <label>"Only deposits of at least ($)" <input inputmode="decimal" placeholder="Any" bind:value=min /></label>
+            {move || {
+                let now = (frequency.get(), payer.get(), min.get());
+                // Once saved, what it did fund says more than what it would have.
+                let deposits = if was.with_value(|was| *was == Some(now)) { vec![] } else { deposits() };
+                let judged = judge(&deposits, frequency.get(), cents(&min.get()).unwrap_or(0));
+                (!deposits.is_empty())
+                    .then(|| {
+                        view! {
+                            <div class="wide">
+                                <span>"The latest deposits, and which would have filled the envelopes"</span>
+                                <ul class="history">
+                                    {deposits
+                                        .into_iter()
+                                        .zip(judged)
+                                        .map(|(d, judged)| {
+                                            let text = match judged {
+                                                Ok(()) => "Fills them".to_string(),
+                                                Err(why) => format!("Doesn't: {why}"),
+                                            };
+                                            view! {
+                                                <li class:off=judged.is_err()>
+                                                    <small>{when::short(&d.date)}</small>
+                                                    <span>{text}</span>
+                                                    <span class="amount">{money(d.cents)}</span>
+                                                </li>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                            </div>
+                        }
+                    })
+            }}
+            <div class="bar wide">
+                <button class="primary">"Save"</button>
+                {id
+                    .get_value()
+                    .map(|_| {
+                        view! {
+                            <button
+                                type="button"
+                                class="quiet"
+                                on:click=move |_| {
+                                    let sure = "Delete this income? Its envelopes keep their money, but nothing funds them any more.";
+                                    if window().confirm_with_message(sure).unwrap_or(false) {
+                                        delete.dispatch_local(());
+                                    }
+                                }
+                            >
+                                "Delete"
+                            </button>
+                        }
+                    })}
+                <button type="button" class="quiet" on:click=move |_| close()>
+                    "Cancel"
+                </button>
+            </div>
+            {move || failed().map(|e| view! { <p role="alert" class="wide">{e}</p> })}
+        </form>
+    }
+}

@@ -54,6 +54,18 @@ pub fn day(date: &str) -> String {
     }
 }
 
+/// Where the browser is, as `YYYY-MM-DD`.
+pub fn today() -> String {
+    let (year, month, day) = ymd(&Date::new_0());
+    format!("{year}-{:02}-{day:02}", month + 1)
+}
+
+pub fn days_between(from: &str, to: &str) -> Option<i64> {
+    let ms = local(to)?.get_time() - local(from)?.get_time();
+    // A day is an hour longer or shorter when the clocks change.
+    Some((ms / 86_400_000.0).round() as i64)
+}
+
 /// Where the browser is, as `YYYY-MM`.
 pub fn this_month() -> String {
     let (year, month, _) = ymd(&Date::new_0());

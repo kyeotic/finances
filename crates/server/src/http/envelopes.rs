@@ -1,0 +1,113 @@
+//! Envelopes, and the schedules that fund them.
+
+use super::{AppState, Failed, Sess};
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::response::Json;
+use axum::routing::{get, post, put};
+use finances_api::envelopes::{
+    Entry, EnvelopeSettings, Envelopes, FundNow, Move, NewEnvelope, Payer, ScheduleSettings,
+};
+use finances_api::ledger::LabelRef;
+
+type Answer<T> = Result<Json<T>, Failed>;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/envelopes", get(envelopes).post(create))
+        .route("/envelopes/{id}", put(set))
+        .route("/envelopes/{id}/entries", get(entries))
+        .route("/envelopes/move", post(move_money))
+        .route("/funding", post(create_schedule))
+        .route("/funding/payers", get(payers))
+        .route("/funding/{id}", put(set_schedule).delete(delete_schedule))
+        .route("/funding/{id}/fund", post(fund_now))
+        .route("/fundings/{id}/undo", post(undo))
+}
+
+async fn envelopes(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Query(q): Query<FundNow>,
+) -> Answer<Envelopes> {
+    Ok(Json(s.db.envelopes(&me.uid, &q.day).await?))
+}
+
+async fn create(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Json(new): Json<NewEnvelope>,
+) -> Answer<LabelRef> {
+    Ok(Json(
+        s.db.create_envelope(&me.uid, &new.name, &new.day).await?,
+    ))
+}
+
+async fn set(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(settings): Json<EnvelopeSettings>,
+) -> Answer<()> {
+    Ok(Json(s.db.set_envelope(&me.uid, &id, &settings).await?))
+}
+
+async fn entries(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<Vec<Entry>> {
+    Ok(Json(s.db.envelope_entries(&me.uid, &id).await?))
+}
+
+async fn move_money(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Json(money): Json<Move>,
+) -> Answer<()> {
+    Ok(Json(s.db.move_money(&me.uid, &money).await?))
+}
+
+async fn create_schedule(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Json(settings): Json<ScheduleSettings>,
+) -> Answer<()> {
+    Ok(Json(s.db.set_schedule(&me.uid, None, &settings).await?))
+}
+
+async fn set_schedule(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(settings): Json<ScheduleSettings>,
+) -> Answer<()> {
+    Ok(Json(
+        s.db.set_schedule(&me.uid, Some(&id), &settings).await?,
+    ))
+}
+
+async fn delete_schedule(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<()> {
+    Ok(Json(s.db.delete_schedule(&me.uid, &id).await?))
+}
+
+async fn payers(State(s): State<AppState>, Sess(me): Sess) -> Answer<Vec<Payer>> {
+    Ok(Json(s.db.payers(&me.uid).await?))
+}
+
+async fn fund_now(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(now): Json<FundNow>,
+) -> Answer<()> {
+    Ok(Json(s.db.fund_now(&me.uid, &id, &now.day).await?))
+}
+
+async fn undo(State(s): State<AppState>, Sess(me): Sess, Path(id): Path<String>) -> Answer<()> {
+    Ok(Json(s.db.undo_funding(&me.uid, &id).await?))
+}

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod envelopes;
 pub mod ledger;
 pub mod plaid;
 pub mod webhooks;
