@@ -317,7 +317,7 @@ pub fn Ledger(
                 let date = &day[0].date;
                 view! {
                     <tbody>
-                        <tr class="day">
+                        <tr class="heading">
                             <th colspan="7" scope="rowgroup">
                                 {when::day(date)}
                                 {when::relative(date).map(|r| view! { <span>{r}</span> })}

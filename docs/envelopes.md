@@ -31,6 +31,12 @@ A category has one envelope at most, and a change holds from the day it's made. 
 the money that is in no envelope. It's a row in `envelopes`, so that a transaction can be put there, but it
 has no balance and isn't on `/envelopes`.
 
+## Groups
+
+A group is only a name on its envelopes, `envelopes.group_name`, like a category's folder: it exists as long
+as an envelope has it. Upper and lower case don't matter, and a second envelope gets the spelling of the
+first. Beacon has groups too, but its export doesn't include them.
+
 ## The balance
 
 It's the sum of an envelope's entries and its transactions since `envelopes.since`, the day the user gave

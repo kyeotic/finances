@@ -70,6 +70,8 @@ pub struct EnvelopeFunding {
 pub struct Envelope {
     pub id: String,
     pub name: String,
+    /// The heading it's under.
+    pub group: Option<String>,
     pub archived: bool,
     /// `None` until the user gives it one: until then it isn't funded, and counts nothing.
     pub balance_cents: Option<i64>,
@@ -84,6 +86,7 @@ pub struct Envelope {
 /// among them: it's the money that is in none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelopes {
+    /// By group, those without one last, and then by name.
     pub envelopes: Vec<Envelope>,
     pub schedules: Vec<Schedule>,
 }
@@ -100,6 +103,8 @@ pub struct NewEnvelope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvelopeSettings {
     pub name: String,
+    /// One that doesn't exist yet is made.
+    pub group: Option<String>,
     pub archived: bool,
     /// Ids. A category moves here from the envelope it had, for transactions from `day` on.
     pub categories: Vec<String>,

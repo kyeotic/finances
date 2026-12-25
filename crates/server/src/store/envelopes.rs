@@ -29,6 +29,7 @@ const DEPOSITS: &str = "\
 struct Held {
     id: String,
     name: String,
+    group: Option<String>,
     archived: bool,
     since: Option<String>,
     funding: Option<EnvelopeFunding>,
@@ -126,7 +127,7 @@ fn entry(
 }
 
 impl Database {
-    /// The user's envelopes by name, without Free-to-Spend.
+    /// The user's envelopes by group and name, without Free-to-Spend.
     async fn held(&self, user_id: &str) -> Res<Vec<Held>> {
         let by_envelope = |rows: Vec<Row>| -> Res<HashMap<String, Vec<(String, i64)>>> {
             let mut all = HashMap::<_, Vec<_>>::new();
@@ -160,10 +161,10 @@ impl Database {
         )?;
         self.db
             .query(Stmt::new(
-                "SELECT id, name, archived, since, schedule_id, amount_cents, stop_cents, due, repeat_months \
+                "SELECT id, name, archived, since, schedule_id, amount_cents, stop_cents, due, repeat_months, group_name \
                  FROM envelopes WHERE user_id = ?1 AND id NOT IN (SELECT target_id FROM aliases \
                    WHERE user_id = ?1 AND source = 'beacon' AND kind = 'envelope' AND external_key = ?2) \
-                 ORDER BY name",
+                 ORDER BY group_name IS NULL, group_name, name",
                 params![user_id, FREE_TO_SPEND],
             ))
             .await?
@@ -175,6 +176,7 @@ impl Database {
                     archived: r.bool(2)?,
                     since: r.opt_str(3)?,
                     funding: rule(r, 4)?,
+                    group: r.opt_str(9)?,
                     entries: entries.remove(&id).unwrap_or_default(),
                     transactions: transactions.remove(&id).unwrap_or_default(),
                     id,
@@ -227,6 +229,7 @@ impl Database {
                     categories: categories.remove(&e.id).unwrap_or_default(),
                     id: e.id,
                     name: e.name,
+                    group: e.group,
                     archived: e.archived,
                     funding: e.funding,
                     next_cents,
@@ -311,10 +314,20 @@ impl Database {
         self.rename_label(user_id, LabelKind::Envelopes, envelope_id, &name)
             .await?;
 
+        let group = settings.group.as_deref().map(str::trim);
+        let group = group.filter(|g| !g.is_empty()).map(|group| {
+            // Written like the others in it, so that it stays one group.
+            let others = held.iter().filter(|e| e.id != envelope_id);
+            others
+                .filter_map(|e| e.group.as_deref())
+                .find(|g| g.eq_ignore_ascii_case(group))
+                .unwrap_or(group)
+        });
         let mut stmts = vec![Stmt::new(
-            "UPDATE envelopes SET archived = ?, schedule_id = ?, amount_cents = ?, stop_cents = ?, due = ?, repeat_months = ? \
+            "UPDATE envelopes SET group_name = ?, archived = ?, schedule_id = ?, amount_cents = ?, stop_cents = ?, due = ?, repeat_months = ? \
              WHERE id = ? AND user_id = ?",
             params![
+                group,
                 settings.archived,
                 schedule,
                 amount,
@@ -768,6 +781,7 @@ mod tests {
     fn settings(name: &str, day: &str) -> EnvelopeSettings {
         EnvelopeSettings {
             name: name.into(),
+            group: None,
             archived: false,
             categories: vec![],
             funding: None,
@@ -1080,6 +1094,42 @@ mod tests {
             (EntryKind::Start, 5_000),
         ];
         assert_eq!(kinds, expected);
+    }
+
+    #[tokio::test]
+    async fn envelopes_are_listed_by_group() {
+        let (db, user) = setup().await;
+        let day = "2026-03-01";
+        // One group in two spellings, one that isn't a group, and one that leaves its group.
+        for (name, groups) in [
+            ("Water", vec!["Utilities"]),
+            ("Books", vec![" "]),
+            ("Electric", vec![" utilities "]),
+            ("Vacation", vec!["Fun"]),
+            ("Apples", vec!["Fun", ""]),
+        ] {
+            let id = db.create_envelope(&user, name, day).await.unwrap().id;
+            for group in groups {
+                let set = EnvelopeSettings {
+                    group: Some(group.into()),
+                    ..settings(name, day)
+                };
+                db.set_envelope(&user, &id, &set).await.unwrap();
+            }
+        }
+        let all = db.envelopes(&user, day).await.unwrap().envelopes;
+        let all: Vec<_> = all
+            .iter()
+            .map(|e| (e.group.as_deref(), e.name.as_str()))
+            .collect();
+        let expected = [
+            (Some("Fun"), "Vacation"),
+            (Some("Utilities"), "Electric"),
+            (Some("Utilities"), "Water"),
+            (None, "Apples"),
+            (None, "Books"),
+        ];
+        assert_eq!(all, expected);
     }
 
     #[tokio::test]

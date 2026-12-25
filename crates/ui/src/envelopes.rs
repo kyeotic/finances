@@ -118,8 +118,7 @@ pub fn EnvelopesPage() -> impl IntoView {
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                     let everything = StoredValue::new((all.clone(), categories));
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
-                    let (ready, waiting): (Vec<_>, Vec<_>) = rest.into_iter().partition(|e| e.balance_cents.is_some());
-                    let none = ready.is_empty() && waiting.is_empty();
+                    let none = rest.is_empty();
                     let table = move |rows: Vec<Envelope>| {
                         (!rows.is_empty()).then(|| view! { <Table rows everything open refresh /> })
                     };
@@ -145,17 +144,7 @@ pub fn EnvelopesPage() -> impl IntoView {
                         </div>
                         {move || create.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
                         {none.then(|| view! { <p class="empty">"None yet."</p> })}
-                        {table(ready)}
-                        {(!waiting.is_empty())
-                            .then(|| {
-                                view! {
-                                    <h2>"Without a balance"</h2>
-                                    <p>
-                                        "These came from Beacon, which doesn't export what's in them. Give one a balance, and KyFy funds it and counts its transactions from the next day on."
-                                    </p>
-                                }
-                            })}
-                        {table(waiting)}
+                        {table(rest)}
                         {(!archived.is_empty())
                             .then(|| {
                                 view! {
@@ -197,7 +186,10 @@ fn Table(
                     {(e.next_cents > 0).then(|| view! { <small>{format!("+{} next", money(e.next_cents))}</small> })}
                 </td>
                 <td class="number">
-                    {e.balance_cents.map(|b| view! { <span class="amount" class:out=b < 0>{money(b)}</span> })}
+                    {match e.balance_cents {
+                        Some(b) => view! { <span class="amount" class:out=b < 0>{money(b)}</span> }.into_any(),
+                        None => view! { <small>"Not set"</small> }.into_any(),
+                    }}
                 </td>
                 <td class="tools">
                     <button
@@ -224,6 +216,27 @@ fn Table(
             }}
         }
     };
+    // Each group under a heading, like the days of the transactions. The server sorts by group.
+    let grouped = rows.iter().any(|e| e.group.is_some());
+    let groups = rows
+        .chunk_by(|a, b| a.group == b.group)
+        .map(|group| {
+            let name = group[0].group.clone().unwrap_or("No group".into());
+            view! {
+                <tbody>
+                    {grouped
+                        .then(|| {
+                            view! {
+                                <tr class="heading">
+                                    <th colspan="5" scope="rowgroup">{name}</th>
+                                </tr>
+                            }
+                        })}
+                    {group.iter().cloned().map(row).collect_view()}
+                </tbody>
+            }
+        })
+        .collect_view();
     view! {
         <table class="labels envelopes">
             <thead>
@@ -235,7 +248,7 @@ fn Table(
                     <th class="tools"></th>
                 </tr>
             </thead>
-            <tbody>{rows.into_iter().map(row).collect_view()}</tbody>
+            {groups}
         </table>
     }
 }
@@ -249,6 +262,7 @@ fn EditEnvelope(
 ) -> impl IntoView {
     let id = StoredValue::new(e.id.clone());
     let name = RwSignal::new(e.name.clone());
+    let group = RwSignal::new(e.group.clone().unwrap_or_default());
     let had = e.balance_cents;
     let balance = RwSignal::new(had.map(typed).unwrap_or_default());
     let chosen = RwSignal::new(
@@ -314,6 +328,7 @@ fn EditEnvelope(
             };
             let settings = EnvelopeSettings {
                 name: name.get_untracked(),
+                group: Some(group.get_untracked()),
                 archived,
                 categories: chosen.get_untracked(),
                 funding: rule.map(|rule| EnvelopeFunding {
@@ -435,6 +450,13 @@ fn EditEnvelope(
         })
     };
     let archived = e.archived;
+    let mut groups: Vec<_> = everything.with_value(|(all, _)| {
+        all.envelopes
+            .iter()
+            .filter_map(|e| e.group.clone())
+            .collect()
+    });
+    groups.dedup();
 
     view! {
         <form
@@ -444,18 +466,24 @@ fn EditEnvelope(
                 save.dispatch_local(archived);
             }
         >
+            {had.is_none()
+                .then(|| {
+                    view! {
+                        <p class="wide">
+                            "Beacon doesn't export what's in an envelope. Give it a balance, and KyFy funds it and counts its transactions from the next day on."
+                        </p>
+                    }
+                })}
             <label>"Name" <input bind:value=name /></label>
+            <label>"Group" <input list="groups" placeholder="No group" bind:value=group /></label>
+            <datalist id="groups">
+                {groups.into_iter().map(|g| view! { <option value=g></option> }).collect_view()}
+            </datalist>
             {text("Balance ($)", balance, "Not set")}
             <div class="wide">
                 <span>"Categories"</span>
                 <div class="bar">{picked}</div>
-                <small>
-                    {if had.is_some() {
-                        "Transactions in these categories go here, from today on."
-                    } else {
-                        "Transactions in these categories go here, from today on. The balance counts them from tomorrow."
-                    }}
-                </small>
+                <small>"Transactions in these categories go here, from today on."</small>
             </div>
             <label>
                 "Funding"
@@ -500,7 +528,11 @@ fn MoveMoney(
             .envelopes
             .iter()
             .filter(|e| e.balance_cents.is_some() && !e.archived && e.id != from.get_value());
-        others.map(|e| (e.id.clone(), e.name.clone())).collect()
+        let name = |e: &Envelope| match &e.group {
+            Some(group) => format!("{group}: {}", e.name),
+            None => e.name.clone(),
+        };
+        others.map(|e| (e.id.clone(), name(e))).collect()
     });
     let amount = RwSignal::new(String::new());
     let to = RwSignal::new(String::new());

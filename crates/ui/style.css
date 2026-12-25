@@ -437,6 +437,7 @@ td.name > .logo {
 .envelopes .name { width: 24%; }
 .envelopes .holds, .envelopes .how { color: var(--muted); }
 .envelopes .how small { display: block; white-space: nowrap; }
+.envelopes .heading + tr td { border-top-color: transparent; }
 .envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
 .envelopes .editing .edit + .move { margin-top: 18px; }
 .archived { margin-top: 28px; }
@@ -505,7 +506,7 @@ td.name > .logo {
 .ledger .category { width: 16%; }
 .ledger thead .number { width: 122px; }
 .ledger .tools { width: 56px; }
-.day th {
+.heading th {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -515,13 +516,13 @@ td.name > .logo {
   font-size: 14px;
   font-weight: 700;
 }
-.day span {
+.heading span {
   margin-left: 10px;
   color: var(--muted);
   font-weight: 500;
 }
 /* The band above draws the line. */
-.day + .row td { border-top-color: transparent; }
+.heading + .row td { border-top-color: transparent; }
 td.name > div {
   display: flex;
   flex-direction: column;
@@ -1123,15 +1124,15 @@ td.name > div {
   /* A transaction is a card: name and amount, then its note, then where it's filed. */
   .ledger, .ledger tbody { display: block; }
   .ledger thead { display: none; }
-  .ledger tbody:first-of-type .day th {
+  .ledger tbody:first-of-type .heading th, .envelopes tbody:first-of-type .heading th {
     border-top: 0;
     border-radius: 13px 13px 0 0;
   }
-  .day, .day th, .editing, .editing td {
+  .heading, .heading th, .editing, .editing td {
     display: block;
     height: auto;
   }
-  .day th { padding-inline: 14px; }
+  .heading th { padding-inline: 14px; }
   .row {
     display: flex;
     flex-wrap: wrap;
@@ -1140,7 +1141,7 @@ td.name > div {
     padding: 11px 6px 11px 62px;
     border-top: 1px solid var(--line);
   }
-  .day + .row { border-top: 0; }
+  .heading + .row { border-top: 0; }
   .ledger .row td {
     width: auto;
     height: auto;
@@ -1218,6 +1219,12 @@ td.name > div {
     padding: 9px 14px;
   }
   .labels tr + tr { border-top: 1px solid var(--line); }
+  .labels tr.heading {
+    display: block;
+    padding: 0;
+  }
+  .labels tr.heading::before { content: none; }
+  .labels .heading + tr { border-top: 0; }
   .labels tbody tr td {
     width: auto;
     height: auto;

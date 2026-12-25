@@ -29,13 +29,26 @@ Chosen while building it:
 - There are two kinds of rules, a fixed amount and ready by a date. Beacon's third, Flexible Catch-Up, is
   left out. He was asked whether he uses it, and didn't say.
 
+## Groups
+
+kyeotic asked for groups, such as Utilities for electric, gas, garbage and water, that look like the days in the
+[transaction list](transactions.md#grouped-by-day). They use the same heading.
+
+Chosen while building it:
+
+- One types a group's name in the envelope's form, which suggests the ones there are. There is no page for groups.
+- Groups are in alphabetical order. Envelopes without one are last, under "No group". Without any group,
+  there are no headings.
+- Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
+  apart. What a missing balance means is explained in the form.
+
 ## Balances
 
 - An overspent envelope is below zero and red, as he confirmed. Other balances are in ink, not green:
   green is for money that comes in.
 - He settled that KyFy's rule wins over Beacon's bucket, and that Free-to-Spend waits until there are bank
   balances. So the page can't say yet when envelopes promise more than there is.
-- Envelopes from Beacon are in a list of their own, "Without a balance", until he gives them one. Bringing
-  balances and rules over from Beacon is to be a second feature.
+- Beacon's envelopes say "Not set" until he gives them a balance. Bringing balances and rules over from
+  Beacon is to be a second feature.
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
 - An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.
