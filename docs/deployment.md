@@ -34,7 +34,17 @@ gets nothing but the health checks.
 **The first person to log in becomes the owner**, whom the internal API acts as. Anyone with an
 account in the Auth0 tenant can log in, so do it yourself right after the first deploy.
 
-After that, `just deploy` is all a release takes. `just redeploy` skips the image build.
+After that, `just deploy` is all a release takes, with no AWS session: also when it adds or changes a
+secret in `.env`. `just redeploy` skips the image build.
+
+**Infrastructure changes are a step of their own, before the deploy.** `aws-login`, `just infra-plan`
+and `just infra-deploy` are needed only:
+
+- after a change to `infra/*.tf` or to a `TF_VAR_*` in `.env`, such as turning Litestream on or off
+- after changing the tunnel or the Access application in Cloudflare's dashboard
+
+`just deploy` doesn't notice that such a change is waiting. It asks for `aws-login` itself only when
+`infra/stack.env` is missing or lacks a Terraform output, as in a new checkout.
 
 ## Secrets
 
@@ -48,7 +58,9 @@ Terraform outputs ─────────────┘
   inputs. Bitwarden Secrets Manager holds the shared copy, and `.vault-sync.toml` maps
   the two.
 - **`infra/stack.env`** (gitignored) is what the stack gets. `infra/deploy` derives it from the
-  Terraform outputs and an allowlist of names from `.env`; never edit it by hand.
+  Terraform outputs and an allowlist of names from `.env`; never edit it by hand. A rebuild takes the
+  names from `.env` afresh and keeps the Terraform outputs the file already has, which only
+  `just infra-deploy` replaces.
 - **In the containers**, Compose turns the secrets into files in `/run/secrets`, which the server
   reads at startup, so `docker inspect` doesn't show them.
 
@@ -112,8 +124,8 @@ The admin `.env` never reaches the host. `infra/deploy` refuses to write `infra/
 allowlist matches the variables the compose file uses, so nothing gets there by accident. A setting
 that isn't secret goes straight in the compose file's `environment:`.
 
-`just deploy` rebuilds `infra/stack.env` only when it's older than its inputs, so a routine deploy
-needs no AWS session.
+`just deploy` rebuilds `infra/stack.env` when it's older than `.env`, the compose file or
+`infra/deploy`.
 
 Uptime Kuma can watch `http://finances:8080/readyz` over the `monitoring` network.
 

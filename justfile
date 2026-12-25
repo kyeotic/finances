@@ -70,7 +70,7 @@ secrets env_file:
 infra-plan:
     infra/deploy plan
 
-# terraform apply, then rebuild the stack's env file (infra/stack.env)
+# terraform apply, then rebuild infra/stack.env with its outputs. Needs `aws-login`; for changes to infra/*.tf
 infra-deploy:
     infra/deploy apply
 
@@ -80,7 +80,7 @@ infra-validate:
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/infra:/w" -w /w -e HOME=/tmp hashicorp/terraform:1.13.4 validate
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/infra:/w" -w /w -e HOME=/tmp hashicorp/terraform:1.13.4 fmt -check
 
-# Rebuild infra/stack.env (or another env file) from .env and the Terraform outputs (no apply)
+# Rebuild infra/stack.env (or another env file) from .env, keeping the Terraform outputs it already has
 deploy-env file="":
     infra/deploy env {{file}}
 
@@ -110,9 +110,8 @@ image: registry-login build
 deploy-preflight:
     infra/preflight
 
-# Terraform outputs change only through `just infra-deploy`, which rebuilds the env file anyway,
-# so a routine deploy needs no AWS session. After changing infra outside Terraform (e.g. a rotated
-# tunnel token), run `just deploy-env`.
+# Never runs Terraform for a routine deploy: its outputs change only through `just infra-deploy`, so
+# the rebuild keeps those already in the file.
 # Rebuild infra/stack.env only if it's missing or older than .env, the compose file or infra/deploy
 deploy-env-if-stale:
     #!/usr/bin/env bash

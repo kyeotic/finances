@@ -1,6 +1,6 @@
 # The app's homelab stack, deployed from this repo: `just deploy` (stack-sync, SSH mode; the
 # connection is in ~/.stack-sync.toml). The env file is infra/stack.env, written by
-# `just infra-deploy` (never the admin .env: stack-sync copies the whole file to the host).
+# infra/deploy (never the admin .env: stack-sync copies the whole file to the host).
 #
 # Public at https://finance.kye.dev through the tunnel, behind Cloudflare Access (8080 has no host
 # port). Host port 8082 is the internal API: the same /api for scripts on the LAN
