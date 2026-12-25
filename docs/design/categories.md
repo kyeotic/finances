@@ -35,11 +35,13 @@ that survive it: a recategorization makes a new default, which a choice for a si
 overrides, even if the default changes later. How that works is in
 [`transactions.md`](../transactions.md#a-merchants-default-category).
 
+He also set the order of the options: "Only this one", which is the default, then "All", because these two
+will be used most, then "Earlier too" and "Later too".
+
 Chosen while building it:
 
-- Four options above the categories: "Only this one", "Earlier too", "Later too" and "All". It always
-  opens with the first, so that changing one transaction is still one click, and changing many never
-  happens by habit.
+- The options are above the categories. The picker opens with the default every time, whatever was chosen
+  last, so that changing many never happens by habit.
 - Earlier and later are counted from the transaction, not from today. In his history, few merchants have
   several categories, and most of those changed once, on some day. "Later too" on the first transaction
   after such a change does exactly that.

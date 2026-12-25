@@ -670,8 +670,8 @@ fn Pick(
         view! {
             <div class="reach">
                 <div role="radiogroup" aria-label="Which transactions to change">
-                    {option(None, "Only this one")} {option(Some(Reach::Earlier), "Earlier too")}
-                    {option(Some(Reach::Later), "Later too")} {option(Some(Reach::All), "All")}
+                    {option(None, "Only this one")} {option(Some(Reach::All), "All")}
+                    {option(Some(Reach::Earlier), "Earlier too")} {option(Some(Reach::Later), "Later too")}
                 </div>
                 {last}
                 {text}
