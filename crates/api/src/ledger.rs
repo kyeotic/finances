@@ -77,7 +77,7 @@ pub struct Logo {
 /// `data:` URLs. `POST /api/labels/merchants/{id}/logo/find` has Claude find the addresses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LookUpLogo {
-    /// An image or a web page. `https://` can be left out.
+    /// An image or a web page, where `https://` can be left out, or an image itself as a `data:` URL.
     pub address: String,
 }
 

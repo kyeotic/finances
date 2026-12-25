@@ -8,7 +8,7 @@
 use crate::logos;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use finances_api::ledger::MAX_LOGO;
 use reqwest::Url;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -23,9 +23,15 @@ const PER_PAGE: usize = 8;
 const OFFERED: usize = 12;
 
 /// The images at `address` that could be a logo, the best first, as `data:` URLs: the image itself, or
-/// the icons and the preview image of a page. The error is for the user.
+/// the icons and the preview image of a page. An address that is a `data:` URL already holds its image.
+/// The error is for the user.
 pub async fn look_up(address: &str) -> Result<Vec<String>> {
     let address = address.trim();
+    if let Some(data) = address.strip_prefix("data:") {
+        let image = inline(data)?;
+        logos::check(&image)?;
+        return Ok(vec![data_url(&image)]);
+    }
     let address = match address.split_once("://") {
         Some(("http" | "https", rest)) => rest,
         Some(_) => bail!("It isn't a web address."),
@@ -84,6 +90,24 @@ pub async fn look_up_all(addresses: &[String]) -> Vec<String> {
     }
     found.truncate(OFFERED);
     found
+}
+
+/// The file in a `data:` URL, from after its scheme.
+fn inline(url: &str) -> Result<Vec<u8>> {
+    let incomplete = "The image's data isn't complete. Copy all of it.";
+    let (kind, data) = url.split_once(',').context(incomplete)?;
+    if !kind.ends_with(";base64") {
+        // Text, such as an SVG.
+        return Ok(data.into());
+    }
+    // Some pages escape what base64 has besides letters and digits, or leave out the padding.
+    let data = data
+        .replace("%2B", "+")
+        .replace("%2F", "/")
+        .replace("%3D", "=");
+    STANDARD_NO_PAD
+        .decode(data.trim_end_matches('='))
+        .context(incomplete)
 }
 
 fn data_url(image: &[u8]) -> String {
@@ -273,6 +297,33 @@ mod tests {
         // A name that leads to one of our own machines.
         let e = look_up("localhost").await.unwrap_err();
         assert!(format!("{e:?}").contains("no public address"), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn an_address_can_be_the_image_itself() {
+        // The bytes 89 50 4e 47 fb fe, whose base64 has both special characters.
+        let png = "data:image/png;base64,iVBOR/v+";
+        for address in [png, " data:image/png;base64,iVBOR%2Fv%2B\n"] {
+            assert_eq!(look_up(address).await.unwrap(), [png], "{address}");
+        }
+        let padded = "data:image/png;base64,iVBORw==";
+        for address in [
+            padded,
+            "data:;base64,iVBORw",
+            "data:image/png;base64,iVBORw%3D%3D",
+        ] {
+            assert_eq!(look_up(address).await.unwrap(), [padded], "{address}");
+        }
+        for (address, why) in [
+            ("data:image/png;base64", "isn't complete"),
+            ("data:image/png;base64,iVBORw0KG…AAA", "isn't complete"),
+            ("data:image/svg+xml,<svg/>", "isn't a PNG"),
+            ("data:image/svg+xml;base64,PHN2Zy8+", "isn't a PNG"),
+            ("data:image/png;base64,PHN2Zy8+", "isn't a PNG"),
+        ] {
+            let e = look_up(address).await.unwrap_err().to_string();
+            assert!(e.contains(why), "{address}: {e}");
+        }
     }
 
     #[test]

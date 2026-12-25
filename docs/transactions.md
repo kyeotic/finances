@@ -137,7 +137,8 @@ merchant, and removing it brings the source's back. A click on a logo offers thr
 - **An address**, of an image or a website. For a website, `crates/server/src/web.rs` finds its icons and
   its preview image, and the user picks one. The server is inside the home network, so it only connects
   to public IPv4 addresses, over https, and checks each redirect too. Some sites, such as McDonald's, turn
-  away anything that isn't a browser.
+  away anything that isn't a browser. A `data:` address, which some sites have instead of a link to an
+  image, holds the image itself, so nothing is fetched.
 - **Claude** (`claude.rs`), if the server has a key ([`deployment.md`](deployment.md#claude)). It gets the
   merchant's name, searches the web and names up to four pages, which are then looked up like an address
   the user gave. Its answer is never saved without the user picking an image.
