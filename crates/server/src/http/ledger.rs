@@ -135,7 +135,10 @@ async fn logo(
         .await
         .map_err(|e| {
             tracing::warn!(error = %format!("{e:#}"), "merchant logo");
-            Failed(StatusCode::BAD_GATEWAY, "can't fetch the logo".into())
+            Failed(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "can't fetch the logo".into(),
+            )
         })?
         .ok_or(StoreError::NotFound)?;
     Ok((
@@ -188,7 +191,7 @@ async fn find_logo(
     let pages = claude.logo_pages(&name).await.map_err(|e| {
         tracing::warn!(error = %format!("{e:#}"), "asking Claude for a logo");
         Failed(
-            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
             format!("Claude didn't answer: {e}"),
         )
     })?;

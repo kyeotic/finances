@@ -33,7 +33,7 @@ fn configured(s: &AppState) -> Result<Arc<Plaid>, Failed> {
 fn plaid_failed(e: anyhow::Error) -> Failed {
     let msg = format!("{e:#}");
     tracing::warn!(error = %msg, "plaid");
-    Failed(StatusCode::BAD_GATEWAY, msg)
+    Failed(StatusCode::SERVICE_UNAVAILABLE, msg)
 }
 
 async fn items(

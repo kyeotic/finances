@@ -292,7 +292,8 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(api::ApiError { error: msg.into() })).into_response()
 }
 
-/// An error response from a handler.
+/// An error response from a handler. When another service fails it's a 503, never a 502 or 504:
+/// Cloudflare replaces those with a page of its own, so the user wouldn't see our text.
 struct Failed(StatusCode, String);
 
 impl IntoResponse for Failed {
@@ -372,7 +373,7 @@ async fn login(State(s): State<AppState>, Query(q): Query<LoginQuery>) -> Respon
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "login: provider unavailable");
                 login_page(
-                    StatusCode::BAD_GATEWAY,
+                    StatusCode::SERVICE_UNAVAILABLE,
                     "The login provider isn't reachable right now.",
                 )
             }
