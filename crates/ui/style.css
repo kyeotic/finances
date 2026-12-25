@@ -802,6 +802,9 @@ td.name > div {
 .flow path.tinted:hover, .flow path.tinted.open { fill: oklch(var(--stream-hover) var(--hue)); }
 .flow rect { fill: var(--muted); }
 .flow rect.tinted { fill: oklch(var(--bar-tint) var(--hue)); }
+/* The surplus or shortfall. */
+.flow path.in, .flow path.out { fill: color-mix(in oklab, currentcolor 28%, var(--paper)); }
+.flow rect.in, .flow rect.out { fill: currentcolor; }
 .tag {
   position: absolute;
   display: flex;

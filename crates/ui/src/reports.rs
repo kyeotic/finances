@@ -239,6 +239,11 @@ pub fn ReportsPage() -> impl IntoView {
         };
         let (money_in, money_out) = (sum(true), sum(false));
         let left = money_in + money_out;
+        let (name, class) = match left {
+            1.. => (SURPLUS, "amount in"),
+            0 => (SURPLUS, "amount"),
+            _ => (SHORTFALL, "amount out"),
+        };
         view! {
             <dl class="summary">
                 <div>
@@ -250,8 +255,8 @@ pub fn ReportsPage() -> impl IntoView {
                     <dd><Amount cents=money_out /></dd>
                 </div>
                 <div>
-                    <dt>{if left < 0 { SHORTFALL } else { LEFT_OVER }}</dt>
-                    <dd class="amount">{money(left.abs())}</dd>
+                    <dt>{name}</dt>
+                    <dd class=class>{money(left.abs())}</dd>
                 </div>
             </dl>
         }
@@ -416,7 +421,7 @@ fn Period(
     }
 }
 
-const LEFT_OVER: &str = "Left over";
+const SURPLUS: &str = "Surplus";
 const SHORTFALL: &str = "Shortfall";
 
 /// Where things are. Across is in percent of the width, down is in pixels.
@@ -457,6 +462,34 @@ const GAP: f64 = 10.0;
 /// About as tall as a line of capitals.
 const THIN: f64 = 14.0;
 
+#[derive(Clone, Copy)]
+enum Color {
+    Gray,
+    /// A category folder's, by its hue.
+    Folder(u32),
+    /// The green and red of money.
+    In,
+    Out,
+}
+
+impl Color {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Gray => "",
+            Self::Folder(_) => "tinted",
+            Self::In => "in",
+            Self::Out => "out",
+        }
+    }
+
+    fn style(self) -> Option<String> {
+        match self {
+            Self::Folder(hue) => Some(format!("--hue: {hue}")),
+            _ => None,
+        }
+    }
+}
+
 /// One end of the diagram, or a folder in the middle of it.
 #[derive(Clone)]
 struct Item {
@@ -465,7 +498,7 @@ struct Item {
     name: String,
     /// Negative is money out.
     cents: i64,
-    hue: Option<u32>,
+    color: Color,
 }
 
 /// An [`Item`]'s text. `y` is its middle.
@@ -483,7 +516,7 @@ struct Bar {
     x: f64,
     y: f64,
     height: f64,
-    hue: Option<u32>,
+    color: Color,
 }
 
 /// A stream from one bar to another.
@@ -511,7 +544,11 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             .as_ref()
             .map_or_else(|| "No category".into(), |c| c.name.clone()),
         cents: f.cents,
-        hue: f.category.as_ref().and_then(|c| hues.get(&c.id).copied()),
+        color: f
+            .category
+            .as_ref()
+            .and_then(|c| hues.get(&c.id))
+            .map_or(Color::Gray, |hue| Color::Folder(*hue)),
     };
     let mut sources: Vec<Item> = flows.iter().filter(|f| f.cents > 0).map(item).collect();
     // What went out: each folder with its categories, or what has none alone.
@@ -540,16 +577,16 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
     uses.sort_by_key(|(group, _)| group.cents);
     let money_in: i64 = sources.iter().map(|i| i.cents).sum();
     let money_out: i64 = uses.iter().map(|(group, _)| -group.cents).sum();
-    let rest = |name: &str, cents| Item {
+    let rest = |name: &str, cents, color| Item {
         part: None,
         name: name.into(),
         cents,
-        hue: None,
+        color,
     };
     if money_in > money_out {
-        uses.insert(0, (rest(LEFT_OVER, money_in - money_out), vec![]));
+        uses.insert(0, (rest(SURPLUS, money_in - money_out, Color::In), vec![]));
     } else if money_in < money_out {
-        sources.push(rest(SHORTFALL, money_out - money_in));
+        sources.push(rest(SHORTFALL, money_out - money_in, Color::Out));
     }
     let total = money_in.max(money_out);
     let tall = |i: &Item| i.cents.unsigned_abs() as f64 * s.total / total as f64;
@@ -561,7 +598,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             x: middle,
             y: TOP,
             height: s.total,
-            hue: None,
+            color: Color::Gray,
         }],
         tags: vec![],
         total,
@@ -576,7 +613,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             x: left,
             y: top,
             height,
-            hue: item.hue,
+            color: item.color,
         });
         d.streams.push(Stream {
             item: item.clone(),
@@ -609,7 +646,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             x: folders,
             y: top,
             height,
-            hue: group.hue,
+            color: group.color,
         });
         d.streams.push(Stream {
             item: group.clone(),
@@ -643,7 +680,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
                 x: categories,
                 y: top,
                 height,
-                hue: item.hue,
+                color: item.color,
             });
             d.streams.push(Stream {
                 item: item.clone(),
@@ -688,7 +725,6 @@ fn Diagram(
     on_cleanup(move || resized.remove());
     let is_open = move |part: &Part| address.read().open.as_ref() == Some(part);
 
-    let hue = |hue: Option<u32>| hue.map(|h| format!("--hue: {h}"));
     let stream = move |s: Stream| {
         let ([x0, x1], [y0, y1]) = (s.x, s.y);
         let (bend, height) = ((x0 + x1) / 2.0, s.height.max(1.0));
@@ -701,10 +737,10 @@ fn Diagram(
         view! {
             <path
                 d=path
-                class:tinted=s.item.hue.is_some()
+                class=s.item.color.class()
                 class:opens=part.is_some()
                 class:open=move || part.as_ref().is_some_and(is_open)
-                style=hue(s.item.hue)
+                style=s.item.color.style()
                 on:click=move |_| {
                     if let Some(part) = &toggled {
                         go.run((address.get_untracked().toggling(part), false));
@@ -717,7 +753,10 @@ fn Diagram(
     };
     let tag = move |t: Tag| {
         let Item {
-            part, name, cents, ..
+            part,
+            name,
+            cents,
+            color,
         } = t.item;
         let style = format!("left: {}%; top: {}px; width: {}%", t.x, t.y, t.width);
         let place = format!("tag {}", t.class);
@@ -726,7 +765,7 @@ fn Diagram(
                 <div class=place class:thin=t.thin style=style>
                     <span class="text">
                         <span>{name}</span>
-                        <span class="amount">{plain_dollars(cents)}</span>
+                        <span class=format!("amount {}", color.class())>{plain_dollars(cents)}</span>
                     </span>
                 </div>
             }
@@ -781,8 +820,8 @@ fn Diagram(
                                     y=b.y
                                     width=sizes.bar
                                     height=b.height.max(1.0)
-                                    class:tinted=b.hue.is_some()
-                                    style=hue(b.hue)
+                                    class=b.color.class()
+                                    style=b.color.style()
                                 />
                             }
                         })

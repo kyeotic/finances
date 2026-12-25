@@ -12,6 +12,8 @@ kyeotic asked for this one, the first report at `/reports`:
 - One can choose the period: a month, the year to date, an old year or all time. It starts with the
   current month.
 - Categories can be hidden.
+- What a period has left over is called **Surplus** and is green. What it is short of, the **Shortfall**, is
+  red.
 - A click on a category lists its transactions, the latest or the largest first. The list
   is the one on `/transactions`, so that editing works the same.
 - The list is below the report, which has all the height it needs. Only the page as a whole scrolls, never
@@ -25,9 +27,10 @@ Chosen while building it:
 
 ### The diagram
 
-- What came in and what went out are never equal. The difference is **Left over**, on the right, or
+- What came in and what went out are rarely equal. The difference is the **Surplus**, on the right, or the
   **Shortfall**, on the left. It doesn't say "savings", as KyFy doesn't know where the money went or came
-  from. It's gray, because it isn't a category, and it can't be opened.
+  from. Its bar and amount are in the strong red or green of money, which no category has. It has no plus or
+  minus, as its name says which it is, and it can't be opened.
 - A category is on one side, with its sum. A refund therefore makes its category smaller, and a category
   with more refunds than purchases is on the left. The line under the diagram says so, because "Money in"
   and "Money out" differ from those on `/transactions`, which add up each side.
