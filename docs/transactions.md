@@ -13,6 +13,7 @@ Beacon Budget are the sources so far, and both may report the same purchase.
 | `aliases` | which of those a source's own name means |
 | `merchant_defaults` | the category of a merchant's transactions from a day on |
 | `not_duplicates` | look-alikes the user said are two transactions |
+| `purchases` | what a store charged at once, and the transaction that paid for it |
 
 Amounts are whole cents, and money out is negative. Plaid's sign is the other way round. The date is
 when a transaction was authorized, or when it posted if the source doesn't say; Beacon exports the
@@ -144,6 +145,36 @@ merchant, and removing it brings the source's back. A click on a logo offers thr
 - **Claude** (`claude.rs`), if the server has a key ([`deployment.md`](deployment.md#claude)). It gets the
   merchant's name, searches the web and names up to four pages, which are then looked up like an address
   the user gave. Its answer is never saved without the user picking an image.
+
+## Notes from Amazon
+
+kyeotic asked for notes that say what an Amazon purchase was, without typing them. Amazon's "Ordered" and
+"Shipped" emails come in through a webhook ([`deployment.md`](deployment.md#webhooks)).
+`crates/server/src/amazon.rs` takes the order number, the total and the items from each.
+
+**The items are categories.** Since July 2026 Amazon's emails don't name products. The subject says
+"Ordered 3 items: Office, Pantry, and more", and the note is that text without its first word, or only
+"Office" for a single item. Amazon has no setting that brings the names back. The note doesn't choose a
+category in KyFy: kyeotic does that himself.
+
+**An email is a row of `purchases`**, which waits until its transaction is there. After every email and
+every import, `match_purchases` in `store/purchases.rs` looks for transactions of exactly that amount at
+Amazon, from 2 days before the order to 5 days after the latest email about it. The nearest day wins. If
+two are equally near, neither gets a note, because it could be the wrong one.
+
+Amazon charges each shipment by itself. A "Shipped" email with the order's total is the same purchase, and
+moves the end of the wait. One with another total is a purchase of its own, and the whole order's row then
+finds nothing.
+
+**The note is shown only if there is no other.** The user's wins, also an empty one, and then a source's
+(`NOTE` in `store/ledger.rs`). It's worked out on every read and never copied, so **Undo my edits** brings
+it back.
+
+What gets no note: refunds, an order partly paid with a gift card if the email's total doesn't say so, and
+purchases from before the webhook was set up, unless Pigeon sends their emails again.
+
+The table isn't only for Amazon. Another store needs its own reader, and a condition in `AT_STORE` that
+recognizes its transactions.
 
 ## Sources never overwrite the user
 

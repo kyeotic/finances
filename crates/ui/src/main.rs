@@ -5,6 +5,7 @@ mod ledger;
 mod logo;
 mod reports;
 mod transactions;
+mod webhooks;
 mod when;
 
 use finances_api::ledger::LabelKind;

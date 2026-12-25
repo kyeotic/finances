@@ -988,6 +988,28 @@ td.name > div {
 }
 .list label select { margin-left: auto; }
 
+/* A webhook's form opens under it. */
+.webhooks li { flex-wrap: wrap; }
+.webhooks li > small + button { margin-right: -14px; }
+.webhooks .edit {
+  flex: 1 0 100%;
+  padding: 4px 0 8px;
+  font-weight: 400;
+}
+.webhooks .edit label { display: grid; }
+.webhooks .edit select { margin-left: 0; }
+.edit > .wide { grid-column: 1 / -1; }
+.wide .bar { flex-wrap: nowrap; }
+.wide .bar button { flex: none; }
+.edit > p { margin: 0; }
+.edit .delete { margin-left: auto; }
+.new-webhook {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
 /* ---- phones ---- */
 
 @media (max-width: 760px) {

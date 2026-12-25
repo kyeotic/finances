@@ -30,6 +30,7 @@ services:
       - "8082:8081"   # internal API, whole LAN, TLS only; the bearer key is the gate
     environment:
       INTERNAL_BIND: 0.0.0.0:8081
+      WEBHOOK_ORIGIN: http://finances:8080   # how Pigeon reaches it, on the monitoring network
       OIDC_ISSUER: ${OIDC_ISSUER:?err}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?err}
       PUBLIC_URL: ${PUBLIC_URL:?err}
@@ -49,7 +50,9 @@ services:
       - { source: anthropic_api_key, uid: "65532", mode: 0400 }
     networks:
       - default      # the tunnel reaches http://finances:8080 here
-      - monitoring   # Uptime Kuma checks http://finances:8080/readyz (no port, no auth, no Access token)
+      # Uptime Kuma checks http://finances:8080/readyz, and Pigeon posts to /webhooks/… (no port, no
+      # Access token; Pigeon signs its requests)
+      - monitoring
     logging:
       driver: json-file
       options: { max-size: "2m", max-file: "3" }

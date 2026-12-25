@@ -1,7 +1,8 @@
-//! `/accounts`: the linked bank logins, linking another, and importing transactions. Plaid's page
+//! `/accounts`: the linked bank logins, linking another, importing transactions, and webhooks. Plaid's page
 //! returns here.
 
 use crate::logo::Logo;
+use crate::webhooks::Webhooks;
 use crate::{Nav, api, count, source_name, when};
 use finances_api::ledger::{Account, AssignAccount, Imported, ImportedLogos, UnassignedAccount};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
@@ -175,6 +176,8 @@ pub fn Accounts() -> impl IntoView {
                 />
             </label>
             <BeaconLogos />
+
+            <Webhooks />
         </main>
     }
 }

@@ -42,13 +42,21 @@ pub struct PlaidArgs {
     /// The secret of that environment: Plaid has one for each.
     #[arg(long, env = "PLAID_SECRET", hide_env_values = true)]
     pub plaid_secret: Option<String>,
-    /// Seals the access tokens in the database (32 bytes hex, `secrets init`). Losing it means
-    /// linking every bank again.
+    /// Seals the access tokens in the database, and the secrets of webhooks (32 bytes hex, `secrets
+    /// init`). Losing it means linking every bank and saving those secrets again.
     #[arg(long, env = "PLAID_TOKEN_KEY", hide_env_values = true)]
     pub plaid_token_key: Option<String>,
 }
 
 impl PlaidArgs {
+    /// `PLAID_TOKEN_KEY`, also when Plaid is off.
+    pub fn token_key(&self) -> Result<Option<Key>> {
+        let key = self.plaid_token_key.as_deref().map(str::trim);
+        key.filter(|k| !k.is_empty())
+            .map(|k| Key::from_hex(k).context("PLAID_TOKEN_KEY"))
+            .transpose()
+    }
+
     /// The client when Plaid is on, its settings checked. `public_url` is where Plaid's page
     /// returns to.
     pub fn checked(&self, public_url: Option<&str>) -> Result<Option<Plaid>> {
@@ -64,9 +72,10 @@ impl PlaidArgs {
         let need = |v, name| set(v).with_context(|| format!("PLAID_ENV needs {name}"));
         let client_id = need(self.plaid_client_id.as_deref(), "PLAID_CLIENT_ID")?;
         let secret = need(self.plaid_secret.as_deref(), "PLAID_SECRET")?;
-        let token_key = need(self.plaid_token_key.as_deref(), "PLAID_TOKEN_KEY")?;
         let public_url = need(public_url, "PUBLIC_URL")?;
-        let token_key = Key::from_hex(token_key).context("PLAID_TOKEN_KEY")?;
+        let token_key = self
+            .token_key()?
+            .context("PLAID_ENV needs PLAID_TOKEN_KEY")?;
         Plaid::new(
             environment,
             base_url,

@@ -49,6 +49,7 @@ before trying another branch with a migration: `just stop`, `just prod-sync`, `j
 | `crates/server/src/plaid.rs` | linking banks through Plaid ([`docs/plaid.md`](docs/plaid.md)) |
 | `crates/server/src/logos.rs`, `web.rs`, `claude.rs` | merchants' logos: keeping them, looking for them on the web, asking Claude where they are ([`docs/transactions.md`](docs/transactions.md#logos)) |
 | `crates/server/src/store/ledger.rs` | transactions from every source ([`docs/transactions.md`](docs/transactions.md)) |
+| `crates/server/src/webhooks.rs`, `amazon.rs` | webhooks: signed requests from other services, and the receivers that process them ([`docs/deployment.md`](docs/deployment.md#webhooks)); notes from Amazon's emails ([`docs/transactions.md`](docs/transactions.md#notes-from-amazon)) |
 | `crates/api` | JSON types shared by the server and the UI |
 | `crates/sql`, `crates/crypto` | a small SQL layer; authenticated encryption |
 | `migrations/` | SQLite migrations, applied at startup |

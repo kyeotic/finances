@@ -31,6 +31,7 @@ getrandom = "0.3"
 jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
 base64 = "0.22"
 sha2 = "0.10"
+hmac = "0.12"
 csv = "1"
 percent-encoding = "2"
 time = { version = "0.3", features = ["parsing", "formatting", "macros"] }

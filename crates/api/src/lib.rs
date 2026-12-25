@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod ledger;
 pub mod plaid;
+pub mod webhooks;
 
 /// The body of every error response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

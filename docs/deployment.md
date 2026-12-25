@@ -10,7 +10,7 @@ SQLite → hourly snapshot → the homelab's restic run
 ```
 
 The server checks Cloudflare Access's token on every request, so reaching port 8080 some other way
-gets nothing but the health checks.
+gets nothing but the health checks and the [webhooks](#webhooks), which check a signature instead.
 
 ## Before the first deploy
 
@@ -106,14 +106,15 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `INTERNAL_TLS_KEY` | required unless `INTERNAL_BIND` is loopback | its TLS key, which clients pin |
 | `PLAID_ENV` | unset (Plaid is off) | `sandbox` or `production`; needs `PUBLIC_URL` too |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | required with `PLAID_ENV` | Plaid's credentials for that environment |
-| `PLAID_TOKEN_KEY` | required with `PLAID_ENV` | seals the Plaid access tokens in the database |
+| `PLAID_TOKEN_KEY` | required with `PLAID_ENV` | seals the Plaid access tokens and the [webhooks](#webhooks)' secrets in the database; without it, no webhook can be made |
 | `ANTHROPIC_API_KEY` | unset (Claude is off) | Claude looks for merchants' logos: see [Claude](#claude) |
+| `WEBHOOK_ORIGIN` | `http://` and `BIND` | the start of webhooks' addresses: see [Webhooks](#webhooks) |
 | `LOG_FORMAT`, `RUST_LOG` | `json`, `info` in the image | |
 
 To rotate a generated secret:
 `cargo run -p finances-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
 `just deploy-env` and `just redeploy`. Rotating `SESSION_KEY` logs everyone out.
-`PLAID_TOKEN_KEY` can't be rotated: the bank logins stored under it would have to be linked again.
+`PLAID_TOKEN_KEY` can't be rotated: the bank logins stored under it would have to be linked again, and the webhooks' secrets saved again.
 
 ## Claude
 
@@ -130,6 +131,52 @@ every user's clicks are billed to the one key.
    `just redeploy`. `just dev` picks it up by itself.
 
 To turn it off, blank the line and do the same.
+
+## Webhooks
+
+A webhook is an address where another service sends something to KyFy. The user makes them on `/accounts`,
+under **Webhooks**, and picks a **receiver** for each, which decides what happens with what arrives. There
+is one so far:
+
+| Receiver | What it does |
+|---|---|
+| Amazon orders | turns Amazon's emails, sent by Pigeon, into notes ([`transactions.md`](transactions.md#notes-from-amazon)) |
+
+**Connecting Pigeon**, the mail app on the same Docker host:
+
+1. On `/accounts`, make a webhook with the receiver "Amazon orders", and copy its address. It's on the
+   `monitoring` network (`WEBHOOK_ORIGIN` in the compose file), so the emails never leave the host.
+2. In Pigeon, under Settings > Webhooks, add one with that address and "Just the text".
+3. Pigeon shows its secret once. Paste it into the webhook's form in KyFy and save.
+4. Send a test from Pigeon. It should be answered with 204.
+5. Only then switch the webhook on in the rule that matches Amazon's emails. "Ordered" and "Shipped" are the
+   ones that count, and others are ignored.
+6. For notes on older purchases, use "Send past emails…" on that rule.
+
+**Secrets are in the database**, not in `.env`: sealed with `PLAID_TOKEN_KEY` and bound to their webhook.
+The server never sends one back. Losing that key means saving them again.
+
+Requests are signed the way [Standard Webhooks](https://www.standardwebhooks.com) describes: HMAC-SHA256 over
+the id, the time and the body. The signature takes the place of Cloudflare Access on these addresses alone,
+and from outside, Access still blocks them. A request signed more than 5 minutes ago is refused. One that was
+already handled changes nothing, and neither does an email that Pigeon sends again under a new id. Pigeon's
+side is in its repo, in `docs/webhooks.md`. After a new secret in Pigeon, the old one works for another 24
+hours.
+
+| Answer | Why |
+|---|---|
+| 204 | done, or nothing to do |
+| 401 | the signature is wrong or too old, or the secret isn't saved yet |
+| 404 | the webhook was deleted |
+| 422 | a new "Ordered" or "Shipped" email without an order number or total: Amazon probably changed its layout, and `crates/server/src/amazon.rs` needs a look |
+
+Pigeon tries again after any answer but a 2xx, for about 21 hours, and then notifies its user. The server's
+log has the reason, without anything from the email. Its guide suggests a 2xx for an email that can't be
+used. KyFy answers 422 on purpose, because the notification is how kyeotic learns of a new layout. A past
+email that can't be read gets 204 and a line in the log.
+
+To add a receiver, add it to `Receiver` in `crates/api/src/webhooks.rs`. The compiler then points to the
+places that need it: its text in the UI and its handler in `crates/server/src/http/webhooks.rs`.
 
 ## The stack
 

@@ -199,10 +199,15 @@ fn logo(merchant_id: &str, since: Option<String>) -> Option<Logo> {
     })
 }
 
+/// The note of a transaction of [`LEDGER`]: the user's, else the sources', else what a store's email said
+/// was bought. The user clears it with an empty one.
+const NOTE: &str = "COALESCE(t.user_note, t.note, \
+    (SELECT group_concat(p.description, '; ') FROM purchases p WHERE p.transaction_id = t.id))";
+
 fn columns() -> String {
     format!(
         "t.id, t.date, t.amount_cents, t.pending, \
-         COALESCE(t.user_description, m.name, t.description), COALESCE(t.user_note, t.note), acc.name, \
+         COALESCE(t.user_description, m.name, t.description), {NOTE}, acc.name, \
          m.id, m.name, c.id, c.name, b.id, b.name, \
          CASE WHEN c.id IS NULL THEN (SELECT r.category_key FROM transaction_reports r \
              WHERE r.transaction_id = t.id AND r.source = 'plaid' AND r.removed_at IS NULL \
@@ -527,6 +532,7 @@ impl Database {
         stmts.extend(resolve(user_id));
         let changed = self.exec(stmts).await?;
         self.find_transfers(user_id).await?;
+        self.match_purchases(user_id).await?;
         done.updated += seen_at.into_iter().filter(|i| changed[*i] > 0).count();
         Ok(done)
     }
@@ -1058,11 +1064,11 @@ impl Database {
             _ => "",
         };
         if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-            conditions.push_str(
+            conditions.push_str(&format!(
                 " AND (instr(lower(COALESCE(t.user_description, m.name, t.description)), lower(?)) \
-                 OR instr(lower(COALESCE(t.user_note, t.note, '')), lower(?)) OR EXISTS \
+                 OR instr(lower(COALESCE({NOTE}, '')), lower(?)) OR EXISTS \
                  (SELECT 1 FROM transaction_reports r WHERE r.transaction_id = t.id AND instr(lower(r.raw_description), lower(?))))",
-            );
+            ));
             p.extend(params![q, q, q]);
         }
         let sums = self
@@ -1361,7 +1367,8 @@ impl Database {
         ];
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
-        self.find_transfers(user_id).await
+        self.find_transfers(user_id).await?;
+        self.match_purchases(user_id).await
     }
 
     // ---- possible duplicates ----------------------------------------------------------------
@@ -1425,6 +1432,10 @@ impl Database {
                 params![a, b, user_id],
             ),
             Stmt::new(
+                "UPDATE purchases SET transaction_id = ? WHERE transaction_id = ? AND user_id = ?",
+                params![a, b, user_id],
+            ),
+            Stmt::new(
                 "DELETE FROM transactions WHERE id = ? AND user_id = ?",
                 params![b, user_id],
             ),
@@ -1432,7 +1443,8 @@ impl Database {
         stmts.extend(learn(user_id));
         stmts.extend(resolve(user_id));
         self.exec(stmts).await?;
-        self.find_transfers(user_id).await
+        self.find_transfers(user_id).await?;
+        self.match_purchases(user_id).await
     }
 
     /// `a` and `b` are two transactions: don't ask again.
@@ -1520,13 +1532,13 @@ fn save_report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const LINE: &str = "Checking";
 
     /// A report of `amount_cents` on `date` with the bank's text `raw`.
-    fn report(external_id: &str, date: &str, amount_cents: i64, raw: &str) -> NewReport {
+    pub fn report(external_id: &str, date: &str, amount_cents: i64, raw: &str) -> NewReport {
         NewReport {
             account_key: LINE.into(),
             external_id: external_id.into(),
@@ -1579,7 +1591,7 @@ mod tests {
         }
     }
 
-    fn delivery(source: &'static str, reports: Vec<NewReport>) -> Delivery<'static> {
+    pub fn delivery(source: &'static str, reports: Vec<NewReport>) -> Delivery<'static> {
         Delivery {
             source,
             sandbox: false,
@@ -1597,7 +1609,7 @@ mod tests {
     }
 
     /// A user whose Beacon and Plaid accounts are the same one of ours.
-    async fn setup() -> (Database, String) {
+    pub async fn setup() -> (Database, String) {
         let db = Database::in_memory().await;
         let user = db.local_user().await.unwrap();
         let mut account_id = None;
@@ -1615,7 +1627,7 @@ mod tests {
         (db, user)
     }
 
-    async fn all(db: &Database, user: &str) -> Vec<Transaction> {
+    pub async fn all(db: &Database, user: &str) -> Vec<Transaction> {
         db.transactions(user, false, &Filter::default())
             .await
             .unwrap()

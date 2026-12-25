@@ -25,6 +25,8 @@ kyeotic asked for the description column to be called Name, and for a Note colum
 - A click on the note edits it in place. Enter or leaving the field saves, and Escape cancels.
 - With a mouse, "Add note" appears only on the row under the pointer, so that empty notes don't fill the
   column. On a phone, a first note is added in the edit form.
+- An Amazon purchase without a note shows what its email said was bought. It looks like any other note,
+  and is edited the same way.
 
 ## Logos
 

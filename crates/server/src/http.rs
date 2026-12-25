@@ -4,11 +4,13 @@
 
 mod ledger;
 mod plaid;
+mod webhooks;
 
 use crate::auth::{self, Auth};
 use crate::claude::Claude;
 use crate::plaid::Plaid;
 use crate::store::{Database, StoreError};
+use crate::webhooks::Webhooks;
 use axum::Router;
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::request::Parts;
@@ -29,6 +31,7 @@ pub struct AppState {
     pub plaid: Option<Arc<Plaid>>,
     /// `None`: Claude is off.
     pub claude: Option<Arc<Claude>>,
+    pub webhooks: Webhooks,
 }
 
 /// The `/api` routes, shared by both listeners (the auth in `AppState` decides who's calling).
@@ -37,12 +40,13 @@ fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/me", get(me))
         .nest("/plaid", plaid::routes())
+        .nest("/webhooks", webhooks::routes())
         .merge(ledger::routes())
         .fallback(|| async { err(StatusCode::NOT_FOUND, "no such API route") })
         .layer(axum::middleware::from_fn(auth::require_csrf_header))
 }
 
-/// The public listener (behind the tunnel): health, `/api`, login and the UI.
+/// The public listener (behind the tunnel): health, `/api`, login, webhooks and the UI.
 pub fn router(state: AppState, ui_dir: Option<PathBuf>) -> Router {
     let login = Router::new()
         .route("/login", get(login))
@@ -88,7 +92,11 @@ pub fn router(state: AppState, ui_dir: Option<PathBuf>) -> Router {
         app = app.fallback_service(ui);
     }
     let csp = content_security_policy(&scripts);
-    app.layer(axum::middleware::from_fn_with_state(state, require_access))
+    let receivers = webhooks::receivers().with_state(state.clone());
+    // Webhooks are apart from that layer: a signature takes its place. `app` is merged into them and not
+    // the other way round, because the fallback of the one merged last is kept, and it needs the layer.
+    receivers
+        .merge(app.layer(axum::middleware::from_fn_with_state(state, require_access)))
         .layer(axum::middleware::map_response(move |res: Response| {
             security_headers(res, csp.clone())
         }))
@@ -488,6 +496,7 @@ mod tests {
                 db,
                 plaid: None,
                 claude: None,
+                webhooks: Webhooks::new(None, ""),
             },
             None,
         );
@@ -523,6 +532,7 @@ mod tests {
             db,
             plaid: None,
             claude: None,
+            webhooks: Webhooks::new(None, ""),
         };
         let path = format!("/api/labels/merchants/{cafe}/logo");
         for app in [router(state.clone(), None), internal_router(state)] {
@@ -534,9 +544,8 @@ mod tests {
         }
     }
 
-    /// Requests that didn't come through Cloudflare Access get the health checks and nothing else.
-    #[tokio::test]
-    async fn oidc_mode_refuses_requests_around_access() {
+    /// The app as deployed.
+    async fn deployed() -> (Router, Database) {
         let oidc = auth::Oidc::new(auth::OidcConfig {
             issuer: "https://id.example.test".into(),
             client_id: "client".into(),
@@ -548,16 +557,26 @@ mod tests {
         })
         .unwrap();
         let db = Database::in_memory().await;
+        let key = finances_crypto::Key::from_bytes(&[7; 32]);
+        let keys = finances_crypto::Keyring::new(key, vec![]);
         let auth = Auth::Oidc(std::sync::Arc::new(oidc));
         let app = router(
             AppState {
                 auth,
-                db,
+                db: db.clone(),
                 plaid: None,
                 claude: None,
+                webhooks: Webhooks::new(Some(keys), "http://finances.test:8080"),
             },
             None,
         );
+        (app, db)
+    }
+
+    /// Requests that didn't come through Cloudflare Access get the health checks and nothing else.
+    #[tokio::test]
+    async fn oidc_mode_refuses_requests_around_access() {
+        let (app, _) = deployed().await;
         for path in ["/", "/api/me", "/auth/login"] {
             let res = send(app.clone(), "GET", path).await;
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path}");
@@ -566,6 +585,196 @@ mod tests {
             let res = send(app.clone(), "GET", path).await;
             assert_eq!(res.status(), StatusCode::OK, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_amazon_email_needs_a_signature_and_no_access_token() {
+        use crate::webhooks::tests::{SECRET, sign};
+        use finances_api::webhooks::{Receiver, WebhookInput};
+        let (app, db) = deployed().await;
+        let user = db.local_user().await.unwrap();
+        let input = WebhookInput {
+            name: "Orders".into(),
+            receiver: Receiver::Amazon,
+        };
+        let id = db.create_webhook(&user, &input).await.unwrap().id;
+        let path = format!("/webhooks/{id}");
+        let key = finances_crypto::Key::from_bytes(&[7; 32]);
+        let sealed = finances_crypto::Keyring::new(key, vec![]).seal(
+            SECRET.as_bytes(),
+            &Webhooks::aad(&id),
+            auth::nonce24(),
+        );
+        let post = async |headers: HeaderMap, body: &str| {
+            let mut req = Request::post(&path)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            *req.headers_mut() = headers;
+            app.clone().oneshot(req).await.unwrap().status()
+        };
+        let request = |kind: &str, text: &str| {
+            serde_json::json!({
+                "type": kind,
+                "timestamp": "2026-03-02T10:00:00Z",
+                "data": { "rule": { "id": "r", "name": "Amazon" }, "email": {
+                    "date": "2026-03-02T09:59:00+00:00",
+                    "subject": "Ordered 1 item: Office",
+                    "from": [{ "name": "Amazon.com", "address": "auto-confirm@amazon.com" }],
+                    "text": text,
+                    "html": null,
+                } },
+            })
+            .to_string()
+        };
+        let waiting = async || {
+            let user = db.local_user().await.unwrap();
+            db.waiting_purchases(&user).await
+        };
+        let order = request(
+            "email.matched",
+            "Order # 111-0000001-0000001 Grand Total: 5.0 USD",
+        );
+        let now = auth::now();
+        let status = post(sign("a", now, &order), &order).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "no secret saved yet");
+        db.save_webhook_secret(&user, &id, &sealed).await.unwrap();
+        let status = post(HeaderMap::new(), &order).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let status = post(sign("a", now, "{}"), &order).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(waiting().await, 0);
+
+        let test = request("webhook.test", "");
+        assert_eq!(
+            post(sign("t", now, &test), &test).await,
+            StatusCode::NO_CONTENT
+        );
+        let changed = request("email.matched", "Amazon has a new layout");
+        let status = post(sign("b", now, &changed), &changed).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(waiting().await, 0);
+        assert_eq!(
+            post(sign("a", now, &order), &order).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(waiting().await, 1);
+
+        // The rest of what Pigeon's docs/webhooks.md asks of a receiver.
+        let empty = serde_json::json!({
+            "type": "email.matched",
+            "timestamp": "2026-03-02T10:00:00.000Z",
+            "data": { "backfill": false, "email": {
+                "message_id": null, "date": null, "received_at": null, "subject": null,
+                "from": [], "text": null, "html": null,
+            } },
+        });
+        let unknown = r#"{"type":"email.moved","timestamp":"2026-03-02T10:00:00Z","data":{}}"#;
+        let past = changed.replacen(r#""rule""#, r#""backfill":true,"rule""#, 1);
+        let large = request("webhook.test", &"x".repeat(25_000_000));
+        for body in [&empty.to_string(), unknown, &past, &large] {
+            let status = post(sign("c", now, body), body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        // An email sent again has a new id, and the same shipment isn't charged twice.
+        let shipped = |total: &str| {
+            let text = format!("Order # 111-0000002-0000002 Total {total} USD");
+            request("email.matched", &text)
+                .replace("Ordered 1", "Shipped 1")
+                .replacen(r#""date""#, r#""message_id":"m@amazon.com","date""#, 1)
+        };
+        for id in ["d", "e"] {
+            let status = post(sign(id, now, &shipped("7.0")), &shipped("7.0")).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(waiting().await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_user_manages_their_webhooks_and_never_sees_a_secret() {
+        use crate::webhooks::tests::SECRET;
+        use finances_api::webhooks::{Receiver, Webhook, WebhookInput};
+        let db = Database::in_memory().await;
+        let local_user = db.local_user().await.unwrap();
+        let keys =
+            finances_crypto::Keyring::new(finances_crypto::Key::from_bytes(&[7; 32]), vec![]);
+        let app = router(
+            AppState {
+                auth: Auth::None { local_user },
+                db: db.clone(),
+                plaid: None,
+                claude: None,
+                webhooks: Webhooks::new(Some(keys), "http://finances.test:8080/"),
+            },
+            None,
+        );
+        let call = async |method: &str, path: &str, body: String| {
+            let req = Request::builder()
+                .method(method)
+                .uri(format!("/api/webhooks{path}"))
+                .header("x-requested-with", "finances-ui")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        };
+        let list = async || -> Vec<Webhook> {
+            let (_, body) = call("GET", "", String::new()).await;
+            assert!(!body.contains("whsec_"));
+            serde_json::from_str(&body).unwrap()
+        };
+        let input = |name: &str| format!(r#"{{"name":"{name}","receiver":"amazon"}}"#);
+        for name in ["One", " Two "] {
+            let (status, _) = call("POST", "", input(name)).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = call("POST", "", input(" ")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let unknown = r#"{"name":"x","receiver":"other"}"#.to_string();
+        assert!(call("POST", "", unknown).await.0.is_client_error());
+        let made = list().await;
+        assert_eq!(made.len(), 2, "the same receiver twice is fine");
+        let two = made.iter().find(|w| w.name == "Two").unwrap();
+        let address = format!("http://finances.test:8080/webhooks/{}", two.id);
+        assert_eq!((&two.url, two.has_secret), (&address, false));
+
+        let secret = |s: &str| format!(r#"{{"secret":"{s}"}}"#);
+        let path = format!("/{}/secret", two.id);
+        let (status, _) = call("PUT", &path, secret("hunter2")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call("PUT", &path, secret(SECRET)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = call("PUT", &format!("/{}", two.id), input("Renamed")).await;
+        assert_eq!(status, StatusCode::OK);
+        let now: Vec<_> = list().await;
+        let now: Vec<_> = now
+            .iter()
+            .map(|w| (w.name.as_str(), w.has_secret))
+            .collect();
+        assert!(now.contains(&("Renamed", true)) && now.contains(&("One", false)));
+        let stored = db.webhook_at(&two.id).await.unwrap().secret.unwrap();
+        assert!(!stored.ct.contains("whsec_"), "sealed");
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        let theirs = WebhookInput {
+            name: "x".into(),
+            receiver: Receiver::Amazon,
+        };
+        assert!(db.webhooks(&other).await.unwrap().is_empty());
+        assert!(db.update_webhook(&other, &two.id, &theirs).await.is_err());
+        assert!(
+            db.save_webhook_secret(&other, &two.id, &stored)
+                .await
+                .is_err()
+        );
+        assert!(db.delete_webhook(&other, &two.id).await.is_err());
+
+        let (status, _) = call("DELETE", &format!("/{}", two.id), String::new()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list().await.len(), 1);
     }
 
     #[tokio::test]
@@ -582,6 +791,7 @@ mod tests {
             db,
             plaid: None,
             claude: None,
+            webhooks: Webhooks::new(None, ""),
         });
         let res = send(app.clone(), "GET", "/api/me").await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);

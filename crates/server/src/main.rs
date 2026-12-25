@@ -1,3 +1,4 @@
+mod amazon;
 mod auth;
 mod beacon;
 mod claude;
@@ -12,6 +13,7 @@ mod sqlexec;
 mod store;
 mod transfers;
 mod web;
+mod webhooks;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -60,6 +62,8 @@ struct ServeArgs {
     plaid: plaid::PlaidArgs,
     #[command(flatten)]
     claude: claude::ClaudeArgs,
+    #[command(flatten)]
+    webhooks: webhooks::WebhookArgs,
     #[arg(long, env = "BIND", default_value = "0.0.0.0:8080")]
     bind: String,
     /// Directory with the built UI (index.html + assets). Unset = API only.
@@ -290,11 +294,19 @@ async fn serve(args: ServeArgs) -> Result<()> {
         internal,
         plaid,
         claude,
+        webhooks,
         bind,
         ui_dir,
     } = args;
     // Check the settings before touching the database.
     let internal = internal.checked()?;
+    let origin = webhooks.webhook_origin.filter(|o| !o.trim().is_empty());
+    let webhooks = webhooks::Webhooks::new(
+        plaid
+            .token_key()?
+            .map(|key| finances_crypto::Keyring::new(key, vec![])),
+        &origin.unwrap_or_else(|| format!("http://{bind}")),
+    );
     let plaid = plaid.checked(auth_args.public_url.as_deref())?;
     if let Some(p) = &plaid {
         tracing::info!(environment = p.environment(), "Plaid is on");
@@ -343,6 +355,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         db,
         plaid: plaid.map(std::sync::Arc::new),
         claude: claude.map(std::sync::Arc::new),
+        webhooks,
     };
     // The internal listener acts as the owner, the first user.
     let internal_app = match internal {

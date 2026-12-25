@@ -1037,6 +1037,7 @@ mod tests {
             db: db.clone(),
             plaid: None,
             claude: None,
+            webhooks: crate::webhooks::Webhooks::new(None, ""),
         };
         let app = crate::http::router(state, Some(dir.clone()));
         let open = |path: &'static str, accept: &'static str, cookie: &str| {

@@ -3,8 +3,12 @@
 
 pub mod ledger;
 mod plaid;
+mod purchases;
+mod webhooks;
 
 pub use plaid::{NewItem, OpenLink, SyncItem};
+pub use purchases::Purchase;
+pub use webhooks::WebhookRow;
 
 use crate::sqlexec::Db;
 use finances_sql::{Row, Sql, SqlError, Stmt, params, split_statements};
@@ -34,6 +38,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         10,
         include_str!("../../../migrations/0010_merchant_logos.sql"),
     ),
+    (11, include_str!("../../../migrations/0011_purchases.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -73,7 +78,9 @@ impl Database {
             s.db.query(Stmt::new("SELECT id FROM users", vec![]))
                 .await?
         {
-            s.find_transfers(&r.str(0)?).await?;
+            let user = r.str(0)?;
+            s.find_transfers(&user).await?;
+            s.match_purchases(&user).await?;
         }
         Ok(s)
     }

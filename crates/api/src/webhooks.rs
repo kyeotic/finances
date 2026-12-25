@@ -1,0 +1,52 @@
+//! `/api/webhooks`: the addresses where other services send us something.
+
+use serde::{Deserialize, Serialize};
+
+/// What processes the requests of a webhook. The user picks one for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Receiver {
+    /// Notes on Amazon's transactions, from its emails, which Pigeon sends.
+    Amazon,
+}
+
+impl Receiver {
+    pub const ALL: [Receiver; 1] = [Receiver::Amazon];
+
+    /// As in JSON and in the database.
+    pub fn key(self) -> &'static str {
+        match self {
+            Receiver::Amazon => "amazon",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.key() == key)
+    }
+}
+
+/// `GET /api/webhooks` lists them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    pub receiver: Receiver,
+    /// Where the sender posts to.
+    pub url: String,
+    /// The sender's secret is saved. Without it, every request is refused.
+    pub has_secret: bool,
+}
+
+/// `POST /api/webhooks` makes one, and `PUT /api/webhooks/{id}` changes it. `DELETE` removes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebhookInput {
+    pub name: String,
+    pub receiver: Receiver,
+}
+
+/// `PUT /api/webhooks/{id}/secret`: what the sender signs with. It's never sent back.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WebhookSecret {
+    /// `whsec_…`
+    pub secret: String,
+}

@@ -1,0 +1,14 @@
+# Design: webhooks
+
+Part of KyFy's [design](../design.md). How they work is in
+[`docs/deployment.md`](../deployment.md#webhooks).
+
+kyeotic asked for a Webhooks section on the Accounts page, where webhooks are created and managed. Each has a
+receiver, picked from a list, that processes what arrives. Amazon is one of the receivers and has no section
+of its own. He also asked for the secret to be saved there, and not in `.env`.
+
+- The list shows each webhook's name and receiver, and says "Needs a secret" until it has one.
+- The other service makes the secret, and needs the address first. So creating a webhook opens its form, with
+  the address to copy and the field for the secret.
+- A saved secret is never shown again. The form says that there is one, and a new one replaces it.
+- Under the list of receivers is a sentence on what the chosen one does.
