@@ -243,6 +243,12 @@ taken apart under **Edit**.
 over an older one: it adds the new rows and updates those whose note, category, bucket or description
 changed. A row that is no longer in the export stays.
 
+An export always has every account. Once Plaid has reported an account's transactions, a newer export no
+longer changes that account, and the page says which ones were left out. Otherwise the export would bring in
+again what Plaid has, and any copy that isn't [recognized](#recognizing-the-same-transaction) would be a
+duplicate. The user edits those transactions here, not in Beacon. The first export of an account always
+counts, because it has the years before Plaid's.
+
 The export has no ids, so a row's id is a hash of its account, date, amount and bank text, and a count
 for equal rows. Pending rows are left out. A file with split transactions is refused.
 

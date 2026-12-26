@@ -165,7 +165,8 @@ pub fn Accounts() -> impl IntoView {
             <h2>"Beacon Budget"</h2>
             <p>
                 "In Beacon, open Settings, then Export transactions, and choose All time and CSV. "
-                "Importing a newer export adds what's new and keeps your edits here."
+                "Importing a newer export adds what's new and keeps your edits here. "
+                "It leaves out the accounts that Plaid covers by now."
             </p>
             <label class="file">
                 "Import a CSV file "
@@ -288,10 +289,13 @@ fn Outcome(done: Imported) -> impl IntoView {
         done.added, done.matched, done.updated
     );
     let any = done.added + done.matched + done.updated > 0;
+    let left_out = done.left_out.join(", ");
     view! {
         {(any || !done.needs_accounts).then(|| view! { <p>{counts}</p> })}
         {(done.skipped_pending > 0 && !done.needs_accounts)
             .then(|| view! { <p>"Pending transactions left out: " {done.skipped_pending}</p> })}
+        {(!left_out.is_empty())
+            .then(|| view! { <p>"Left out, because Plaid covers them: " {left_out}</p> })}
         {done.needs_accounts.then(|| view! { <p>"Choose which accounts these are to finish the import."</p> })}
         {done.preparing.then(|| view! { <p>"Plaid is still collecting history. Try again in a minute."</p> })}
         {done.failed.into_iter().map(|e| view! { <p role="alert">{e}</p> }).collect_view()}

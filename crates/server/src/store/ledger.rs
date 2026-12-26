@@ -448,7 +448,10 @@ impl Database {
 
     /// Take in what a source delivered. If it has an account that isn't assigned to one of ours, the
     /// account is remembered for the user to assign and nothing else is stored.
-    pub async fn take_in(&self, user_id: &str, delivery: Delivery<'_>) -> Res<Imported> {
+    ///
+    /// A newer Beacon export doesn't change the accounts that Plaid reports by now. The first one does: it
+    /// has the years before Plaid's.
+    pub async fn take_in(&self, user_id: &str, mut delivery: Delivery<'_>) -> Res<Imported> {
         let _one_at_a_time = self.writing.lock().await;
         let source = delivery.source;
         self.exec(
@@ -470,15 +473,26 @@ impl Database {
         .await?;
         // The source's name for an account -> (its row, our account).
         let mut accounts = HashMap::new();
+        // The source's name for an account that's left out -> ours.
+        let mut covered = HashMap::new();
         for r in self
             .db
             .query(Stmt::new(
-                "SELECT external_key, id, account_id FROM account_sources WHERE user_id = ? AND source = ?",
+                "SELECT s.external_key, s.id, s.account_id, a.name, s.source = 'beacon' \
+                   AND EXISTS (SELECT 1 FROM transaction_reports r WHERE r.account_source_id = s.id) \
+                   AND EXISTS (SELECT 1 FROM account_sources p JOIN transaction_reports r ON r.account_source_id = p.id \
+                     WHERE p.account_id = s.account_id AND p.source = 'plaid') \
+                 FROM account_sources s LEFT JOIN accounts a ON a.id = s.account_id \
+                 WHERE s.user_id = ? AND s.source = ?",
                 params![user_id, source],
             ))
             .await?
         {
-            accounts.insert(r.str(0)?, (r.str(1)?, r.opt_str(2)?));
+            let key = r.str(0)?;
+            if r.bool(4)? {
+                covered.insert(key.clone(), r.str(3)?);
+            }
+            accounts.insert(key, (r.str(1)?, r.opt_str(2)?));
         }
         if delivery
             .accounts
@@ -491,11 +505,21 @@ impl Database {
             });
         }
 
+        delivery
+            .reports
+            .retain(|r| !covered.contains_key(&r.account_key));
         let mut by_account: HashMap<&str, Vec<&NewReport>> = HashMap::new();
         for r in &delivery.reports {
             by_account.entry(&r.account_key).or_default().push(r);
         }
-        let mut done = Imported::default();
+        let mut done = Imported {
+            left_out: delivery
+                .accounts
+                .iter()
+                .filter_map(|a| covered.get(&a.external_key).cloned())
+                .collect(),
+            ..Default::default()
+        };
         let mut stmts = Self::label_stmts(user_id, source, &delivery.reports);
         // Where the reports we already had are in `stmts`.
         let mut seen_at = vec![];
@@ -2311,8 +2335,6 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_merchants_default_follows_it_to_another_name() {
-        let (db, user) = setup().await;
-        // Plaid's own merchant gets a default before Beacon says what the user calls it.
         let row = |id: &str, date: &str, cents| {
             plaid(
                 report(id, date, cents, "CAFE 12"),
@@ -2325,22 +2347,25 @@ pub(super) mod tests {
             row("b", "2026-03-02", -200),
             row("c", "2026-03-03", -300),
         ];
-        db.take_in(&user, delivery(PLAID, rows)).await.unwrap();
-        set_default(&db, &user, "03-02", Reach::All, Some("Treats")).await;
         let export = |merchant: &str| {
             let r = report("1", "2026-03-01", -100, "CAFE 12");
             delivery(BEACON, vec![beacon(r, merchant, "Coffee", "Fun")])
         };
-        let treats = [
-            ("03-01", "Treats"),
-            ("03-02", "Treats"),
-            ("03-03", "Treats"),
-        ];
-        for merchant in ["Cafe", "Cafe Twelve"] {
-            db.take_in(&user, export(merchant)).await.unwrap();
+        // Plaid's own merchant gets a default before Beacon says what the user calls it, or the user
+        // renames it in Beacon.
+        for (first, n) in [(delivery(PLAID, rows), 3), (export("Cafe"), 1)] {
+            let (db, user) = setup().await;
+            db.take_in(&user, first).await.unwrap();
+            set_default(&db, &user, "03-01", Reach::All, Some("Treats")).await;
+            db.take_in(&user, export("Cafe Twelve")).await.unwrap();
             let list = all(&db, &user).await;
-            assert!(list.iter().all(|t| name(&t.merchant) == Some(merchant)));
-            assert_eq!(filed(&db, &user).await, expect(&treats), "{merchant}");
+            assert_eq!(list.len(), n);
+            assert!(
+                list.iter()
+                    .all(|t| name(&t.merchant) == Some("Cafe Twelve"))
+            );
+            let filed = filed(&db, &user).await;
+            assert!(filed.iter().all(|(_, c)| c == "Treats"), "{filed:?}");
         }
     }
 
@@ -2394,6 +2419,66 @@ pub(super) mod tests {
             assert_eq!(list[0].note.as_deref(), Some("with Sam"));
             assert!(list[0].edits.exempt);
         }
+    }
+
+    #[tokio::test]
+    async fn a_newer_export_leaves_out_the_accounts_that_plaid_reports() {
+        let (db, user) = setup().await;
+        let fetched = vec![report("a", "2026-03-02", -450, "CAFE 12")];
+        db.take_in(&user, delivery(PLAID, fetched)).await.unwrap();
+        let broker = |r| NewReport {
+            account_key: "Broker".into(),
+            ..r
+        };
+        let export = |rows| {
+            let mut d = delivery(BEACON, rows);
+            d.accounts.push(SourceAccount {
+                external_key: "Broker".into(),
+                name: "Broker".into(),
+                institution: None,
+                kind: None,
+                mask: None,
+            });
+            d
+        };
+        db.take_in(&user, export(vec![])).await.unwrap();
+        let assign = AssignAccount {
+            id: db.unassigned_accounts(&user, false).await.unwrap()[0]
+                .id
+                .clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+
+        let cafe = |category| {
+            let r = report("1", "2026-03-02", -450, "CAFE 12");
+            beacon(r, "Cafe", category, "Fun")
+        };
+        let first = vec![
+            cafe("Coffee"),
+            report("2", "2021-05-06", -700, "OLD SHOP"),
+            broker(report("3", "2026-03-03", -800, "FUND")),
+        ];
+        let done = db.take_in(&user, export(first)).await.unwrap();
+        assert_eq!((done.added, done.matched), (2, 1), "with the older years");
+        assert!(done.left_out.is_empty());
+
+        // What Plaid would report too, on a day too far away to recognize it.
+        let newer = vec![
+            cafe("Lunch"),
+            report("4", "2026-03-20", -900, "OTHER"),
+            broker(report("5", "2026-03-21", -600, "FUND")),
+        ];
+        let done = db.take_in(&user, export(newer)).await.unwrap();
+        assert_eq!((done.added, done.matched, done.updated), (1, 0, 0));
+        assert_eq!(done.left_out, [LINE]);
+        let list = all(&db, &user).await;
+        let days: Vec<_> = list.iter().map(|t| t.date.as_str()).collect();
+        assert_eq!(
+            days,
+            ["2026-03-21", "2026-03-03", "2026-03-02", "2021-05-06"]
+        );
+        assert_eq!(name(&list[2].category), Some("Coffee"));
     }
 
     /// Two purchases of one amount, so only the text can tell which is which.

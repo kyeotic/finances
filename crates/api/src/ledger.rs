@@ -50,6 +50,8 @@ pub struct Imported {
     pub updated: usize,
     /// Pending rows, which a Beacon import leaves out.
     pub skipped_pending: usize,
+    /// Our accounts that a Beacon import leaves out, because Plaid reports them now.
+    pub left_out: Vec<String>,
     /// Accounts were found that need assigning first. Their transactions aren't in yet: import again
     /// afterwards.
     pub needs_accounts: bool,

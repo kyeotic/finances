@@ -949,7 +949,7 @@ mod tests {
         assert_eq!((fun.balance_cents, fun.funding), (Some(12_000), None));
     }
 
-    /// Plaid says when a deposit posted, and Beacon's earlier day comes with the next import.
+    /// Plaid says when a deposit posted, and Beacon's earlier day comes with its first import.
     #[tokio::test]
     async fn a_deposit_whose_day_or_amount_changes_funds_once() {
         let plaid = |id: &str, date: &str, cents| NewReport {
@@ -959,12 +959,8 @@ mod tests {
         // What the envelope has before the days move by four, and after.
         for (case, before) in [("by hand", 5_000), ("two", 5_000), ("undone", 0)] {
             let (db, user) = setup().await;
-            let old = row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND);
-            import(&db, &user, vec![old.clone()]).await;
-            let old_too = plaid("old too", "2026-02-20", 200_000);
-            db.take_in(&user, delivery(PLAID, vec![old_too]))
-                .await
-                .unwrap();
+            let old = plaid("old", "2026-02-20", 200_000);
+            db.take_in(&user, delivery(PLAID, vec![old])).await.unwrap();
             let schedule_id = income(&db, &user).await;
             let day = "2026-03-01";
             let fun = db.create_envelope(&user, "Fun", day).await.unwrap().id;
@@ -1006,7 +1002,7 @@ mod tests {
             assert_eq!(balance(&db, &user, "Fun").await, Some(before), "{case}");
 
             let earlier = vec![
-                old,
+                row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND),
                 row("1", "2026-03-05", 200_000, "Acme", FREE_TO_SPEND),
                 row("2", "2026-03-05", 60_000, "Acme", FREE_TO_SPEND),
             ];
