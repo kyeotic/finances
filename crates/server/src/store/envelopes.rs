@@ -8,8 +8,8 @@ use crate::funding;
 use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
     BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames,
-    EnvelopeSettings, Envelopes, Frequency, Funding, Move, Payer, PlannedBucket, Repeat, Rule,
-    Schedule, ScheduleSettings, Target,
+    EnvelopeSettings, Envelopes, Frequency, Funding, Group, Move, Payer, PlannedBucket, Repeat,
+    Rule, Schedule, ScheduleSettings, Target,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
@@ -34,7 +34,6 @@ struct Held {
     id: String,
     name: String,
     group: Option<String>,
-    color: Option<String>,
     archived: bool,
     since: Option<String>,
     target: Option<Target>,
@@ -82,7 +81,6 @@ impl Held {
             id: id(),
             name: name.into(),
             group: None,
-            color: None,
             archived: false,
             since: None,
             target: None,
@@ -123,14 +121,13 @@ impl Beacons {
     }
 }
 
-/// The envelopes before a change, and where categories and merchants go.
-struct Now<'a> {
-    held: &'a [Held],
+/// Where categories and merchants go before a change.
+struct Now {
     categories: HashMap<String, String>,
     merchants: HashMap<String, String>,
 }
 
-impl Now<'_> {
+impl Now {
     /// Give the envelope `e` these settings, except for its name. The balance is as it is now, and
     /// categories and merchants go here from `settings.day` on. With `next`, the day after that one, the
     /// balance is as of the end of `settings.day`, and they go here from `next` on.
@@ -143,24 +140,7 @@ impl Now<'_> {
     ) -> Vec<Stmt> {
         let day = settings.day.as_str();
         let from = next.unwrap_or(day);
-        let group = settings.group.as_deref().map(str::trim);
-        let group = group.filter(|g| !g.is_empty());
-        // Written like the others in it, so that it stays one group.
-        let same = group.and_then(|group| {
-            let same = |other: &&Held| {
-                let name = other.group.as_deref();
-                name.is_some_and(|name| name.eq_ignore_ascii_case(group))
-            };
-            let others = self.held.iter().filter(|other| other.id != e.id);
-            others.clone().find(same)
-        });
-        let color = match (same, group) {
-            (Some(other), _) => other.color.as_deref(),
-            (None, Some(group)) if e.group.as_deref() == Some(group) => e.color.as_deref(),
-            _ => None,
-        };
-        let group = same.and_then(|other| other.group.as_deref()).or(group);
-
+        let group = group_name(settings.group.as_deref());
         let target = settings.target.as_ref();
         let (weeks, months) = match target.and_then(|t| t.repeat) {
             Some(Repeat::Weeks(n)) => (Some(n), None),
@@ -174,13 +154,16 @@ impl Now<'_> {
             Some(Rule::ReadyBy) => (Some("ready_by"), None, None),
             Some(Rule::CatchUp { stop_cents }) => (Some("catch_up"), None, *stop_cents),
         };
-        let mut stmts = vec![Stmt::new(
-            "UPDATE envelopes SET group_name = ?, group_color = ?, archived = ?, target_cents = ?, due = ?, \
-               repeat_weeks = ?, repeat_months = ?, schedule_id = ?, rule = ?, amount_cents = ?, stop_cents = ? \
-             WHERE id = ? AND user_id = ?",
+        let mut stmts: Vec<_> = group.map(|g| make_group(user_id, g)).into_iter().collect();
+        stmts.push(Stmt::new(
+            format!(
+                "UPDATE envelopes SET group_name = {GROUP}, archived = ?, target_cents = ?, due = ?, \
+                   repeat_weeks = ?, repeat_months = ?, schedule_id = ?, rule = ?, amount_cents = ?, stop_cents = ? \
+                 WHERE id = ? AND user_id = ?"
+            ),
             params![
+                user_id,
                 group,
-                color,
                 settings.archived,
                 target.map(|t| t.cents),
                 target.and_then(|t| t.due.as_ref()),
@@ -193,7 +176,7 @@ impl Now<'_> {
                 &e.id,
                 user_id
             ],
-        )];
+        ));
         if let Some(balance) = settings.balance_cents {
             let mut add = |kind, cents| {
                 stmts.push(entry(user_id, &e.id, day, kind, cents, None, None));
@@ -360,6 +343,27 @@ fn plain(name: &str) -> String {
     letters.flat_map(char::to_lowercase).collect()
 }
 
+/// A group's name as it's written in the others in it: `?` is the user, and then the name.
+const GROUP: &str = "(SELECT name FROM envelope_groups WHERE user_id = ? AND name = ?)";
+
+/// What the user typed as the group. `None`: no group.
+fn group_name(typed: Option<&str>) -> Option<&str> {
+    typed.map(str::trim).filter(|name| !name.is_empty())
+}
+
+/// Make the group, unless there is one with this name.
+fn make_group(user_id: &str, name: &str) -> Stmt {
+    Stmt::new(
+        "INSERT INTO envelope_groups (id, user_id, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        params![id(), user_id, name],
+    )
+}
+
+/// Where a group's name puts it. An emoji before it doesn't change its place.
+fn group_order(name: &str) -> (String, String) {
+    (plain(name), name.into())
+}
+
 /// Put new names in `all`, by the same keys. No two can have the same one.
 fn rename<'a>(
     all: &mut HashMap<String, String>,
@@ -439,10 +443,11 @@ impl Database {
             .db
             .query(Stmt::new(
                 format!(
-                    "SELECT id, name, archived, since, group_name, group_color, {RULE} \
-                     FROM envelopes WHERE user_id = ?1 AND id NOT IN (SELECT target_id FROM aliases \
+                    "SELECT e.id, e.name, archived, since, g.name, {RULE} FROM envelopes e \
+                     LEFT JOIN envelope_groups g ON g.user_id = e.user_id AND g.name = e.group_name \
+                     WHERE e.user_id = ?1 AND e.id NOT IN (SELECT target_id FROM aliases \
                        WHERE user_id = ?1 AND source = 'beacon' AND kind = 'envelope' AND external_key = ?2) \
-                     ORDER BY name"
+                     ORDER BY e.name"
                 ),
                 params![user_id, FREE_TO_SPEND],
             ))
@@ -455,20 +460,15 @@ impl Database {
                     archived: r.bool(2)?,
                     since: r.opt_str(3)?,
                     group: r.opt_str(4)?,
-                    color: r.opt_str(5)?,
-                    target: target(r, 6)?,
-                    funding: rule(r, 6)?,
+                    target: target(r, 5)?,
+                    funding: rule(r, 5)?,
                     entries: entries.remove(&id).unwrap_or_default(),
                     transactions: transactions.remove(&id).unwrap_or_default(),
                     id,
                 })
             })
             .collect::<Res<Vec<_>>>()?;
-        // An emoji before a group's name doesn't change its place.
-        held.sort_by_cached_key(|e| {
-            let group = e.group.as_deref();
-            (group.is_none(), group.map(plain), e.group.clone())
-        });
+        held.sort_by_cached_key(|e| (e.group.is_none(), e.group.as_deref().map(group_order)));
         Ok(held)
     }
 
@@ -552,7 +552,6 @@ impl Database {
                     id: e.id,
                     name: e.name,
                     group: e.group,
-                    group_color: e.color,
                     archived: e.archived,
                     next_due: e.target.as_ref().and_then(|t| {
                         let due = funding::parse(t.due.as_deref()?)?;
@@ -566,8 +565,69 @@ impl Database {
             .collect();
         Ok(Envelopes {
             envelopes,
+            groups: self.groups(user_id).await?,
             schedules,
         })
+    }
+
+    async fn groups(&self, user_id: &str) -> Res<Vec<Group>> {
+        let find = "SELECT id, name, color FROM envelope_groups WHERE user_id = ?";
+        let rows = self.db.query(Stmt::new(find, params![user_id])).await?;
+        let group = |r: &Row| {
+            Ok(Group {
+                id: r.str(0)?,
+                name: r.str(1)?,
+                color: r.opt_str(2)?,
+            })
+        };
+        let mut groups = rows.iter().map(group).collect::<Res<Vec<_>>>()?;
+        groups.sort_by_cached_key(|g| group_order(&g.name));
+        Ok(groups)
+    }
+
+    /// Make a group without envelopes.
+    pub async fn create_group(&self, user_id: &str, name: &str) -> Res<LabelRef> {
+        let _one_at_a_time = self.writing.lock().await;
+        let Some(name) = group_name(Some(name)) else {
+            return invalid("a group needs a name");
+        };
+        if self.exec(vec![make_group(user_id, name)]).await? != [1] {
+            return invalid(&format!("there is already a group called {name}"));
+        }
+        let groups = self.groups(user_id).await?;
+        let made = groups.into_iter().find(|g| g.name == name);
+        let Group { id, name, .. } = made.ok_or(StoreError::NotFound)?;
+        Ok(LabelRef { id, name })
+    }
+
+    /// Remove a group, if no envelope is in it.
+    pub async fn delete_group(&self, user_id: &str, group_id: &str) -> Res<()> {
+        let delete = "DELETE FROM envelope_groups WHERE id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM envelopes e \
+             WHERE e.user_id = envelope_groups.user_id AND e.group_name = envelope_groups.name)";
+        let delete = Stmt::new(delete, params![group_id, user_id]);
+        if self.exec(vec![delete]).await? != [1] {
+            return invalid("this group isn't there any more, or it has envelopes in it");
+        }
+        Ok(())
+    }
+
+    /// Put an envelope in a group there is, or in none.
+    pub async fn set_group(&self, user_id: &str, envelope: &str, group: Option<&str>) -> Res<()> {
+        let _one_at_a_time = self.writing.lock().await;
+        let group = match group {
+            None => None,
+            Some(id) => {
+                let groups = self.groups(user_id).await?;
+                let its = groups.into_iter().find(|g| g.id == id);
+                Some(its.ok_or(StoreError::NotFound)?.name)
+            }
+        };
+        let set = "UPDATE envelopes SET group_name = ? WHERE id = ? AND user_id = ?";
+        let set = Stmt::new(set, params![group, envelope, user_id]);
+        if self.exec(vec![set]).await? != [1] {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
     }
 
     /// Make an empty envelope. A group that doesn't exist yet is made with it.
@@ -584,14 +644,9 @@ impl Database {
         if name.is_empty() {
             return invalid("an envelope needs a name");
         }
-        let find = |select: &str, name: &str| {
-            self.q1(Stmt::new(
-                format!("SELECT {select} = ? LIMIT 1"),
-                params![user_id, name],
-            ))
-        };
-        let same = "archived FROM envelopes WHERE user_id = ? AND name";
-        if let Some(r) = find(same, name).await? {
+        let same = "SELECT archived FROM envelopes WHERE user_id = ? AND name = ?";
+        let same = self.q1(Stmt::new(same, params![user_id, name])).await?;
+        if let Some(r) = same {
             let archived = if r.bool(0)? {
                 ", which is archived"
             } else {
@@ -599,24 +654,14 @@ impl Database {
             };
             return invalid(&format!("there is already one called {name}{archived}"));
         }
-        let mut group = group
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-            .map(String::from);
-        let mut color = None;
-        if let Some(name) = &group {
-            let same = "group_name, group_color FROM envelopes WHERE user_id = ? AND group_name";
-            // Written like the others in it, so that it stays one group.
-            if let Some(r) = find(same, name).await? {
-                (group, color) = (r.opt_str(0)?, r.opt_str(1)?);
-            }
-        }
+        let group = group_name(group);
         let id = id();
-        self.exec(vec![Stmt::new(
-            "INSERT INTO envelopes (id, user_id, name, since, group_name, group_color) VALUES (?, ?, ?, ?, ?, ?)",
-            params![&id, user_id, name, day, group, color],
-        )])
-        .await?;
+        let mut stmts: Vec<_> = group.map(|g| make_group(user_id, g)).into_iter().collect();
+        stmts.push(Stmt::new(
+            format!("INSERT INTO envelopes (id, user_id, name, since, group_name) VALUES (?, ?, ?, ?, {GROUP})"),
+            params![&id, user_id, name, day, user_id, group],
+        ));
+        self.exec(stmts).await?;
         let name = name.into();
         Ok(LabelRef { id, name })
     }
@@ -649,7 +694,6 @@ impl Database {
             .await?;
 
         let now = Now {
-            held: &held,
             categories: self.assigned(user_id, "category").await?,
             merchants: self.assigned(user_id, "merchant").await?,
         };
@@ -661,7 +705,16 @@ impl Database {
     /// Rename envelopes and groups, all of them or none.
     pub async fn rename_envelopes(&self, user_id: &str, new: &EnvelopeNames) -> Res<()> {
         let _one_at_a_time = self.writing.lock().await;
-        let (mut names, mut groups) = (HashMap::new(), HashMap::new());
+        let all = self.groups(user_id).await?;
+        let ids = all
+            .iter()
+            .map(|g| (g.name.to_ascii_lowercase(), g.id.clone()));
+        let ids: HashMap<_, _> = ids.collect();
+        let groups = all
+            .into_iter()
+            .map(|g| (g.name.to_ascii_lowercase(), g.name));
+        let mut groups: HashMap<_, _> = groups.collect();
+        let mut names = HashMap::new();
         let mut grouped = vec![];
         for r in self
             .db
@@ -674,9 +727,7 @@ impl Database {
             let id = r.str(0)?;
             names.insert(id.clone(), r.str(1)?);
             if let Some(group) = r.opt_str(2)? {
-                let key = group.to_ascii_lowercase();
-                groups.insert(key.clone(), group);
-                grouped.push((id, key));
+                grouped.push((id, group.to_ascii_lowercase()));
             }
         }
         let envelopes = new.envelopes.iter();
@@ -685,23 +736,30 @@ impl Database {
             envelopes.clone().map(|e| (e.id.clone(), e.name.as_str())),
         )?;
         let changed = new.groups.iter();
-        rename(
-            &mut groups,
-            changed.map(|g| (g.from.to_ascii_lowercase(), g.to.as_str())),
-        )?;
+        let changed = changed.map(|g| (g.from.to_ascii_lowercase(), g.to.as_str()));
+        rename(&mut groups, changed.clone())?;
 
         let set = |column: &str, value: &str, id: &str| {
             Stmt::new(
-                format!("UPDATE envelopes SET {column} = ? WHERE id = ? AND user_id = ?"),
+                format!("UPDATE {column} = ? WHERE id = ? AND user_id = ?"),
                 params![value, id, user_id],
             )
         };
+        const ENVELOPE: &str = "envelopes SET name";
+        const GROUP: &str = "envelope_groups SET name";
         // Two may swap their names, which are unique at every step. So each is called by its id in between.
-        let aside = envelopes.clone().map(|e| set("name", &e.id, &e.id));
-        let envelopes = envelopes.map(|e| set("name", &names[&e.id], &e.id));
+        let aside = envelopes.clone().map(|e| set(ENVELOPE, &e.id, &e.id));
+        let aside = aside.chain(
+            changed
+                .clone()
+                .map(|(key, _)| set(GROUP, &ids[&key], &ids[&key])),
+        );
+        let envelopes = envelopes.map(|e| set(ENVELOPE, &names[&e.id], &e.id));
+        let envelopes =
+            envelopes.chain(changed.map(|(key, _)| set(GROUP, &groups[&key], &ids[&key])));
         let grouped = grouped
             .iter()
-            .map(|(id, key)| set("group_name", &groups[key], id));
+            .filter_map(|(id, key)| Some(set("envelopes SET group_name", groups.get(key)?, id)));
         self.exec(aside.chain(envelopes).chain(grouped).collect())
             .await?;
         Ok(())
@@ -826,7 +884,6 @@ impl Database {
         let next = next.map_or(plan.day.clone(), |next| next.to_string());
         let held = self.held(user_id).await?;
         let now = Now {
-            held: &held,
             categories: self.assigned(user_id, "category").await?,
             merchants: self.assigned(user_id, "merchant").await?,
         };
@@ -894,7 +951,7 @@ impl Database {
                 && is_color(color)
             {
                 colors.push(Stmt::new(
-                    "UPDATE envelopes SET group_color = ? WHERE user_id = ? AND group_name = ?",
+                    "UPDATE envelope_groups SET color = ? WHERE user_id = ? AND name = ?",
                     params![color, user_id, group],
                 ));
             }
@@ -1872,7 +1929,9 @@ mod tests {
             (e.categories.len(), e.group.as_deref()),
             (1, Some("🏡 Home"))
         );
-        assert_eq!(e.group_color.as_deref(), Some("#aabb01"));
+        let groups = db.envelopes(&user, "2026-06-01").await.unwrap().groups;
+        let its = groups.iter().find(|g| Some(&g.name) == e.group.as_ref());
+        assert_eq!(its.unwrap().color.as_deref(), Some("#aabb01"));
         let e = envelope(&db, &user, "Music costs").await;
         assert_eq!((e.balance_cents, e.merchants.len()), (Some(12_050), 1));
         let vault = envelope(&db, &user, "Rainy day").await;
@@ -1966,7 +2025,7 @@ mod tests {
             db.set_envelope(&user, &id, &set).await.unwrap();
             ids.push(id);
         }
-        let color = "UPDATE envelopes SET group_color = '#aabb01' WHERE group_name = 'Fun'";
+        let color = "UPDATE envelope_groups SET color = '#aabb01' WHERE name = 'Fun'";
         db.exec(vec![Stmt::new(color, vec![])]).await.unwrap();
         let names = |envelopes: &[(usize, &str)], groups: &[(&str, &str)]| EnvelopeNames {
             envelopes: envelopes
@@ -1985,9 +2044,16 @@ mod tests {
                 .collect(),
         };
         let list = async || {
-            let all = db.envelopes(&user, day).await.unwrap().envelopes;
-            let one = |e: Envelope| (e.group.unwrap_or_default(), e.name, e.group_color.is_some());
-            all.into_iter().map(one).collect::<Vec<_>>()
+            let all = db.envelopes(&user, day).await.unwrap();
+            let one = |e: Envelope| {
+                let its = all
+                    .groups
+                    .iter()
+                    .find(|g| Some(&g.name) == e.group.as_ref());
+                let colored = its.is_some_and(|g| g.color.is_some());
+                (e.group.unwrap_or_default(), e.name, colored)
+            };
+            all.envelopes.into_iter().map(one).collect::<Vec<_>>()
         };
 
         let before = list().await;
@@ -2036,6 +2102,71 @@ mod tests {
         let all = db.envelopes(&user, day).await.unwrap().envelopes;
         let power = all.iter().find(|e| e.name == "Power").unwrap();
         assert_eq!(power.id, ids[0]);
+    }
+
+    #[tokio::test]
+    async fn a_group_can_be_empty_and_envelopes_move_between_groups() {
+        let (db, user) = setup().await;
+        let day = "2026-03-01";
+        let water = db.create_envelope(&user, "Water", Some("Utilities"), day);
+        let water = water.await.unwrap().id;
+        let made = db.create_group(&user, " Fun ").await.unwrap();
+        assert_eq!(made.name, "Fun");
+        for taken in ["fun", "UTILITIES", " "] {
+            assert!(db.create_group(&user, taken).await.is_err());
+        }
+        let groups = async |user: &str| {
+            let all = db.envelopes(user, day).await.unwrap().groups;
+            all.into_iter().map(|g| g.name).collect::<Vec<_>>()
+        };
+        assert_eq!(groups(&user).await, ["Fun", "Utilities"]);
+
+        db.set_group(&user, &water, Some(&made.id)).await.unwrap();
+        assert_eq!(
+            envelope(&db, &user, "Water").await.group.as_deref(),
+            Some("Fun")
+        );
+        assert_eq!(
+            groups(&user).await,
+            ["Fun", "Utilities"],
+            "the empty one stays"
+        );
+        assert!(
+            db.delete_group(&user, &made.id).await.is_err(),
+            "it isn't empty"
+        );
+        assert!(db.set_group(&user, &water, Some("gone")).await.is_err());
+
+        // An empty one is renamed too, and one written differently is the same.
+        let names = EnvelopeNames {
+            envelopes: vec![],
+            groups: vec![GroupName {
+                from: "Utilities".into(),
+                to: "Bills".into(),
+            }],
+        };
+        db.rename_envelopes(&user, &names).await.unwrap();
+        assert_eq!(groups(&user).await, ["Bills", "Fun"]);
+        let gas = db.create_envelope(&user, "Gas", Some("bills"), day).await;
+        assert_eq!(
+            envelope(&db, &user, "Gas").await.group.as_deref(),
+            Some("Bills")
+        );
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(groups(&other).await.is_empty());
+        let theirs = db.create_group(&other, "Fun").await.unwrap().id;
+        assert!(db.set_group(&other, &water, None).await.is_err());
+        assert!(db.set_group(&user, &water, Some(&theirs)).await.is_err());
+
+        db.set_group(&user, &water, None).await.unwrap();
+        assert_eq!(envelope(&db, &user, "Water").await.group, None);
+        assert!(db.delete_group(&other, &made.id).await.is_err());
+        db.delete_group(&user, &made.id).await.unwrap();
+        assert_eq!(groups(&user).await, ["Bills"]);
+        assert_eq!(groups(&other).await, ["Fun"]);
+        assert!(gas.is_ok());
     }
 
     #[tokio::test]

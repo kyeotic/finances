@@ -7,12 +7,12 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Json;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use finances_api::envelopes::{
     BucketPlan, CardEnvelope, Entry, EnvelopeNames, EnvelopeSettings, Envelopes, FundNow, Move,
-    NewEnvelope, Payer, ScheduleSettings,
+    NewEnvelope, Payer, ScheduleSettings, ToGroup,
 };
-use finances_api::ledger::LabelRef;
+use finances_api::ledger::{LabelName, LabelRef};
 use serde::Deserialize;
 
 type Answer<T> = Result<Json<T>, Failed>;
@@ -22,6 +22,9 @@ pub fn routes() -> Router<AppState> {
         .route("/envelopes", get(envelopes).post(create))
         .route("/envelopes/{id}", put(set))
         .route("/envelopes/names", put(rename))
+        .route("/envelopes/groups", post(create_group))
+        .route("/envelopes/groups/{id}", delete(delete_group))
+        .route("/envelopes/{id}/group", put(set_group))
         .route("/envelopes/{id}/entries", get(entries))
         .route("/envelopes/move", post(move_money))
         .route("/accounts/{id}/envelope", put(set_card_envelope))
@@ -76,6 +79,32 @@ async fn rename(
     Json(names): Json<EnvelopeNames>,
 ) -> Answer<()> {
     Ok(Json(s.db.rename_envelopes(&me.uid, &names).await?))
+}
+
+async fn create_group(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Json(new): Json<LabelName>,
+) -> Answer<LabelRef> {
+    Ok(Json(s.db.create_group(&me.uid, &new.name).await?))
+}
+
+async fn delete_group(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Answer<()> {
+    Ok(Json(s.db.delete_group(&me.uid, &id).await?))
+}
+
+async fn set_group(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(to): Json<ToGroup>,
+) -> Answer<()> {
+    let group = to.group_id.as_deref();
+    Ok(Json(s.db.set_group(&me.uid, &id, group).await?))
 }
 
 async fn entries(

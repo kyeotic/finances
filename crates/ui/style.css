@@ -558,6 +558,49 @@ td.name > .logo {
   background: var(--surface);
   box-shadow: var(--shadow);
 }
+/* Dragging an envelope to another group. */
+.grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 36px;
+  margin: -8px 0 -8px -10px;
+  color: var(--muted);
+  opacity: 0.6;
+  vertical-align: middle;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.grip:hover { opacity: 1; }
+.grip svg {
+  width: 10px;
+  stroke: currentcolor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.still .grip { visibility: hidden; }
+.dragged td { opacity: 0.4; }
+.envelopes .target tr, .envelopes .target .heading th { background: color-mix(in oklab, var(--accent) 22%, var(--surface)); }
+.ghost {
+  position: fixed;
+  z-index: 3;
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(8 14 28 / 24%);
+  font-weight: 600;
+  pointer-events: none;
+  transform: translate(14px, -50%);
+}
+:root:has(.ghost) { cursor: grabbing; }
+.nothing button { margin-left: 8px; }
+.envelopes tbody { scroll-margin-top: 16px; }
 .envelopes .folded:last-child .heading th {
   border-end-start-radius: 13px;
   border-end-end-radius: 13px;
@@ -765,9 +808,14 @@ td.name > div {
 .sheet::backdrop { background: rgb(8 14 28 / 12%); }
 
 /* The dialog that adds an envelope. */
-.add-envelope { inset: 0; width: min(420px, 100vw - 16px); height: fit-content; margin: auto; }
+.add-envelope { inset: 0; width: min(420px, 100vw - 16px); height: fit-content; margin: 18vh auto auto; }
 .add-envelope form { grid-template-columns: 1fr; padding: 18px; }
-.add-envelope strong { font-size: 18px; }
+.add-envelope .either button { flex: 1; justify-content: center; }
+.add-envelope .group { min-height: 62px; }
+.add-envelope .group small { display: block; padding-top: 12px; }
+.clearable { display: flex; gap: 4px; align-items: center; }
+.clearable select { flex: 1; min-width: 0; }
+.clearable .icon { flex: none; }
 .add-envelope form > p { margin: 0; }
 
 /* The category picker. Each folder's `--hue` colors it, there and in the table. */
@@ -1433,6 +1481,7 @@ td.name > div {
   }
   .labels .uses::after { content: " transactions"; }
   .envelopes .number { order: 0; }
+  .grip { width: 36px; height: 44px; margin: -12px 0 -12px -14px; }
   .envelopes .holds, .envelopes .how {
     order: 2;
     flex: 1 1 100%;

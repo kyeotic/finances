@@ -20,7 +20,7 @@ use web_sys::{
 const RETRIES: u32 = 2;
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 /// On the page while the user is in the middle of something that a reload would lose.
-const EDITING: &str = "dialog[open], form.edit, td input, .assign, .plan, \
+const EDITING: &str = "dialog[open], form.edit, form.names, td input, .assign, .plan, \
     input[placeholder]:not(:placeholder-shown, form.search *)";
 /// Where the browser keeps the version that this app last reloaded for, so that it can't do so forever.
 const RELOADED_FOR: &str = "finances-reloaded-for";

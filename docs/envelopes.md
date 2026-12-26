@@ -6,6 +6,7 @@ Budget calls them buckets, and an import matches its buckets to them. No money m
 | Table | One row is |
 |---|---|
 | `envelopes` | an envelope, with its target and the rule that funds it |
+| `envelope_groups` | a [group](#groups) of envelopes |
 | `funding_schedules` | an income: who pays, and how often to expect it |
 | `fundings` | one time that a schedule funded its envelopes, and the deposit that triggered it |
 | `funding_deposits` | a deposit that a schedule has seen, with the day it had then |
@@ -38,10 +39,10 @@ has no balance and isn't on `/envelopes`.
 
 ## Groups
 
-A group is only a name on its envelopes, `envelopes.group_name`, like a category's folder: it exists as long
-as an envelope has it. Upper and lower case don't matter, and a second envelope gets the spelling of the
-first. An emoji before the name doesn't change the group's place in the list. The color, `group_color`, comes
-from Beacon, and an envelope that joins the group gets it too.
+A group is a row in `envelope_groups`, with or without envelopes, and `envelopes.group_name` is the name of one. Upper
+and lower case don't matter, and an envelope gets the spelling of the group. A name that no group has makes one. An
+emoji before the name doesn't change the group's place in the list. The color comes from Beacon. Only a group without
+envelopes, archived ones included, can be removed.
 
 `PUT /api/envelopes/names` renames groups and envelopes, all of them or none. An import of Beacon's buckets finds an
 envelope that was renamed, but gives it the name of Beacon's group again.

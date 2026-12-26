@@ -87,8 +87,6 @@ pub struct Envelope {
     pub name: String,
     /// The heading it's under.
     pub group: Option<String>,
-    /// `#rrggbb`, the same for the whole group.
-    pub group_color: Option<String>,
     pub archived: bool,
     /// `None` until the user gives it one: until then it isn't funded, and counts nothing.
     pub balance_cents: Option<i64>,
@@ -110,7 +108,26 @@ pub struct Envelope {
 pub struct Envelopes {
     /// By group, those without one last, and then by name.
     pub envelopes: Vec<Envelope>,
+    /// In the same order, also those without envelopes.
+    pub groups: Vec<Group>,
     pub schedules: Vec<Schedule>,
+}
+
+/// `POST /api/envelopes/groups` makes one from a `LabelName`, and `DELETE /api/envelopes/groups/{id}`
+/// removes one that is empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`
+    pub color: Option<String>,
+}
+
+/// `PUT /api/envelopes/{id}/group` puts an envelope in another group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToGroup {
+    /// `None`: in no group.
+    pub group_id: Option<String>,
 }
 
 /// `POST /api/envelopes` makes one that is empty.

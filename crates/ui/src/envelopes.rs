@@ -5,13 +5,14 @@ use crate::ledger::{Choose, category_name};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames, EnvelopeSettings,
-    Envelopes, Frequency, FundNow, GroupName, Move, NewEnvelope, Payer, Repeat, Rule, Schedule,
-    ScheduleSettings, Target,
+    Envelopes, Frequency, FundNow, Group, GroupName, Move, NewEnvelope, Payer, Repeat, Rule,
+    Schedule, ScheduleSettings, Target, ToGroup,
 };
-use finances_api::ledger::{Label, LabelRef};
-use leptos::ev::MouseEvent;
+use finances_api::ledger::{Label, LabelName, LabelRef};
+use leptos::ev::{MouseEvent, PointerEvent};
 use leptos::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 use web_sys::Element;
 
 fn frequency_name(f: Frequency) -> &'static str {
@@ -156,30 +157,36 @@ pub fn EnvelopesPage() -> impl IntoView {
     let open = RwSignal::new(None::<String>);
     let folded = folded_groups();
     let adding = RwSignal::new(false);
-    // The new envelope, until it's in the list.
-    let made = StoredValue::new(None::<String>);
-    let add = move |id: String, group: Option<String>| {
-        // Its form opens there.
-        let same = |other: &Option<String>| match (other, &group) {
-            (Some(other), Some(group)) => other.eq_ignore_ascii_case(group),
-            (other, group) => other == group,
+    // The id of what was just made, until it's in the list, and where that is on the page.
+    let made = StoredValue::new(None::<(String, String)>);
+    let added = move |new: LabelRef, kind: Kind, group: Option<String>| {
+        let at = match kind {
+            // Its form is what comes next.
+            Kind::Envelope => {
+                open.set(Some(new.id.clone()));
+                ".envelopes .editing".into()
+            }
+            Kind::Group => format!("[data-group=\"{}\"]", new.id),
         };
-        folded.update(|all| all.retain(|(archived, other)| *archived || !same(other)));
-        made.set_value(Some(id.clone()));
-        open.set(Some(id));
+        folded.update(|all| all.retain(|(archived, other)| *archived || *other != group));
+        made.set_value(Some((new.id, at)));
         refresh();
     };
     Effect::new(move || {
         let Some(Ok(all)) = list.get() else { return };
-        let there = |id: &String| all.envelopes.iter().any(|e| e.id == *id);
-        if !made.with_value(|id| id.as_ref().is_some_and(there)) {
+        let mut ids = all.envelopes.iter().map(|e| &e.id);
+        let mut groups = all.groups.iter().map(|g| &g.id);
+        let Some((id, at)) = made.get_value() else {
+            return;
+        };
+        if !ids.any(|i| *i == id) && !groups.any(|i| *i == id) {
             return;
         }
         made.set_value(None);
-        // The group may be far down, and the form is what comes next.
-        request_animation_frame(|| {
-            if let Ok(Some(form)) = document().query_selector(".envelopes .editing") {
-                form.scroll_into_view();
+        // It may be far down.
+        request_animation_frame(move || {
+            if let Ok(Some(new)) = document().query_selector(&at) {
+                new.scroll_into_view();
             }
         });
     });
@@ -221,11 +228,31 @@ pub fn EnvelopesPage() -> impl IntoView {
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                     let merchants = merchants.get().and_then(Result::ok).unwrap_or_default();
                     let everything = StoredValue::new((all.clone(), categories, merchants));
-                    let any = !all.envelopes.is_empty();
+                    let any = !all.envelopes.is_empty() || !all.groups.is_empty();
+                    let used: HashSet<_> = all.envelopes.iter().filter_map(|e| e.group.clone()).collect();
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
+                    // One without any envelopes is among those in use, where one can drag some to it.
+                    let sections = move |rows: Vec<Envelope>, archived: bool| {
+                        let groups = all.groups.iter().cloned().map(Some).chain([None]);
+                        let its = groups.map(|group| {
+                            let name = group.as_ref().map(|g| &g.name);
+                            let rows = rows.iter().filter(|e| e.group.as_ref() == name);
+                            let rows: Vec<_> = rows.cloned().collect();
+                            (group, rows)
+                        });
+                        let shown = its.filter(|(group, rows)| {
+                            let empty = group.as_ref().is_some_and(|g| !used.contains(&g.name));
+                            !rows.is_empty() || (empty && !archived)
+                        });
+                        shown.collect::<Vec<_>>()
+                    };
+                    let (rest, archived) = (sections(rest, false), sections(archived, true));
                     let none = rest.is_empty();
-                    let table = move |rows: Vec<Envelope>| {
-                        (!rows.is_empty()).then(|| view! { <Table rows everything open folded names renaming refresh /> })
+                    let table = move |sections: Vec<Section>, archived: bool| {
+                        (!sections.is_empty())
+                            .then(|| {
+                                view! { <Table sections archived everything open folded names renaming refresh /> }
+                            })
                     };
                     view! {
                         <div class="head">
@@ -256,19 +283,26 @@ pub fn EnvelopesPage() -> impl IntoView {
                                             </button>
                                         }
                                     })}
-                                <button aria-label="Add an envelope" on:click=move |_| adding.set(true)>
-                                    "Add"
+                                <button
+                                    class="icon"
+                                    title="New envelope or group"
+                                    aria-label="New envelope or group"
+                                    on:click=move |_| adding.set(true)
+                                >
+                                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                                        <path d="M10 4v12M4 10h12" />
+                                    </svg>
                                 </button>
                             </div>
                         </div>
                         {none.then(|| view! { <p class="empty">"None yet."</p> })}
-                        {table(rest)}
+                        {table(rest, false)}
                         {(!archived.is_empty())
                             .then(|| {
                                 view! {
                                     <details class="archived">
                                         <summary>"Archived"</summary>
-                                        {table(archived)}
+                                        {table(archived, true)}
                                     </details>
                                 }
                             })}
@@ -307,8 +341,8 @@ pub fn EnvelopesPage() -> impl IntoView {
                     .get()
                     .then(|| {
                         let all = list.get_untracked().and_then(Result::ok);
-                        let all = all.map(|all| all.envelopes).unwrap_or_default();
-                        view! { <AddEnvelope groups=group_names(&all) added=add close=move || adding.set(false) /> }
+                        let groups = all.map(|all| all.groups).unwrap_or_default();
+                        view! { <Add groups added close=move || adding.set(false) /> }
                     })
             }}
             <BeaconBuckets list refresh />
@@ -327,19 +361,18 @@ pub fn EnvelopesPage() -> impl IntoView {
     }
 }
 
-/// The groups there are, in alphabetical order.
-fn group_names(envelopes: &[Envelope]) -> Vec<String> {
-    let mut groups: Vec<_> = envelopes.iter().filter_map(|e| e.group.clone()).collect();
-    groups.dedup();
-    groups
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Envelope,
+    Group,
 }
 
-/// A dialog that makes an envelope, in a group there is or in a new one.
+/// A dialog that makes an envelope or a group.
 #[component]
-fn AddEnvelope(
-    groups: Vec<String>,
-    /// Called with its id and its group.
-    added: impl Fn(String, Option<String>) + Copy + 'static,
+fn Add(
+    groups: Vec<Group>,
+    /// Called with what was made, and the group to show it in.
+    added: impl Fn(LabelRef, Kind, Option<String>) + Copy + 'static,
     close: impl Fn() + Copy + 'static,
 ) -> impl IntoView {
     let dialog = NodeRef::<leptos::html::Dialog>::new();
@@ -354,35 +387,61 @@ fn AddEnvelope(
             d.close();
         }
     };
+    let kind = RwSignal::new(Kind::Envelope);
     let name = RwSignal::new(String::new());
     let group = RwSignal::new(String::new());
-    let new_group = RwSignal::new(false);
     let field = NodeRef::<leptos::html::Input>::new();
-    Effect::new(move || {
-        if let Some(field) = field.get() {
-            let _ = field.focus();
-        }
-    });
     let create = Action::new_local(move |_: &()| async move {
-        let group = Some(group.get_untracked().trim().to_string()).filter(|g| !g.is_empty());
-        let new = NewEnvelope {
-            name: name.get_untracked(),
-            group: group.clone(),
-            day: when::today(),
+        let (kind, name) = (kind.get_untracked(), name.get_untracked());
+        let (made, group) = match kind {
+            Kind::Envelope => {
+                let group = Some(group.get_untracked()).filter(|g| !g.is_empty());
+                let new = NewEnvelope {
+                    name,
+                    group: group.clone(),
+                    day: when::today(),
+                };
+                (
+                    api::post::<_, LabelRef>("/api/envelopes", &new).await?,
+                    group,
+                )
+            }
+            Kind::Group => {
+                let new = LabelName { name, folder: None };
+                let made: LabelRef = api::post("/api/envelopes/groups", &new).await?;
+                let group = Some(made.name.clone());
+                (made, group)
+            }
         };
-        let made = api::post::<_, LabelRef>("/api/envelopes", &new).await?;
         shut();
-        added(made.id, group);
+        added(made, kind, group);
         Ok::<_, String>(())
     });
-    let options = groups.iter().enumerate();
-    let options = options.map(|(i, g)| view! { <option value=i.to_string()>{g.clone()}</option> });
+    let tab = move |its: Kind, text: &'static str| {
+        view! {
+            <button
+                type="button"
+                aria-pressed=move || (kind.get() == its).to_string()
+                on:click=move |_| {
+                    create.clear();
+                    kind.set(its);
+                    if let Some(field) = field.get_untracked() {
+                        let _ = field.focus();
+                    }
+                }
+            >
+                {text}
+            </button>
+        }
+    };
+    let options = groups.into_iter();
+    let options = options.map(|g| view! { <option value=g.name.clone()>{g.name.clone()}</option> });
     let options = options.collect_view();
     view! {
         <dialog
             node_ref=dialog
             class="sheet add-envelope"
-            aria-label="New envelope"
+            aria-label="New envelope or group"
             on:close=move |_| close()
             on:click=move |e| {
                 // On the dialog itself, not in it: that's the backdrop, as it has no padding.
@@ -398,31 +457,41 @@ fn AddEnvelope(
                     create.dispatch_local(());
                 }
             >
-                <strong>"New envelope"</strong>
-                <label>"Name" <input required bind:value=name /></label>
-                <label>
-                    "Group"
-                    <select on:change=move |e| {
-                        let value = event_target_value(&e);
-                        let chosen = value.parse::<usize>().ok().and_then(|i| groups.get(i).cloned());
-                        group.set(chosen.unwrap_or_default());
-                        new_group.set(value == "new");
-                    }>
-                        <option value="">"No group"</option>
-                        {options}
-                        <option value="new">"A new group…"</option>
-                    </select>
-                </label>
-                {move || {
-                    new_group
-                        .get()
-                        .then(|| {
-                            view! { <label>"New group's name" <input node_ref=field required bind:value=group /></label> }
-                        })
-                }}
+                <div class="either" role="group" aria-label="What to add">
+                    {tab(Kind::Envelope, "Envelope")}
+                    {tab(Kind::Group, "Group")}
+                </div>
+                <label>"Name" <input node_ref=field autofocus required bind:value=name /></label>
+                // Both are as high, so that the tabs stay under the pointer.
+                <div class="group">
+                    <label hidden=move || kind.get() != Kind::Envelope>
+                        "Group"
+                        <span class="clearable">
+                            <select bind:value=group>
+                                <option value="">"No group"</option>
+                                {options}
+                            </select>
+                            <button
+                                type="button"
+                                class="icon"
+                                title="No group"
+                                aria-label="No group"
+                                hidden=move || group.with(String::is_empty)
+                                on:click=move |_| group.set(String::new())
+                            >
+                                <svg viewBox="0 0 20 20" aria-hidden="true">
+                                    <path d="M5 5l10 10M15 5L5 15" />
+                                </svg>
+                            </button>
+                        </span>
+                    </label>
+                    <small hidden=move || kind.get() != Kind::Group>
+                        "It starts empty. Drag envelopes into it by the dots before their names."
+                    </small>
+                </div>
                 <div class="bar">
                     <button class="primary" disabled=move || create.pending().get()>
-                        "Add"
+                        {move || if kind.get() == Kind::Envelope { "Add envelope" } else { "Add group" }}
                     </button>
                     <button type="button" class="quiet" on:click=move |_| shut()>
                         "Cancel"
@@ -434,9 +503,36 @@ fn AddEnvelope(
     }
 }
 
+/// A group and its envelopes in one table. `None`: those in no group.
+type Section = (Option<Group>, Vec<Envelope>);
+
+/// An envelope on its way to another group.
+#[derive(Clone)]
+struct Drag {
+    envelope: LabelRef,
+    /// The groups' ids, empty for no group.
+    from: String,
+    /// `None`: the pointer is over none.
+    over: Option<String>,
+    /// Where the pointer is in the window.
+    at: (i32, i32),
+}
+
+/// How close to the edge of the window the page scrolls during a drag, and how far each time.
+const EDGE: f64 = 80.0;
+const SCROLL: f64 = 9.0;
+
+/// The id of the group at this place in the window.
+fn group_at((x, y): (i32, i32)) -> Option<String> {
+    let there = document().element_from_point(x as f32, y as f32)?;
+    let group = there.closest("[data-group]").ok().flatten()?;
+    group.get_attribute("data-group")
+}
+
 #[component]
 fn Table(
-    rows: Vec<Envelope>,
+    sections: Vec<Section>,
+    archived: bool,
     everything: Everything,
     open: RwSignal<Option<String>>,
     folded: RwSignal<Folded>,
@@ -444,8 +540,115 @@ fn Table(
     renaming: Memo<bool>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let row = move |e: Envelope| {
+    let act = Action::new_local(move |to: &(String, Option<ToGroup>)| {
+        let (url, to) = to.clone();
+        async move {
+            match to {
+                Some(to) => api::put::<_, ()>(&url, &to).await?,
+                None => api::delete::<()>(&url).await?,
+            }
+            refresh();
+            Ok::<_, String>(())
+        }
+    });
+    let drag = RwSignal::new(None::<Drag>);
+    let dragged = Memo::new(move |_| drag.with(|d| d.as_ref().map(|d| d.envelope.id.clone())));
+    // The group that would take it, if that isn't its own.
+    let target = Memo::new(move |_| {
+        drag.with(|d| {
+            let d = d.as_ref()?;
+            d.over.clone().filter(|to| *to != d.from)
+        })
+    });
+    let scrolling = StoredValue::new(None::<IntervalHandle>);
+    let stop = move || {
+        if let Some(timer) = scrolling.try_update_value(Option::take).flatten() {
+            timer.clear();
+        }
+    };
+    on_cleanup(stop);
+    let follow = move |at: (i32, i32)| {
+        drag.update(|d| {
+            if let Some(d) = d {
+                d.at = at;
+                d.over = group_at(at);
+            }
+        });
+    };
+    let start = move |e: PointerEvent, envelope: LabelRef, from: String| {
+        if e.button() != 0 {
+            return;
+        }
+        e.prevent_default();
+        // The events keep coming here, wherever the pointer goes.
+        let _ = event_target::<Element>(&e).set_pointer_capture(e.pointer_id());
+        let at = (e.client_x(), e.client_y());
+        let over = Some(from.clone());
+        drag.set(Some(Drag {
+            envelope,
+            from,
+            over,
+            at,
+        }));
+        let scroll = move || {
+            let Some(at) = drag.with_untracked(|d| d.as_ref().map(|d| d.at)) else {
+                return;
+            };
+            let height = window().inner_height().ok().and_then(|h| h.as_f64());
+            let by = match f64::from(at.1) {
+                y if y < EDGE => -SCROLL,
+                y if y > height.unwrap_or(f64::MAX) - EDGE => SCROLL,
+                _ => return,
+            };
+            window().scroll_by_with_x_and_y(0.0, by);
+            follow(at);
+        };
+        stop();
+        scrolling.set_value(set_interval_with_handle(scroll, Duration::from_millis(16)).ok());
+    };
+    let drop_it = move || {
+        stop();
+        let to = target.get_untracked();
+        if let (Some(d), Some(to)) = (drag.get_untracked(), to) {
+            let url = format!("/api/envelopes/{}/group", d.envelope.id);
+            let group_id = Some(to).filter(|id| !id.is_empty());
+            act.dispatch_local((url, Some(ToGroup { group_id })));
+        }
+        drag.set(None);
+    };
+    let grouped = sections.iter().any(|(group, _)| group.is_some());
+    let ungrouped = sections.iter().any(|(group, _)| group.is_none());
+    let movable = grouped && !archived;
+    let row = move |e: Envelope, group: String| {
         let id = StoredValue::new(e.id.clone());
+        let this = LabelRef {
+            id: e.id.clone(),
+            name: e.name.clone(),
+        };
+        let grip = move || {
+            let (this, group) = (this.clone(), group.clone());
+            view! {
+                <span
+                    class="grip"
+                    title="Drag to another group"
+                    on:pointerdown=move |e| start(e, this.clone(), group.clone())
+                    on:pointermove=move |e| {
+                        if dragged.get_untracked().is_some() {
+                            follow((e.client_x(), e.client_y()));
+                        }
+                    }
+                    on:pointerup=move |_| drop_it()
+                    on:pointercancel=move |_| {
+                        stop();
+                        drag.set(None);
+                    }
+                >
+                    <svg viewBox="0 0 10 16" aria-hidden="true">
+                        <path d="M2.5 3h.01M7.5 3h.01M2.5 8h.01M7.5 8h.01M2.5 13h.01M7.5 13h.01" />
+                    </svg>
+                </span>
+            }
+        };
         let is_open = move || open.get() == Some(id.get_value());
         let labels = e.merchants.iter().chain(&e.categories);
         let labels: Vec<_> = labels.map(|l| l.name.clone()).collect();
@@ -461,8 +664,9 @@ fn Table(
         });
         let form = e.clone();
         view! {
-            <tr>
+            <tr class:dragged=move || dragged.with(|d| d.as_ref() == Some(&id.get_value()))>
                 <td class="name">
+                    {move || (movable && !renaming.get()).then(&grip)}
                     {move || {
                         let (id, name) = (id.get_value(), e.name.clone());
                         if renaming.get() {
@@ -510,17 +714,17 @@ fn Table(
             }}
         }
     };
-    // Each group under a heading, like the days of the transactions. The server sorts by group.
-    let grouped = rows.iter().any(|e| e.group.is_some());
-    let groups = rows
-        .chunk_by(|a, b| a.group == b.group)
-        .map(|group| {
-            let its = group[0].group.clone();
-            let color = group[0]
-                .group_color
-                .clone()
-                .map(|c| format!("--group: {c}"));
-            let key = StoredValue::new((group[0].archived, group[0].group.clone()));
+    // Each group under a heading, like the days of the transactions.
+    let groups = sections
+        .into_iter()
+        .map(|(group, rows)| {
+            let its = group.as_ref().map(|g| g.name.clone());
+            let color = group.as_ref().and_then(|g| g.color.clone());
+            let color = color.map(|c| format!("--group: {c}"));
+            let group_id = group.map(|g| g.id).unwrap_or_default();
+            let id = StoredValue::new(group_id.clone());
+            let empty = rows.is_empty();
+            let key = StoredValue::new((archived, its.clone()));
             let is_folded = move || key.with_value(|key| folded.read().contains(key));
             let fold = move |e: MouseEvent| {
                 folded.update(|all| {
@@ -538,7 +742,11 @@ fn Table(
                 }
             };
             view! {
-                <tbody class:folded=move || grouped && is_folded()>
+                <tbody
+                    data-group=movable.then(|| group_id.clone())
+                    class:folded=move || grouped && is_folded()
+                    class:target=move || target.with(|to| to.as_ref() == Some(&id.get_value()))
+                >
                     {grouped
                         .then(|| {
                             view! {
@@ -572,13 +780,35 @@ fn Table(
                                 </tr>
                             }
                         })}
-                    {group.iter().cloned().map(row).collect_view()}
+                    {rows.into_iter().map(|e| row(e, group_id.clone())).collect_view()}
+                    {empty
+                        .then(|| {
+                            view! {
+                                <tr class="nothing">
+                                    <td colspan="5">
+                                        <small>"Nothing in it yet"</small>
+                                        <button
+                                            class="quiet"
+                                            hidden=move || renaming.get()
+                                            on:click=move |_| {
+                                                let url = format!("/api/envelopes/groups/{}", id.get_value());
+                                                act.dispatch_local((url, None));
+                                            }
+                                        >
+                                            "Remove"
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        })}
                 </tbody>
             }
         })
         .collect_view();
     view! {
-        <table class="labels envelopes">
+        {move || act.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+        // A move loads the list again, and with it a form that is open.
+        <table class="labels envelopes" class:still=move || open.get().is_some()>
             <thead>
                 <tr>
                     <th>"Name"</th>
@@ -589,7 +819,26 @@ fn Table(
                 </tr>
             </thead>
             {groups}
+            // To take one out of its group when all are in one.
+            {move || {
+                (!ungrouped && dragged.with(Option::is_some))
+                    .then(|| {
+                        view! {
+                            <tbody data-group="" class:target=move || target.with(|to| to.as_deref() == Some(""))>
+                                <tr class="heading">
+                                    <th colspan="5" scope="rowgroup">
+                                        <button aria-expanded="true">"No group"</button>
+                                    </th>
+                                </tr>
+                            </tbody>
+                        }
+                    })
+            }}
         </table>
+        {move || {
+            let Drag { envelope, at: (x, y), .. } = drag.get()?;
+            Some(view! { <div class="ghost" style=format!("left: {x}px; top: {y}px")>{envelope.name}</div> })
+        }}
     }
 }
 
@@ -748,7 +997,7 @@ fn EditEnvelope(
     let repeats: Vec<_> = REPEATS.into_iter().chain(own).collect();
     let again = StoredValue::new(repeats.clone());
     let archived = e.archived;
-    let groups = everything.with_value(|(all, ..)| group_names(&all.envelopes));
+    let groups = everything.with_value(|(all, ..)| all.groups.clone());
 
     view! {
         <form
@@ -769,7 +1018,7 @@ fn EditEnvelope(
             <label>"Name" <input bind:value=name /></label>
             <label>"Group" <input list="groups" placeholder="No group" bind:value=group /></label>
             <datalist id="groups">
-                {groups.into_iter().map(|g| view! { <option value=g></option> }).collect_view()}
+                {groups.into_iter().map(|g| view! { <option value=g.name></option> }).collect_view()}
             </datalist>
             {text("Balance ($)", balance, "Not set")}
             {text("Target ($)", target, "None")}

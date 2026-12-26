@@ -8,13 +8,17 @@ them, assign categories to them and set funding rules. They still match Beacon's
 ## The top of the page
 
 kyeotic asked for the money in all envelopes right under the title, without a label, and for a button to edit and
-one to add on the far right. "Add" opens a dialog, with a choice of the group or a new one.
+one to add on the far right. The second is a plus without a word. It opens a dialog with two tabs, for an envelope
+and for a group. An envelope's group is a drop-down that can be cleared. At first a new group was the last choice in
+that drop-down, which he didn't like.
 
 Chosen while building it:
 
+- What was typed as the name stays when one changes tabs, and the dialog keeps its height, so that the tabs stay
+  under the pointer.
 - The dialog asks only for the name and the group. Then the new envelope's form opens and scrolls into view, for
   its balance, target and funding: the group may be far down, and nothing would seem to have happened.
-- A group that is folded opens for it.
+- A new group scrolls into view too. A group that is folded opens for a new envelope.
 - A name that is taken is refused, and the dialog says if the other one is archived.
 
 ## Funding
@@ -62,11 +66,19 @@ Chosen while building it:
 kyeotic asked for groups, such as Utilities for electric, gas, garbage and water, that look like the days in the
 [transaction list](transactions.md#grouped-by-day). They use the same heading.
 
-He also asked that a click on a group's heading folds its envelopes away.
+He also asked that a click on a group's heading folds its envelopes away, and to drag envelopes between groups.
 
 Chosen while building it:
 
-- One types a group's name in the envelope's form, which suggests the ones there are. There is no page for groups.
+- One types a group's name in the envelope's form, which suggests the ones there are, or makes one with the plus. There is no
+  page for groups.
+- A group stays when its last envelope leaves, as one may drag another into it. It says that it's empty, with a
+  button to remove it. One that has only archived envelopes is only among those.
+- One drags an envelope by the dots before its name, so that a finger can still scroll the page and a click on the
+  name still opens it. A drop saves at once. Within a group the order stays alphabetical, so the whole group lights
+  up and not a place in it. "No group" shows up during a drag, also when every envelope is in one.
+- The page scrolls when the pointer is near its edge. The dots are gone in edit mode and while an envelope's form is
+  open, because a move loads the list again and what was typed there would be lost.
 - Groups are in alphabetical order. Envelopes without one are last, under "No group". Without any group,
   there are no headings.
 - Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
