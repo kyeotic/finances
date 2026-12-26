@@ -1472,6 +1472,37 @@ mod tests {
         }
     }
 
+    /// The next deposit looks like the pending one before it, which settled with another text.
+    #[tokio::test]
+    async fn a_deposit_funds_that_could_be_an_earlier_pending_one() {
+        let paid = |id: &str, day: &str, raw: &str, pending| NewReport {
+            merchant: row(id, day, 1, "Acme", FREE_TO_SPEND).merchant,
+            pending,
+            ..report(id, &format!("2026-03-{day}"), 200_000, raw)
+        };
+        for pending in [true, false] {
+            let (db, user) = setup().await;
+            let old = row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND);
+            import(&db, &user, vec![old]).await;
+            income(&db, &user).await;
+            let gone = Delivery {
+                removed: vec!["a".into()],
+                ..delivery(PLAID, vec![])
+            };
+            for next in [
+                delivery(PLAID, vec![paid("a", "02", "ACME", true)]),
+                gone,
+                delivery(PLAID, vec![paid("b", "03", "ACME PAYROLL", false)]),
+                delivery(PLAID, vec![paid("c", "09", "ACME", pending)]),
+            ] {
+                db.take_in(&user, next).await.unwrap();
+            }
+            let fundings = db.schedules(&user).await.unwrap().remove(0).fundings;
+            let on: Vec<_> = fundings.iter().map(|f| f.date.as_str()).collect();
+            assert_eq!(on, ["2026-03-09", "2026-03-02"], "pending: {pending}");
+        }
+    }
+
     #[tokio::test]
     async fn a_payer_that_beacon_renames_still_funds() {
         let (db, user) = setup().await;

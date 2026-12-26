@@ -567,36 +567,42 @@ impl Database {
                 .partition(|r| r.replaces.as_ref().is_some_and(|p| known.contains_key(p)));
             let mut replaced = HashSet::new();
             for r in replacing {
-                let pending = r.replaces.as_ref().expect("partitioned on it");
-                replaced.insert(pending);
-                let transaction = &known[pending];
+                let transaction = &known[r.replaces.as_ref().expect("partitioned on it")];
+                replaced.insert(transaction.clone());
                 stmts.push(save_report(user_id, source, account_source, transaction, r));
                 done.updated += 1;
             }
 
-            let entries: Vec<Entry> = new
-                .iter()
-                .map(|r| {
-                    Ok(Entry {
-                        day: need_day(&r.date)?,
-                        amount_cents: r.amount_cents,
-                        texts: texts(&r.raw_description, r.name.as_deref()),
-                    })
-                })
-                .collect::<Res<_>>()?;
-            // Plaid can't always say which pending one it was.
-            let (was, withdrawn) = self
-                .withdrawn(user_id, account_source, &delivery.removed, &replaced)
-                .await?;
-            let settled = matching::settled(&entries, &withdrawn);
+            // Plaid can't always say which pending one it was. Settled ones choose first, and also from
+            // those that disappeared in an earlier fetch.
+            let (pending, posted): (Vec<&NewReport>, Vec<&NewReport>) =
+                new.into_iter().partition(|r| r.pending);
             let (mut unsettled, mut entries_left) = (vec![], vec![]);
-            for ((r, entry), found) in new.into_iter().zip(entries).zip(settled) {
-                if let Some(o) = found {
-                    stmts.push(save_report(user_id, source, account_source, &was[o], r));
-                    done.updated += 1;
-                } else {
-                    unsettled.push(r);
-                    entries_left.push(entry);
+            for (new, earlier) in [(posted, true), (pending, false)] {
+                let entries: Vec<Entry> = new
+                    .iter()
+                    .map(|r| {
+                        Ok(Entry {
+                            day: need_day(&r.date)?,
+                            amount_cents: r.amount_cents,
+                            texts: texts(&r.raw_description, r.name.as_deref()),
+                        })
+                    })
+                    .collect::<Res<_>>()?;
+                let removed = &delivery.removed;
+                let (was, withdrawn) = self
+                    .withdrawn(user_id, account_source, removed, earlier, &replaced)
+                    .await?;
+                let settled = matching::settled(&entries, &withdrawn);
+                for ((r, entry), found) in new.into_iter().zip(entries).zip(settled) {
+                    if let Some(o) = found {
+                        stmts.push(save_report(user_id, source, account_source, &was[o], r));
+                        replaced.insert(was[o].clone());
+                        done.updated += 1;
+                    } else {
+                        unsettled.push(r);
+                        entries_left.push(entry);
+                    }
                 }
             }
 
@@ -757,29 +763,38 @@ impl Database {
             .collect()
     }
 
-    /// The transactions of this source account's pending reports that are among `removed` and that nothing
-    /// is known to replace.
+    /// This source account's pending transactions that are among `removed` and not `replaced`. With
+    /// `earlier`, also those that disappeared before and that nothing replaced.
+    ///
+    /// Not a deposit whose funding another one took over (`fund`), as its settled copy: a report that
+    /// joins it now is the next deposit, and it has to fund.
     async fn withdrawn(
         &self,
         user_id: &str,
         account_source: &str,
         removed: &[String],
-        replaced: &HashSet<&String>,
+        earlier: bool,
+        replaced: &HashSet<String>,
     ) -> Res<(Vec<String>, Vec<Entry>)> {
         let (mut ids, mut entries) = (vec![], vec![]);
         for r in self
             .db
             .query(Stmt::new(
-                "SELECT external_id, transaction_id, date, amount_cents, raw_description, \
-                   json_extract(payload, '$.name') FROM transaction_reports \
-                 WHERE user_id = ? AND account_source_id = ? AND pending = 1 AND removed_at IS NULL ORDER BY id",
-                params![user_id, account_source],
+                "SELECT r.external_id, r.transaction_id, r.date, r.amount_cents, r.raw_description, \
+                   json_extract(r.payload, '$.name'), r.removed_at IS NOT NULL \
+                 FROM transaction_reports r JOIN transactions t ON t.id = r.transaction_id \
+                 WHERE r.user_id = ? AND r.account_source_id = ? AND r.pending = 1 AND (r.removed_at IS NULL \
+                   OR (? AND t.live = 0 AND NOT EXISTS (SELECT 1 FROM funding_deposits d \
+                     JOIN fundings f ON f.schedule_id = d.schedule_id AND f.date = d.date \
+                     WHERE d.transaction_id = t.id AND f.transaction_id <> t.id))) ORDER BY r.id",
+                params![user_id, account_source, earlier],
             ))
             .await?
         {
-            let external_id = r.str(0)?;
-            if removed.contains(&external_id) && !replaced.contains(&external_id) {
-                ids.push(r.str(1)?);
+            let transaction = r.str(1)?;
+            let withdrawn = r.bool(6)? || removed.contains(&r.str(0)?);
+            if withdrawn && !replaced.contains(&transaction) && !ids.contains(&transaction) {
+                ids.push(transaction);
                 entries.push(Entry {
                     day: need_day(&r.str(2)?)?,
                     amount_cents: r.i64(3)?,
@@ -2505,6 +2520,49 @@ pub(super) mod tests {
             ["2026-03-21", "2026-03-03", "2026-03-02", "2021-05-06"]
         );
         assert_eq!(name(&list[2].category), Some("Coffee"));
+    }
+
+    #[tokio::test]
+    async fn a_settled_charge_finds_the_pending_one_that_an_earlier_fetch_lost() {
+        let cafe = |id: &str, date: &str, pending| NewReport {
+            pending,
+            ..report(id, date, -450, "CAFE 12")
+        };
+        for (settles, found) in [("2026-03-10", true), ("2026-03-11", false)] {
+            let (db, user) = setup().await;
+            let first = vec![cafe("a", "2026-03-02", true)];
+            db.take_in(&user, delivery(PLAID, first)).await.unwrap();
+            let edits = Edits {
+                note: Some("with Sam".into()),
+                ..Default::default()
+            };
+            let id = all(&db, &user).await.remove(0).id;
+            db.edit_transaction(&user, &id, &edits).await.unwrap();
+            let gone = Delivery {
+                removed: vec!["a".into()],
+                ..delivery(PLAID, vec![])
+            };
+            db.take_in(&user, gone).await.unwrap();
+            assert!(all(&db, &user).await.is_empty());
+
+            // Another pending one is another purchase, also when it's the nearest.
+            let both = vec![cafe("b", "2026-03-03", true), cafe("c", settles, false)];
+            let done = db.take_in(&user, delivery(PLAID, both)).await.unwrap();
+            assert_eq!(done.added, if found { 1 } else { 2 }, "{settles}");
+            let noted: Vec<_> = all(&db, &user)
+                .await
+                .into_iter()
+                .filter(|t| t.note.is_some())
+                .map(|t| (t.id, t.date, t.pending))
+                .collect();
+            let expected = found.then_some((id, "2026-03-02".to_string(), false));
+            assert_eq!(noted, Vec::from_iter(expected), "{settles}");
+
+            // It's found once.
+            let again = vec![cafe("d", "2026-03-04", false)];
+            let done = db.take_in(&user, delivery(PLAID, again)).await.unwrap();
+            assert_eq!(done.added, if found { 1 } else { 0 }, "{settles}");
+        }
     }
 
     /// Two purchases of one amount, so only the text can tell which is which.
