@@ -30,7 +30,8 @@ the edit form has the rest.
 
 kyeotic asked for amounts in green when money comes in and red when it leaves the account.
 
-- Strong green and red mean money, so nothing decorative uses them. Error messages share the red.
+- Strong green and red mean money, so nothing decorative uses them. Error messages share the red. kyeotic
+  asked for one more use: the button that removes a bank is red, with a trash icon.
 - Everything else is navy ink on cool, pale paper, with marigold as the only accent, for things such as
   the current page, focus, checkboxes and "Edited". Why marigold and not another color wasn't recorded.
 - Pale tints tell merchants and category folders apart. They are weak enough not to compete with the

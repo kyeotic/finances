@@ -252,6 +252,12 @@ input::placeholder {
   background: var(--band);
   color: var(--ink);
 }
+.danger, .danger:hover {
+  border-color: transparent;
+  background: #bc3340;
+  color: #ffffff;
+}
+.danger:hover { background: #a52a37; }
 .chip {
   gap: 8px;
   border-color: var(--accent);
@@ -1112,12 +1118,42 @@ td.name > div {
   font-weight: 400;
   text-align: right;
 }
-.banks li { flex-wrap: wrap; }
-.banks li > button { flex: none; }
+.banks li {
+  flex-wrap: wrap;
+  gap: 14px 10px;
+  padding: 20px 22px;
+}
+.banks li button { flex: none; gap: 7px; }
+.banks li > div button {
+  height: 32px;
+  margin-top: 10px;
+  padding: 0 11px;
+  font-size: 14px;
+}
+.banks li button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .kind { flex: none; width: 190px; }
-.banks li > div { flex: 1; }
+.banks li > div { flex: 1; margin-left: 4px; }
 .banks li small { display: block; font-weight: 400; }
-.banks li > .quiet { margin: 0 -14px 0 -8px; }
+.banks small[role="alert"] { margin-top: 6px; }
+.banks .times {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin-top: 4px;
+}
+.banks .times span:nth-child(odd) {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  text-transform: capitalize;
+}
 .banks .notice { flex: 1 0 100%; font-weight: 400; }
 .banks .notice strong { font-size: 20px; }
 .banks .notice p { margin: 4px 0 12px; }
@@ -1334,8 +1370,6 @@ td.name > div {
   .accounts li > a { flex: 1; }
   .kind { width: 160px; }
   .accounts li > small { order: 1; }
-  .banks li { gap: 8px; }
-  .banks li > button { padding: 0 10px; }
+  .banks li { gap: 14px 8px; padding: 18px 16px; }
   .banks li > div { flex: 1 0 calc(100% - 48px); }
-  .banks li > .quiet { margin: 0; }
 }

@@ -407,13 +407,18 @@ fn row(
     import: Action<Import, Result<Imported, String>>,
 ) -> impl IntoView {
     let asking = RwSignal::new(false);
-    let fetched = match &item.fetched_at {
-        Some(at) => format!("Last fetched {}", when::lately(at)),
-        None => "Not fetched yet".into(),
+    let time = |at: Option<String>, what: &'static str| {
+        at.map(|at| view! { <span>{when::lately(&at)}</span> <span>{what}</span> })
     };
-    let checked = item
-        .checked_at
-        .map(|at| format!(" · Plaid checked the bank {}", when::lately(&at)));
+    let fetched = match item.fetched_at {
+        None => view! { <small>"Not fetched yet"</small> }.into_any(),
+        at => view! {
+            <small class="times">
+                {time(at, "Last fetched")} {time(item.checked_at, "Checked by Plaid")}
+            </small>
+        }
+        .into_any(),
+    };
     let problem = match item.failed {
         Some(why) => Some(format!("Can't fetch now: {why}.")),
         None if item.needs_login => Some("The bank wants you to log in again.".into()),
@@ -431,22 +436,28 @@ fn row(
         <li>
             <Logo name=bank.clone() logo=None />
             <div>
-                {bank} <small>{fetched} {checked}</small>
+                {bank} {fetched}
                 {problem.map(|p| view! { <small role="alert">{p}</small> })}
+                <button disabled=move || import.pending().get() on:click=move |_| asking.update(|a| *a = !*a)>
+                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                        <path d="M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 3.5v4h-4" />
+                    </svg>
+                    "Hard refresh"
+                </button>
             </div>
-            <button disabled=move || import.pending().get() on:click=move |_| asking.update(|a| *a = !*a)>
-                "Hard refresh"
-            </button>
             <button
                 disabled=move || link.pending().get()
                 on:click=move |_| {
                     link.dispatch_local(Some(item.id.clone()));
                 }
             >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M11 3.5h4A1.5 1.5 0 0 1 16.5 5v10a1.5 1.5 0 0 1-1.5 1.5h-4M3.5 10H12M8.5 6.5 12 10l-3.5 3.5" />
+                </svg>
                 "Log in again"
             </button>
             <button
-                class="quiet delete"
+                class="danger"
                 disabled=move || remove.pending().get()
                 on:click=move |_| {
                     if window().confirm_with_message(&question).unwrap_or_default() {
@@ -454,6 +465,9 @@ fn row(
                     }
                 }
             >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M3.5 5.5h13M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M5 5.5l.7 10A1.5 1.5 0 0 0 7.2 17h5.6a1.5 1.5 0 0 0 1.5-1.5l.7-10M8.3 9v4.5M11.7 9v4.5" />
+                </svg>
                 "Remove"
             </button>
             <section class="notice" hidden=move || !asking.get()>
