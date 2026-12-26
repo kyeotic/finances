@@ -112,13 +112,6 @@ pub fn EnvelopesPage() -> impl IntoView {
                 Some(Err(e)) => view! { <h1>"Envelopes"</h1> <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(all)) => {
                     let held: i64 = all.envelopes.iter().filter(|e| !e.archived).filter_map(|e| e.balance_cents).sum();
-                    // What each schedule's next funding adds.
-                    let mut adds = HashMap::<String, i64>::new();
-                    for e in &all.envelopes {
-                        if let Some(f) = &e.funding {
-                            *adds.entry(f.schedule_id.clone()).or_default() += e.next_cents;
-                        }
-                    }
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                     let merchants = merchants.get().and_then(Result::ok).unwrap_or_default();
                     let everything = StoredValue::new((all.clone(), categories, merchants));
@@ -134,7 +127,6 @@ pub fn EnvelopesPage() -> impl IntoView {
                                 <div><dt>"In envelopes"</dt><dd class:out=held < 0>{money(held)}</dd></div>
                             </dl>
                         </div>
-                        <Schedules schedules=all.schedules adds refresh />
                         <div class="bar filters">
                             <form
                                 class="bar"
@@ -164,6 +156,17 @@ pub fn EnvelopesPage() -> impl IntoView {
                 }
             }}
             <BeaconBuckets list refresh />
+            {move || {
+                let all = list.get()?.ok()?;
+                // What each schedule's next funding adds.
+                let mut adds = HashMap::<String, i64>::new();
+                for e in &all.envelopes {
+                    if let Some(f) = &e.funding {
+                        *adds.entry(f.schedule_id.clone()).or_default() += e.next_cents;
+                    }
+                }
+                Some(view! { <Schedules schedules=all.schedules adds refresh /> })
+            }}
         </main>
     }
 }
@@ -502,7 +505,7 @@ fn EditEnvelope(
                 </select>
             </label>
             {funding}
-            {no_schedule.then(|| view! { <small class="wide">"To fund it, add income at the top of the page first."</small> })}
+            {no_schedule.then(|| view! { <small class="wide">"To fund it, add income at the bottom of the page first."</small> })}
             <div class="bar wide">
                 <button class="primary">"Save"</button>
                 <button
@@ -785,6 +788,7 @@ fn Schedules(
     };
     view! {
         <section class="incomes">
+            <h2>"Income"</h2>
             {(!none).then(|| view! { <ul>{schedules.into_iter().map(row).collect_view()}</ul> })}
             {move || act.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || {

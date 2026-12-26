@@ -13,14 +13,18 @@ What he doesn't like about Beacon is that it funds on set days, whether the payc
   month or every two weeks
 - a paycheck associated with it, whose arrival triggers the funding, early or late
 
-On the first version, he asked for two changes:
+On the first version, he asked for three changes:
 
 - It's called income and not a paycheck, because there can be several sources.
 - What it does is explained in the form that adds one, and not on the page all the time.
+- It's at the bottom of the page under a header of its own, because it isn't an envelope. It was at the top, under
+  the page's "Envelopes".
 
 Chosen while building it:
 
-- A schedule is at the top of the page, because nothing is funded without one.
+- Income comes after the archived envelopes and the import from Beacon. Both are about envelopes, and below
+  income they would be under its header.
+- Without any income, its button is a solid one, and an envelope's form and the import say where to add it.
 - One chooses the income by who pays it, and it gets that name until one gives it another. Below that, the
   payer's latest deposits say which of them would have filled the envelopes. A payer may make small deposits
   too, so a smallest amount is filled in: half of the payer's usual deposit.
@@ -64,7 +68,7 @@ Chosen while building it:
   [safe to spend](safe-to-spend.md), on the home page.
 - Beacon's envelopes say "Not set" until he gives them a balance or imports it.
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
-- An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.
+- An archived envelope is folded away below the others, and isn't offered for transactions.
 
 ## Credit cards
 
@@ -86,6 +90,6 @@ He asked whether a script could collect his buckets, instead of a screenshot of 
 arrive archived, that a credit card's bucket comes with its balance, and that partial spending stays behind.
 He has one income, so all envelopes get the same.
 
-- It's folded away at the bottom of the page, because it's rarely needed.
+- It's folded away below the envelopes, because it's rarely needed.
 - A table shows what goes where before anything changes. Each row has the envelope it fills, to correct, and
   says what can't be brought over.
