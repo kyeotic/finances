@@ -204,11 +204,19 @@ async fn security_headers(mut res: Response, csp: axum::http::HeaderValue) -> Re
     let h = res.headers_mut();
     let own = h.contains_key(header::CONTENT_SECURITY_POLICY);
     // The UI's files: a cache (Cloudflare's, the browser's) must ask again each time. Trunk keeps
-    // some names across builds (`index.html`, `snippets/…`), and a stale copy of one
-    // next to a new wasm stops the UI from loading. Unchanged files come back 304. `/api` sets
-    // its own (`no-store`), which stays.
+    // some names across builds (`snippets/…`), and a stale copy of one next to a new wasm stops the UI
+    // from loading. Unchanged files come back 304. The page itself is never kept: files are compared by
+    // their time alone, so after a deploy that goes back to an older build a kept page would count as
+    // unchanged, and its files are gone. `/api` sets its own (`no-store`), which stays.
+    let page = h
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"text/html"));
     h.entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-cache"));
+        .or_insert(HeaderValue::from_static(if page {
+            "no-store"
+        } else {
+            "no-cache"
+        }));
     if !own {
         h.insert(header::CONTENT_SECURITY_POLICY, csp);
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
@@ -513,6 +521,34 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let res = send(app, "POST", "/api/me").await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN, "no CSRF header");
+    }
+
+    /// The installed app updates itself by comparing the page with the running one's.
+    #[tokio::test]
+    async fn no_cache_keeps_the_page_and_every_file_is_checked_again() {
+        let dir = std::env::temp_dir().join(format!("finances-ui-{}", ulid::Ulid::new()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(dir.join("a.js"), "").unwrap();
+        let db = Database::in_memory().await;
+        let local_user = db.local_user().await.unwrap();
+        let state = AppState {
+            auth: Auth::None { local_user },
+            db,
+            plaid: None,
+            claude: None,
+            webhooks: Webhooks::new(None, ""),
+        };
+        let app = router(state, Some(dir.clone()));
+        for (path, expected) in [
+            ("/", "no-store"),
+            ("/reports", "no-store"),
+            ("/a.js", "no-cache"),
+        ] {
+            let res = send(app.clone(), "GET", path).await;
+            assert_eq!(res.headers()["cache-control"], expected, "{path}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// An SVG can hold scripts, so a logo opened as a page must not run any.

@@ -8,6 +8,7 @@ mod logo;
 mod reports;
 mod spending;
 mod transactions;
+mod update;
 mod webhooks;
 mod when;
 
@@ -26,6 +27,7 @@ fn App() -> impl IntoView {
     provide_context(logo::Changed::default());
     view! {
         <Router>
+            <update::Updates />
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
                 <Route path=path!("/") view=spending::SpendingPage />
                 <Route path=path!("/accounts") view=accounts::Accounts />

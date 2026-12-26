@@ -37,6 +37,9 @@ account in the Auth0 tenant can log in, so do it yourself right after the first 
 After that, `just deploy` is all a release takes, with no AWS session: also when it adds or changes a
 secret in `.env`. `just redeploy` skips the image build.
 
+Open copies of the app, also on a phone's home screen, load the new version by themselves:
+see [New versions](design.md#new-versions).
+
 **Infrastructure changes are a step of their own, before the deploy.** `aws-login`, `just infra-plan`
 and `just infra-deploy` are needed only:
 

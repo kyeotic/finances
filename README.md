@@ -21,7 +21,8 @@ just dev     # http://127.0.0.1:18080, local database, no login
 
 - `just check`: fmt, clippy, tests and the wasm build. Run it before committing: there is no CI.
 - `just dev`: leave it running. It rebuilds and restarts itself when the UI, the server, a migration
-  or `.env` changes; refresh the browser to see it. A failed build leaves the last good one running.
+  or `.env` changes; refresh the browser to see it, or come back to its tab after a moment. A failed build
+  leaves the last good one running.
 - `just dev-ui`, next to `just dev`: the UI on http://127.0.0.1:8080, where the browser refreshes itself
 - `just stop`: stop this repo's local servers, in every worktree
 - `just drill`: snapshot a database and restore it, end to end

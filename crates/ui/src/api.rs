@@ -4,6 +4,22 @@ use finances_api::{ApiError, Me};
 use gloo_net::http::{Request, RequestBuilder, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static SAVING: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the server hasn't answered every mutating call yet.
+pub fn saving() -> bool {
+    SAVING.load(Ordering::Relaxed) > 0
+}
+
+/// Send a mutating call.
+async fn change<T: DeserializeOwned>(req: Request) -> Result<T, String> {
+    SAVING.fetch_add(1, Ordering::Relaxed);
+    let resp = req.send().await;
+    SAVING.fetch_sub(1, Ordering::Relaxed);
+    decode(resp.map_err(|e| e.to_string())?).await
+}
 
 /// Every mutating call carries this header (the server's CSRF check).
 fn csrf(r: RequestBuilder) -> RequestBuilder {
@@ -35,19 +51,21 @@ pub async fn post<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Res
     let req = csrf(Request::post(url))
         .json(body)
         .map_err(|e| e.to_string())?;
-    decode(req.send().await.map_err(|e| e.to_string())?).await
+    change(req).await
 }
 
 pub async fn put<B: Serialize, T: DeserializeOwned>(url: &str, body: &B) -> Result<T, String> {
     let req = csrf(Request::put(url))
         .json(body)
         .map_err(|e| e.to_string())?;
-    decode(req.send().await.map_err(|e| e.to_string())?).await
+    change(req).await
 }
 
 pub async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, String> {
-    let req = csrf(Request::delete(url));
-    decode(req.send().await.map_err(|e| e.to_string())?).await
+    let req = csrf(Request::delete(url))
+        .build()
+        .map_err(|e| e.to_string())?;
+    change(req).await
 }
 
 /// `file` is one the user picked, or bytes.
@@ -58,14 +76,14 @@ pub async fn put_file<T: DeserializeOwned>(
     let req = csrf(Request::put(url))
         .body(file)
         .map_err(|e| e.to_string())?;
-    decode(req.send().await.map_err(|e| e.to_string())?).await
+    change(req).await
 }
 
 pub async fn post_file<T: DeserializeOwned>(url: &str, file: web_sys::File) -> Result<T, String> {
     let req = csrf(Request::post(url))
         .body(file)
         .map_err(|e| e.to_string())?;
-    decode(req.send().await.map_err(|e| e.to_string())?).await
+    change(req).await
 }
 
 async fn decode<T: DeserializeOwned>(resp: Response) -> Result<T, String> {

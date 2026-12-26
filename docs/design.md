@@ -64,3 +64,21 @@ was chosen for keeping them tight and lined up. Amounts use its equal-width digi
 
 A table row becomes a card, so that no page scrolls sideways, and a dialog becomes a sheet at the bottom
 of the screen. Text fields are at least 16px, because iOS zooms in on smaller ones.
+
+## New versions
+
+kyeotic asked that KyFy on his iPhone's home screen updates itself, because an app there has no way to
+reload, and iOS keeps it in memory for days. An update must not lose anything he's in the middle of.
+
+- The app looks for a new version when it starts, when the user comes back to it and when they go to another
+  page. kyeotic asked for only these, and for nothing that polls in the background. If the server can't be
+  reached, it tries twice more, 3 seconds apart.
+- It compares the files that the server's page names with its own, so only a change to the UI counts.
+- It fetches the new files first, then reloads. If the user has touched the app by then, it waits for the
+  next of those moments. The page, its filters and how far down it was stay the same. Nothing announces it.
+- It waits while a dialog or an edit form is open, something is typed in a field, or a change is being saved.
+  `EDITING` in `crates/ui/src/update.rs` says how it knows. A form that opens for editing has the class
+  `edit`, and a text field that's always there has a placeholder. Something new that a reload would lose
+  needs one of those, or a place in `EDITING`.
+- There is no service worker. KyFy needs the server anyway, and Cloudflare Access's login gets in the way of one.
+- When Access's login has run out, the same reload leads to it, as nothing in the app works until then.
