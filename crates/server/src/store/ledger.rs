@@ -237,7 +237,8 @@ fn logo(merchant_id: &str, since: Option<String>) -> Option<Logo> {
 /// The note of a transaction of [`LEDGER`]: the user's, else the sources', else what a store's email said
 /// was bought. The user clears it with an empty one.
 const NOTE: &str = "COALESCE(t.user_note, t.note, \
-    (SELECT group_concat(p.description, '; ') FROM purchases p WHERE p.transaction_id = t.id))";
+    (SELECT group_concat(p.description, '; ') FROM purchases p \
+     WHERE p.transaction_id = t.id OR p.second_transaction_id = t.id))";
 
 fn columns() -> String {
     format!(
@@ -1543,6 +1544,12 @@ impl Database {
             Stmt::new(
                 "UPDATE transaction_reports SET transaction_id = ? WHERE transaction_id = ? AND user_id = ?",
                 params![a, b, user_id],
+            ),
+            // `match_purchases` finds the two of a purchase again.
+            Stmt::new(
+                "UPDATE purchases SET transaction_id = NULL, second_transaction_id = NULL \
+                 WHERE second_transaction_id IS NOT NULL AND user_id = ?",
+                params![user_id],
             ),
             Stmt::new(
                 "UPDATE purchases SET transaction_id = ? WHERE transaction_id = ? AND user_id = ?",

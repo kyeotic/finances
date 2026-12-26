@@ -591,7 +591,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_amazon_email_needs_a_signature_and_no_access_token() {
-        use crate::webhooks::tests::{SECRET, sign};
+        use crate::webhooks::tests::{secret, sign};
         use finances_api::webhooks::{Receiver, WebhookInput};
         let (app, db) = deployed().await;
         let user = db.local_user().await.unwrap();
@@ -603,7 +603,7 @@ mod tests {
         let path = format!("/webhooks/{id}");
         let key = finances_crypto::Key::from_bytes(&[7; 32]);
         let sealed = finances_crypto::Keyring::new(key, vec![]).seal(
-            SECRET.as_bytes(),
+            secret().as_bytes(),
             &Webhooks::aad(&id),
             auth::nonce24(),
         );
@@ -717,7 +717,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_user_manages_their_webhooks_and_never_sees_a_secret() {
-        use crate::webhooks::tests::SECRET;
         use finances_api::webhooks::{Receiver, Webhook, WebhookInput};
         let db = Database::in_memory().await;
         let local_user = db.local_user().await.unwrap();
@@ -770,7 +769,7 @@ mod tests {
         let path = format!("/{}/secret", two.id);
         let (status, _) = call("PUT", &path, secret("hunter2")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, _) = call("PUT", &path, secret(SECRET)).await;
+        let (status, _) = call("PUT", &path, secret(&crate::webhooks::tests::secret())).await;
         assert_eq!(status, StatusCode::OK);
         let (status, _) = call("PUT", &format!("/{}", two.id), input("Renamed")).await;
         assert_eq!(status, StatusCode::OK);
@@ -805,7 +804,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_debug_receiver_keeps_requests_as_they_were_sent() {
-        use crate::webhooks::tests::{SECRET, sign};
+        use crate::webhooks::tests::{secret, sign};
         use finances_api::webhooks::Webhook;
         let db = Database::in_memory().await;
         let local_user = db.local_user().await.unwrap();
@@ -846,7 +845,7 @@ mod tests {
         api("POST", "/api/webhooks", input).await;
         let id = webhook().await.id;
         let settings = format!("/api/webhooks/{id}");
-        let secret = format!(r#"{{"secret":"{SECRET}"}}"#);
+        let secret = format!(r#"{{"secret":"{}"}}"#, secret());
         api("PUT", &format!("{settings}/secret"), &secret).await;
         let address = format!("/webhooks/{id}");
         let send = async |delivery: &str, body: &str| {

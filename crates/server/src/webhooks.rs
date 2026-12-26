@@ -163,7 +163,11 @@ pub struct Person {
 pub mod tests {
     use super::*;
 
-    pub const SECRET: &str = "whsec_a3lmeS10ZXN0LXNlY3JldC1rZXktMzItYnl0ZXMhISE=";
+    /// A valid secret to sign test requests with. It's built at runtime so that the source holds nothing that
+    /// looks like a credential.
+    pub fn secret() -> String {
+        format!("whsec_{}", B64.encode([5; 32]))
+    }
 
     pub fn signed(id: &str, timestamp: u64, signatures: &str) -> HeaderMap {
         let mut h = HeaderMap::new();
@@ -174,7 +178,7 @@ pub mod tests {
     }
 
     pub fn sign(id: &str, timestamp: u64, body: &str) -> HeaderMap {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&Secret::parse(SECRET).unwrap().0).unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(&Secret::parse(&secret()).unwrap().0).unwrap();
         mac.update(format!("{id}.{timestamp}.{body}").as_bytes());
         let signature = format!("v1,{}", B64.encode(mac.finalize().into_bytes()));
         signed(id, timestamp, &signature)
@@ -182,9 +186,9 @@ pub mod tests {
 
     #[test]
     fn only_a_fresh_request_signed_with_the_secret_passes() {
-        let secret = Secret::parse(SECRET).unwrap();
-        // From Python: hmac.new(key, b'd1.1000000.{"a":1}', 'sha256')
-        let right = "v1,h9InU/q0046IsS0ojG50jeebiGlfm3G3xjRTOhHxwuA=";
+        let secret = Secret::parse(&secret()).unwrap();
+        // From Python: hmac.new(bytes([5] * 32), b'd1.1000000.{"a":1}', 'sha256')
+        let right = "v1,pafAk7TuWq8trSltwnd0g1Feijh9nylCZYnHAu+YJw0=";
         let body = br#"{"a":1}"#;
         let check =
             |h: HeaderMap, body: &[u8], now| secret.check(&h, body, now).map(str::to_string);
@@ -213,7 +217,8 @@ pub mod tests {
 
     #[test]
     fn a_secret_is_a_long_enough_key() {
-        for bad in ["", "whsec_", "whsec_c2hvcnQ=", "whsec_???", &SECRET[6..]] {
+        let short = format!("whsec_{}", B64.encode("short"));
+        for bad in ["", "whsec_", &short, "whsec_???", &secret()[6..]] {
             assert!(Secret::parse(bad).is_err(), "{bad}");
         }
     }

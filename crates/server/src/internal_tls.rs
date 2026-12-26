@@ -132,11 +132,9 @@ impl axum::serve::Listener for TlsListener {
 mod tests {
     use super::*;
 
-    const SEED: &str = "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a";
-
     #[tokio::test]
     async fn serves_https_with_the_pinned_key_and_refuses_plain_http() {
-        let (cfg, pin) = server_config(SEED).unwrap();
+        let (cfg, pin) = server_config(&"2a".repeat(32)).unwrap();
         // The pin from an independent derivation of the public key.
         let pk = ed25519_dalek::SigningKey::from_bytes(&[0x2a; 32]).verifying_key();
         let mut spki = SPKI_PREFIX.to_vec();

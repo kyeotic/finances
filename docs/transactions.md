@@ -184,11 +184,19 @@ Amazon charges each shipment by itself. A "Shipped" email with the order's total
 moves the end of the wait. One with another total is a purchase of its own, and the whole order's row then
 finds nothing.
 
+**Two charges can add up to one purchase**, for example an order and its driver's tip, which Amazon charges
+by itself and doesn't mention in the email. If no single charge has the purchase's amount, two at Amazon in
+the same days and on the same account share its note, but only if nothing else is possible: no other two add
+up to it, and neither fits another purchase. It's a guess that every import checks again, so a charge of the
+whole amount replaces it. In a year of kyeotic's charges, about 1 in 100 orders would have found two wrong
+ones if its own charge had been missing. Three would be wrong much more often, so KyFy doesn't try.
+
 **The note is shown only if there is no other.** The user's wins, also an empty one, and then a source's
 (`NOTE` in `store/ledger.rs`). It's worked out on every read and never copied, so **Undo my edits** brings
 it back.
 
-What gets no note: refunds, an order partly paid with a gift card if the email's total doesn't say so, and
+What gets no note: refunds, an order charged in three or more parts without an email about each shipment, one
+partly paid with a gift card if the email's total doesn't say so, and
 purchases from before the webhook was set up, unless Pigeon sends their emails again.
 
 The table isn't only for Amazon. Another store needs its own reader, and a condition in `AT_STORE` that

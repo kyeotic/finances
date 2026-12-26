@@ -520,7 +520,7 @@ mod tests {
     use finances_sql::{Sql, Stmt};
     use std::sync::{Arc, Mutex};
 
-    const TOKEN: &str = "access-sandbox-de3ce8ef-33f8-452c-a685-8671031fc0f6";
+    const TOKEN: &str = "the access token";
 
     /// A stand-in for Plaid with one Link session, which the test finishes by setting `done`. It
     /// checks the credentials, and takes each public token only once.

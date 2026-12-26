@@ -15,7 +15,8 @@ pub struct Purchase {
     pub description: String,
     /// The email's, `YYYY-MM-DD`.
     pub day: String,
-    /// The email is about a shipment, which is charged by itself. Otherwise it's about the whole order.
+    /// The email is about a shipment, which is charged by itself. Otherwise it's about the whole order. A
+    /// shipment with the order's total is stored as the order.
     pub shipped: bool,
 }
 
@@ -54,7 +55,9 @@ impl Database {
             params![user_id, delivery, message_id],
         )];
         for p in purchases {
-            let (mut first_day, mut same, mut unshipped) = (p.day.clone(), false, None);
+            // Those of the same amount.
+            let (mut order, mut shipment) = (None, None);
+            let mut first_day = p.day.clone();
             for r in self
                 .db
                 .query(Stmt::new(
@@ -66,10 +69,12 @@ impl Database {
             {
                 first_day = first_day.min(r.str(1)?);
                 if r.i64(2)? == p.amount_cents {
-                    same = true;
-                    if !r.bool(3)? {
-                        unshipped = Some(r.str(0)?);
-                    }
+                    let same = if r.bool(3)? {
+                        &mut shipment
+                    } else {
+                        &mut order
+                    };
+                    *same = Some(r.str(0)?);
                 }
             }
             // This email may be older than those that came before it.
@@ -77,13 +82,14 @@ impl Database {
                 "UPDATE purchases SET first_day = ? WHERE user_id = ? AND store = ? AND order_number = ?",
                 params![&first_day, user_id, p.store, &p.order_number],
             ));
-            if let (true, Some(id)) = (p.shipped, unshipped) {
-                // The whole order in one shipment.
+            // The order's email may come after its shipment's.
+            let same = order.or(shipment.filter(|_| !p.shipped));
+            if let Some(id) = same {
                 stmts.push(Stmt::new(
-                    "UPDATE purchases SET shipped = 1, last_day = MAX(last_day, ?) WHERE id = ? AND user_id = ?",
+                    "UPDATE purchases SET shipped = 0, last_day = MAX(last_day, ?) WHERE id = ? AND user_id = ?",
                     params![&p.day, id, user_id],
                 ));
-            } else if p.shipped || !same {
+            } else {
                 stmts.push(Stmt::new(
                     "INSERT INTO purchases (id, user_id, store, order_number, amount_cents, description, \
                        first_day, last_day, shipped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -111,24 +117,29 @@ impl Database {
         // A source may withdraw a transaction or change its amount.
         self.exec(vec![Stmt::new(
             "UPDATE purchases SET transaction_id = NULL WHERE user_id = ? AND transaction_id IS NOT NULL \
+             AND second_transaction_id IS NULL \
              AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id = purchases.transaction_id \
                AND t.live = 1 AND t.amount_cents = purchases.amount_cents)",
             params![user_id],
         )])
         .await?;
+        // Two transactions are only the best guess so far, so those purchases count as waiting.
+        let open = format!(
+            "FROM purchases p \
+             JOIN transactions t ON t.user_id = p.user_id AND t.live = 1 AND {IN_TIME} \
+             JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
+             LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
+             WHERE p.user_id = ? AND (p.transaction_id IS NULL OR p.second_transaction_id IS NOT NULL) \
+               AND {AT_STORE} AND NOT EXISTS (SELECT 1 FROM purchases o \
+                 WHERE o.transaction_id = t.id AND o.second_transaction_id IS NULL)"
+        );
         let near = self
             .db
             .query(Stmt::new(
                 format!(
                     "SELECT CAST(MIN(ABS(julianday(t.date) - julianday(p.first_day)), \
                        ABS(julianday(t.date) - julianday(p.last_day))) AS INTEGER), p.id, t.id \
-                     FROM purchases p \
-                     JOIN transactions t ON t.user_id = p.user_id AND t.amount_cents = p.amount_cents \
-                       AND t.live = 1 AND {IN_TIME} \
-                     JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
-                     LEFT JOIN merchants m ON m.id = COALESCE(t.user_merchant_id, t.merchant_id) \
-                     WHERE p.user_id = ? AND p.transaction_id IS NULL AND {AT_STORE} \
-                       AND NOT EXISTS (SELECT 1 FROM purchases o WHERE o.transaction_id = t.id)"
+                     {open} AND t.amount_cents = p.amount_cents"
                 ),
                 params![user_id],
             ))
@@ -136,18 +147,42 @@ impl Database {
             .iter()
             .map(|r| Ok((r.i64(0)?, r.str(1)?, r.str(2)?)))
             .collect::<Res<Vec<_>>>()?;
-        self.exec(
-            pair(near)
-                .into_iter()
-                .map(|(purchase, transaction)| {
-                    Stmt::new(
-                        "UPDATE purchases SET transaction_id = ? WHERE id = ? AND user_id = ?",
-                        params![transaction, purchase, user_id],
-                    )
-                })
-                .collect(),
-        )
-        .await?;
+        // An order isn't charged as a whole if there is a shipment with another total.
+        let sums = self
+            .db
+            .query(Stmt::new(
+                format!(
+                    "WITH part AS (SELECT p.id AS purchase, p.amount_cents AS total, t.id, t.account_id, \
+                       t.amount_cents {open} AND t.amount_cents < 0 AND (p.shipped = 1 OR NOT EXISTS \
+                         (SELECT 1 FROM purchases o WHERE o.user_id = p.user_id AND o.store = p.store \
+                          AND o.order_number = p.order_number AND o.id <> p.id))) \
+                     SELECT a.purchase, a.id, b.id FROM part a JOIN part b ON b.purchase = a.purchase \
+                       AND b.account_id = a.account_id AND b.id > a.id \
+                       AND a.amount_cents + b.amount_cents = a.total"
+                ),
+                params![user_id],
+            ))
+            .await?
+            .iter()
+            .map(|r| Ok([r.str(0)?, r.str(1)?, r.str(2)?]))
+            .collect::<Res<Vec<_>>>()?;
+        let single = pair(near);
+        let double = only_sums(sums, &single);
+        let mut stmts = vec![Stmt::new(
+            "UPDATE purchases SET transaction_id = NULL, second_transaction_id = NULL \
+             WHERE user_id = ? AND second_transaction_id IS NOT NULL",
+            params![user_id],
+        )];
+        let found = single.into_iter().map(|(p, t)| (p, t, None));
+        for (purchase, first, second) in
+            found.chain(double.into_iter().map(|[p, a, b]| (p, a, Some(b))))
+        {
+            stmts.push(Stmt::new(
+                "UPDATE purchases SET transaction_id = ?, second_transaction_id = ? WHERE id = ? AND user_id = ?",
+                params![first, second, purchase, user_id],
+            ));
+        }
+        self.exec(stmts).await?;
         Ok(())
     }
 
@@ -185,11 +220,25 @@ fn pair(mut near: Vec<(i64, String, String)>) -> Vec<(String, String)> {
     found
 }
 
+/// Of purchases with two transactions that add up to them, those where nothing else is possible: the
+/// purchase has no other two, and neither transaction could belong to another purchase. A `single`
+/// transaction of the whole amount goes first.
+fn only_sums(mut sums: Vec<[String; 3]>, single: &[(String, String)]) -> Vec<[String; 3]> {
+    let done: HashSet<&String> = single.iter().flat_map(|(p, t)| [p, t]).collect();
+    sums.retain(|ids| !ids.iter().any(|id| done.contains(id)));
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for id in sums.iter().flatten() {
+        *uses.entry(id.clone()).or_default() += 1;
+    }
+    sums.retain(|ids| ids.iter().all(|id| uses[id] == 1));
+    sums
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ledger::{Filter, PLAID, tests::*};
     use super::*;
-    use finances_api::ledger::Edits;
+    use finances_api::ledger::{AssignAccount, Edits};
 
     const SHOP: &str = "AMZN Mktp US*000";
 
@@ -324,6 +373,163 @@ mod tests {
         import(&db, &user, &[("19", 500), ("21", 500)]).await;
         let noted = [("21", ""), ("19", ""), ("04", "Second"), ("02", "First")];
         assert_eq!(notes(&db, &user).await, expect(&noted));
+    }
+
+    #[tokio::test]
+    async fn two_charges_that_add_up_share_a_note() {
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 6_000, "Lamps")).await;
+        import(&db, &user, &[("02", 5_000), ("05", 999)]).await;
+        assert_eq!(notes(&db, &user).await, expect(&[("05", ""), ("02", "")]));
+        import(&db, &user, &[("03", 1_000)]).await;
+        let both = [("05", ""), ("03", "Lamps"), ("02", "Lamps")];
+        assert_eq!(notes(&db, &user).await, expect(&both));
+
+        // Another two are possible.
+        import(&db, &user, &[("04", 1_000)]).await;
+        assert_eq!(db.waiting_purchases(&user).await, 1);
+        // The whole amount leaves no doubt.
+        import(&db, &user, &[("06", 6_000)]).await;
+        let whole = [
+            ("06", "Lamps"),
+            ("05", ""),
+            ("04", ""),
+            ("03", ""),
+            ("02", ""),
+        ];
+        assert_eq!(notes(&db, &user).await, expect(&whole));
+    }
+
+    #[tokio::test]
+    async fn the_whole_amount_replaces_two_charges() {
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 3_000, "Lamps")).await;
+        import(&db, &user, &[("02", 1_000), ("03", 2_000)]).await;
+        let both = [("03", "Lamps"), ("02", "Lamps")];
+        assert_eq!(notes(&db, &user).await, expect(&both));
+        import(&db, &user, &[("04", 3_000)]).await;
+        let whole = [("04", "Lamps"), ("03", ""), ("02", "")];
+        assert_eq!(notes(&db, &user).await, expect(&whole));
+        // One of the two was another order's all along.
+        email(&db, &user, "2", bought("B", "03", 2_000, "Pens")).await;
+        let own = [("04", "Lamps"), ("03", "Pens"), ("02", "")];
+        assert_eq!(notes(&db, &user).await, expect(&own));
+    }
+
+    #[tokio::test]
+    async fn two_charges_are_not_a_guess() {
+        // Of two orders.
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 3_000, "Lamps")).await;
+        email(&db, &user, "2", bought("B", "02", 3_000, "Pens")).await;
+        import(&db, &user, &[("02", 1_000), ("03", 2_000)]).await;
+        assert_eq!(notes(&db, &user).await, expect(&[("03", ""), ("02", "")]));
+
+        // Too late, or elsewhere.
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 3_000, "Lamps")).await;
+        import(&db, &user, &[("02", 1_000), ("08", 2_000)]).await;
+        let elsewhere = report("cafe", "2026-03-02", -2_000, "CAFE 12");
+        db.take_in(&user, delivery(PLAID, vec![elsewhere]))
+            .await
+            .unwrap();
+        assert_eq!(db.waiting_purchases(&user).await, 1);
+
+        // With another card.
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 3_000, "Lamps")).await;
+        import(&db, &user, &[("02", 1_000)]).await;
+        let other = || {
+            let mut other = delivery(PLAID, vec![report("x", "2026-03-02", -2_000, SHOP)]);
+            other.accounts[0].external_key = "other".into();
+            other.reports[0].account_key = "other".into();
+            other
+        };
+        assert!(db.take_in(&user, other()).await.unwrap().needs_accounts);
+        let waiting = db.unassigned_accounts(&user, false).await.unwrap();
+        let assign = AssignAccount {
+            id: waiting[0].id.clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+        db.take_in(&user, other()).await.unwrap();
+        assert_eq!(all(&db, &user).await.len(), 2);
+        assert_eq!(db.waiting_purchases(&user).await, 1);
+    }
+
+    #[tokio::test]
+    async fn shipments_decide_how_an_order_is_charged() {
+        // One is known, so the rest of the order isn't a guess.
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 5_000, "2 items: X, Y")).await;
+        email(&db, &user, "2", shipped(bought("A", "03", 2_000, "X"))).await;
+        import(&db, &user, &[("02", 1_000), ("03", 4_000), ("04", 2_000)]).await;
+        let noted = [("04", "X"), ("03", ""), ("02", "")];
+        assert_eq!(notes(&db, &user).await, expect(&noted));
+
+        // Each says the order's total, in any order.
+        for order_comes in [0, 1] {
+            let (db, user) = setup().await;
+            let mut emails = vec![shipped(bought("A", "03", 5_000, "Lamps"))];
+            emails.insert(order_comes, bought("A", "02", 5_000, "Lamps"));
+            emails.push(shipped(bought("A", "20", 5_000, "Lamps")));
+            for (i, e) in emails.into_iter().enumerate() {
+                email(&db, &user, &i.to_string(), e).await;
+            }
+            import(&db, &user, &[("03", 2_000), ("21", 3_000)]).await;
+            let both = [("21", "Lamps"), ("03", "Lamps")];
+            assert_eq!(notes(&db, &user).await, expect(&both), "{order_comes}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_charges_keep_their_note_when_they_settle() {
+        let row = |id, date, cents| report(id, date, cents, SHOP);
+        // The bank links the settled one to the pending one, or doesn't. Its day may be later.
+        for linked in [true, false] {
+            let (db, user) = setup().await;
+            email(&db, &user, "1", bought("A", "02", 6_000, "Lamps")).await;
+            let mut tip = row("tip", "2026-03-03", -1_000);
+            tip.pending = true;
+            let order = row("order", "2026-03-02", -5_000);
+            db.take_in(&user, delivery(PLAID, vec![order, tip]))
+                .await
+                .unwrap();
+            assert_eq!(db.waiting_purchases(&user).await, 0);
+            let mut settled = row("settled", "2026-03-05", -1_000);
+            settled.replaces = linked.then(|| "tip".into());
+            let mut settled = delivery(PLAID, vec![settled]);
+            settled.removed = vec!["tip".into()];
+            db.take_in(&user, settled).await.unwrap();
+            let list = all(&db, &user).await;
+            assert_eq!(list.len(), 2);
+            for t in list {
+                assert!(!t.pending);
+                assert_eq!(t.note.as_deref(), Some("Lamps"), "{linked}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn merging_one_of_two_charges_keeps_the_note() {
+        let (db, user) = setup().await;
+        email(&db, &user, "1", bought("A", "02", 3_000, "Lamps")).await;
+        import(&db, &user, &[("02", 1_000), ("03", 2_000)]).await;
+        import(&db, &user, &[("04", 2_000)]).await;
+        let list = all(&db, &user).await;
+        assert_eq!(db.waiting_purchases(&user).await, 1, "either could be it");
+        db.merge_transactions(&user, &list[0].id, &list[1].id)
+            .await
+            .unwrap();
+        // And one of the two that have it, into another.
+        import(&db, &user, &[("05", 1_001)]).await;
+        let list = all(&db, &user).await;
+        let first = list.iter().find(|t| t.amount_cents == -1_000).unwrap();
+        assert_eq!(first.note.as_deref(), Some("Lamps"));
+        db.merge_transactions(&user, &list[0].id, &first.id)
+            .await
+            .unwrap();
+        assert_eq!(all(&db, &user).await.len(), 2);
     }
 
     #[tokio::test]

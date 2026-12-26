@@ -170,8 +170,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    const K1: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-    const K2: &str = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+    fn key(first: u8) -> Key {
+        let hex: String = (first..first + 32).map(|b| format!("{b:02x}")).collect();
+        Key::from_hex(&hex).unwrap()
+    }
 
     fn nonce(n: u8) -> [u8; NONCE_LEN] {
         [n; NONCE_LEN]
@@ -179,7 +181,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let key = Key::from_hex(K1).unwrap();
+        let key = key(0);
         let aad = b"row-1";
         let ct = key.seal(b"hunter2", aad, nonce(7));
         assert_eq!(ct.len(), (NONCE_LEN + 7 + 16) * 2);
@@ -188,7 +190,7 @@ mod tests {
 
     #[test]
     fn nonce_makes_ciphertexts_differ() {
-        let key = Key::from_hex(K1).unwrap();
+        let key = key(0);
         assert_ne!(
             key.seal(b"x", b"a", nonce(1)),
             key.seal(b"x", b"a", nonce(2))
@@ -197,23 +199,20 @@ mod tests {
 
     #[test]
     fn wrong_aad_fails() {
-        let key = Key::from_hex(K1).unwrap();
+        let key = key(0);
         let ct = key.seal(b"hunter2", b"row-1", nonce(1));
         assert_eq!(key.open(&ct, b"row-2"), Err(CryptoError::Unauthentic));
     }
 
     #[test]
     fn wrong_key_fails() {
-        let ct = Key::from_hex(K1).unwrap().seal(b"pw", b"a", nonce(1));
-        assert_eq!(
-            Key::from_hex(K2).unwrap().open(&ct, b"a"),
-            Err(CryptoError::Unauthentic)
-        );
+        let ct = key(0).seal(b"pw", b"a", nonce(1));
+        assert_eq!(key(100).open(&ct, b"a"), Err(CryptoError::Unauthentic));
     }
 
     #[test]
     fn tampering_fails() {
-        let key = Key::from_hex(K1).unwrap();
+        let key = key(0);
         let mut ct = key.seal(b"pw", b"a", nonce(1)).into_bytes();
         let last = ct.len() - 1;
         ct[last] = if ct[last] == b'0' { b'1' } else { b'0' };
@@ -234,26 +233,26 @@ mod tests {
 
     #[test]
     fn key_ids_are_stable_and_distinct() {
-        let a = Key::from_hex(K1).unwrap();
-        assert_eq!(a.id(), Key::from_hex(K1).unwrap().id());
-        assert_ne!(a.id(), Key::from_hex(K2).unwrap().id());
+        let a = key(0);
+        assert_eq!(a.id(), key(0).id());
+        assert_ne!(a.id(), key(100).id());
         assert!(a.id().starts_with("k1-") && a.id().len() == 15);
         assert!(!format!("{a:?}").contains("cipher"));
     }
 
     #[test]
     fn keyring_opens_previous_keys_and_seals_with_current() {
-        let old = Keyring::new(Key::from_hex(K1).unwrap(), vec![]);
+        let old = Keyring::new(key(0), vec![]);
         let sealed = old.seal(b"pw", b"a", nonce(3));
 
-        let rotated = Keyring::new(Key::from_hex(K2).unwrap(), vec![Key::from_hex(K1).unwrap()]);
+        let rotated = Keyring::new(key(100), vec![key(0)]);
         assert_eq!(rotated.open(&sealed, b"a").unwrap(), b"pw");
         assert!(rotated.is_stale(&sealed.key_id));
         let resealed = rotated.seal(b"pw", b"a", nonce(4));
         assert_eq!(resealed.key_id, rotated.current_id());
         assert!(!rotated.is_stale(&resealed.key_id));
 
-        let new_only = Keyring::new(Key::from_hex(K2).unwrap(), vec![]);
+        let new_only = Keyring::new(key(100), vec![]);
         assert_eq!(
             new_only.open(&sealed, b"a"),
             Err(CryptoError::UnknownKey(sealed.key_id.clone()))

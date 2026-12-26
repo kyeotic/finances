@@ -317,8 +317,8 @@ mod tests {
     #[test]
     fn the_body_words_its_items_in_two_ways() {
         for (line, items) in [
-            ("1 item: Office Fans", "Office Fans"),
-            ("1 Office Fans item", "Office Fans"),
+            ("1 item: Office Chairs", "Office Chairs"),
+            ("1 Office Chairs item", "Office Chairs"),
             (
                 "3 items: Office, Pantry, and more",
                 "3 items: Office, Pantry, and more",
