@@ -49,6 +49,9 @@ bar to disappear behind the letter and not cross it, a narrow K and a thick bar.
   is. After changing it, run `just icons` for the PNGs: one for browsers without SVG icons, one for an iOS
   home screen.
 - It's one color on one color, so it looks the same in light and dark and stays readable at 16px.
+- The iOS home screen icon has the colors swapped, a marigold K on navy, in light mode too. iOS takes a single
+  image from a web app and makes the dark icon itself: it cuts out the K and puts it on a near-black tile,
+  where a navy K disappears. An installed icon never updates: remove KyFy and add it again.
 
 ## Font
 
