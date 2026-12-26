@@ -50,6 +50,8 @@ Chosen while building it:
 kyeotic asked for groups, such as Utilities for electric, gas, garbage and water, that look like the days in the
 [transaction list](transactions.md#grouped-by-day). They use the same heading.
 
+He also asked that a click on a group's heading folds its envelopes away.
+
 Chosen while building it:
 
 - One types a group's name in the envelope's form, which suggests the ones there are. There is no page for groups.
@@ -57,6 +59,9 @@ Chosen while building it:
   there are no headings.
 - Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
   compete with the amounts. The color can't be changed in KyFy yet.
+- Every group starts open. The browser remembers which are folded, so another device doesn't know. A new envelope
+  opens "No group", because its form is there.
+- The arrow is the one of [safe to spend](safe-to-spend.md). A folded heading doesn't say what its envelopes hold.
 - Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
   apart. What a missing balance means is explained in the form.
 

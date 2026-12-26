@@ -8,8 +8,10 @@ use finances_api::envelopes::{
     FundNow, Move, NewEnvelope, Payer, Repeat, Rule, Schedule, ScheduleSettings, Target,
 };
 use finances_api::ledger::{Label, LabelRef};
+use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 use std::collections::HashMap;
+use web_sys::Element;
 
 fn frequency_name(f: Frequency) -> &'static str {
     match f {
@@ -82,6 +84,24 @@ pub fn rule_name(rule: &Rule) -> String {
 /// The page's envelopes and schedules, all categories and all merchants.
 type Everything = StoredValue<(Envelopes, Vec<Label>, Vec<Label>)>;
 
+/// The groups whose envelopes are folded away: whether it's among the archived ones, and its name.
+type Folded = Vec<(bool, Option<String>)>;
+/// Where the browser keeps them.
+const FOLDED: &str = "finances-folded-groups";
+
+fn folded_groups() -> RwSignal<Folded> {
+    let storage = window().local_storage().ok().flatten();
+    let saved = storage.as_ref().and_then(|s| s.get_item(FOLDED).ok()?);
+    let saved = saved.and_then(|saved| serde_json::from_str(&saved).ok());
+    let folded = RwSignal::new(saved.unwrap_or_default());
+    Effect::new(move || {
+        if let (Some(storage), Ok(now)) = (&storage, serde_json::to_string(&*folded.read())) {
+            let _ = storage.set_item(FOLDED, &now);
+        }
+    });
+    folded
+}
+
 #[component]
 pub fn EnvelopesPage() -> impl IntoView {
     let list = LocalResource::new(|| async {
@@ -91,6 +111,7 @@ pub fn EnvelopesPage() -> impl IntoView {
     let merchants = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/merchants"));
     let refresh = move || list.refetch();
     let open = RwSignal::new(None::<String>);
+    let folded = folded_groups();
     let name = RwSignal::new(String::new());
     let create = Action::new_local(move |_: &()| async move {
         let new = NewEnvelope {
@@ -99,6 +120,8 @@ pub fn EnvelopesPage() -> impl IntoView {
         };
         let made = api::post::<_, LabelRef>("/api/envelopes", &new).await?;
         name.set(String::new());
+        // It's in no group yet, and its form opens there.
+        folded.update(|all| all.retain(|group| *group != (false, None)));
         open.set(Some(made.id));
         refresh();
         Ok::<_, String>(())
@@ -118,7 +141,7 @@ pub fn EnvelopesPage() -> impl IntoView {
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
                     let none = rest.is_empty();
                     let table = move |rows: Vec<Envelope>| {
-                        (!rows.is_empty()).then(|| view! { <Table rows everything open refresh /> })
+                        (!rows.is_empty()).then(|| view! { <Table rows everything open folded refresh /> })
                     };
                     view! {
                         <div class="head">
@@ -176,6 +199,7 @@ fn Table(
     rows: Vec<Envelope>,
     everything: Everything,
     open: RwSignal<Option<String>>,
+    folded: RwSignal<Folded>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let row = move |e: Envelope| {
@@ -246,13 +270,34 @@ fn Table(
                 .group_color
                 .clone()
                 .map(|c| format!("--group: {c}"));
+            let key = StoredValue::new((group[0].archived, group[0].group.clone()));
+            let is_folded = move || key.with_value(|key| folded.read().contains(key));
+            let fold = move |e: MouseEvent| {
+                folded.update(|all| {
+                    let key = key.get_value();
+                    match all.iter().position(|group| *group == key) {
+                        Some(i) => drop(all.remove(i)),
+                        None => all.push(key),
+                    }
+                });
+                // The heading sticks to the top while its group scrolls by. Without the group, it would be
+                // further up, out of sight.
+                let group = event_target::<Element>(&e).closest("tbody").ok().flatten();
+                if let Some(group) = group.filter(|g| g.get_bounding_client_rect().top() < 0.0) {
+                    group.scroll_into_view();
+                }
+            };
             view! {
-                <tbody>
+                <tbody class:folded=move || grouped && is_folded()>
                     {grouped
                         .then(|| {
                             view! {
                                 <tr class="heading" class:colored=color.is_some() style=color.clone()>
-                                    <th colspan="5" scope="rowgroup">{name}</th>
+                                    <th colspan="5" scope="rowgroup">
+                                        <button aria-expanded=move || (!is_folded()).to_string() on:click=fold>
+                                            {name}
+                                        </button>
+                                    </th>
                                 </tr>
                             }
                         })}

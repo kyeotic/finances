@@ -455,13 +455,13 @@ td.name > .logo {
   top: 14px;
   right: 16px;
 }
-.fold::after {
+.fold::after, .heading button::after {
   content: "";
   width: 18px;
   height: 18px;
   background: var(--chevron) center / contain no-repeat;
 }
-.fold[aria-expanded="true"]::after { transform: rotate(180deg); }
+.fold[aria-expanded="true"]::after, .heading [aria-expanded="true"]::after { transform: rotate(180deg); }
 .parts {
   margin: 16px 0 -8px;
   border-top: 1px solid var(--line);
@@ -510,6 +510,25 @@ td.name > .logo {
 .envelopes .heading + tr td { border-top-color: transparent; }
 .envelopes .number small { display: block; color: var(--muted); white-space: nowrap; }
 .envelopes .colored th { box-shadow: inset 4px 0 var(--group); }
+/* All of a group's heading folds it. */
+.envelopes .heading th { padding: 0; }
+.heading button {
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  padding: 9px 16px 9px 18px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+.envelopes .heading:hover th { background: color-mix(in oklab, var(--band) 92%, var(--ink)); }
+.folded tr:not(.heading) { display: none; }
+.envelopes .folded:last-child .heading th {
+  border-end-start-radius: 13px;
+  border-end-end-radius: 13px;
+}
 /* How much of the target is there. */
 .fill {
   display: block;
@@ -1253,7 +1272,7 @@ td.name > div {
     display: block;
     height: auto;
   }
-  .heading th { padding-inline: 14px; }
+  .heading th, .heading button { padding-inline: 14px; }
   .row {
     display: flex;
     flex-wrap: wrap;
