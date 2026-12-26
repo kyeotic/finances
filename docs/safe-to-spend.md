@@ -11,7 +11,8 @@ With made-up amounts: $2,400 in checking, and envelopes of $700, $250, $200 and 
   always one, and never counts.
 - **Envelopes** count unless they are archived or have no balance yet. An overspent one counts as zero: what
   it lacks has left the account already, and a negative amount would add it back.
-- **What's owed on cards isn't subtracted.** Envelopes are to hold that money, once KyFy has them for cards.
+- **What's owed on cards isn't subtracted.** [The cards' envelopes](envelopes.md#credit-cards) hold that money.
+  Purchases on a card that has none make the number too high until it's paid.
 - **Bills aren't subtracted before their envelope is funded**, because income is expected to fill it.
 
 ## Balances

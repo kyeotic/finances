@@ -5,6 +5,7 @@ use crate::buckets::ScriptSteps;
 use crate::logo::Logo;
 use crate::webhooks::Webhooks;
 use crate::{Nav, api, count, source_name, when};
+use finances_api::envelopes::{CardEnvelope, Envelope, Envelopes};
 use finances_api::ledger::{
     Account, AccountKind, AccountSettings, AssignAccount, Imported, ImportedLogos,
     UnassignedAccount,
@@ -64,6 +65,23 @@ pub fn Accounts() -> impl IntoView {
         }
     });
 
+    let envelopes = LocalResource::new(|| async {
+        let all: Envelopes = api::get(&format!("/api/envelopes?day={}", when::today())).await?;
+        Ok::<_, String>(all.envelopes)
+    });
+    let set_envelope = Action::new_local(move |(id, envelope_id): &(String, Option<String>)| {
+        let url = format!("/api/accounts/{id}/envelope");
+        let to = CardEnvelope {
+            envelope_id: envelope_id.clone(),
+            day: when::today(),
+        };
+        async move {
+            let done = api::put::<_, ()>(&url, &to).await;
+            accounts.refetch();
+            done
+        }
+    });
+
     let last = StoredValue::new_local(None::<Import>);
     let import = Action::new_local(move |from: &Import| {
         let from = from.clone();
@@ -104,6 +122,7 @@ pub fn Accounts() -> impl IntoView {
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(all)) if all.is_empty() => view! { <p class="empty">"No accounts yet."</p> }.into_any(),
                 Some(Ok(all)) => {
+                    let cards = all.iter().any(|a| a.kind == AccountKind::Card);
                     view! {
                         <ul class="list accounts">
                             {all
@@ -116,20 +135,34 @@ pub fn Accounts() -> impl IntoView {
                                                 {full_name(&a.name, &a.institution, &a.mask)}
                                             </a>
                                             <small>{count(a.transactions)} " transactions"</small>
-                                            {kind(a.id, a.kind, set_kind)}
+                                            {if a.kind == AccountKind::Card {
+                                                let envelopes = envelopes.get().and_then(Result::ok).unwrap_or_default();
+                                                card_envelope(a, envelopes, set_envelope)
+                                            } else {
+                                                kind(a.id, a.kind, set_kind)
+                                            }}
                                         </li>
                                     }
                                 })
                                 .collect_view()}
                         </ul>
+                        <p>
+                            <small>
+                                "Only money in checking counts as safe to spend."
+                                {cards
+                                    .then_some(
+                                        " A card's envelope holds the money for its bill. When you choose one, \
+                                        set its balance to what the card owes, with pending charges.",
+                                    )}
+                            </small>
+                        </p>
                     }
                         .into_any()
                 }
             }}
             {move || set_kind.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
-            <p>
-                <small>"Only money in checking counts as safe to spend."</small>
-            </p>
+            {move || envelopes.get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            {move || set_envelope.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || {
                 import.pending().get().then(|| view! { <p>"Importing…"</p> }.into_any()).or_else(|| {
                     import
@@ -265,15 +298,47 @@ pub fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>
     full
 }
 
-/// Whether an account's money is there to spend. A card needs no answer.
+/// Which envelope holds the money for a card's bill.
+fn card_envelope(
+    card: Account,
+    envelopes: Vec<Envelope>,
+    set: Action<(String, Option<String>), Result<(), String>>,
+) -> AnyView {
+    let now = card.envelope.map(|e| e.id);
+    let options = envelopes
+        .into_iter()
+        .filter(|e| !e.archived || now.as_ref() == Some(&e.id))
+        .map(|e| {
+            let selected = now.as_ref() == Some(&e.id);
+            view! {
+                <option value=e.id selected=selected>
+                    {e.name}
+                </option>
+            }
+        })
+        .collect_view();
+    view! {
+        <select
+            class="kind"
+            aria-label="Envelope for this card's bill"
+            on:change=move |e| {
+                let to = Some(event_target_value(&e)).filter(|to| !to.is_empty());
+                set.dispatch_local((card.id.clone(), to));
+            }
+        >
+            <option value="">"No envelope"</option>
+            {options}
+        </select>
+    }
+    .into_any()
+}
+
+/// Whether an account's money is there to spend.
 fn kind(
     id: String,
     kind: AccountKind,
     set: Action<(String, AccountKind), Result<(), String>>,
 ) -> AnyView {
-    if kind == AccountKind::Card {
-        return view! { <span class="kind">"Credit card"</span> }.into_any();
-    }
     let savings = kind == AccountKind::Savings;
     view! {
         <select

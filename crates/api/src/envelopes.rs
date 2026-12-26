@@ -168,6 +168,15 @@ pub struct PlannedBucket {
     pub problems: Vec<String>,
 }
 
+/// `PUT /api/accounts/{id}/envelope`: the envelope that holds the money for a credit card's bill, from
+/// the end of `day` on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardEnvelope {
+    /// `None`: none does.
+    pub envelope_id: Option<String>,
+    pub day: String,
+}
+
 /// `POST /api/envelopes/move` moves money from one envelope to another.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {

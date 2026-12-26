@@ -1,14 +1,15 @@
 //! Envelopes: what's in them, and the income that funds them (docs/envelopes.md).
 
-use super::ledger::{BEACON, ENVELOPE, TRANSFER, id, label, need_day};
+use super::ledger::{BEACON, CARD_ENVELOPE, ENVELOPE, TRANSFER, id, label, need_day};
+use super::spending::KIND;
 use super::{Database, Res, StoreError};
 use crate::buckets::{Bucket, is_color};
 use crate::funding;
 use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
-    BucketPlan, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes,
-    Frequency, Funding, Move, Payer, PlannedBucket, Repeat, Rule, Schedule, ScheduleSettings,
-    Target,
+    BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding,
+    EnvelopeSettings, Envelopes, Frequency, Funding, Move, Payer, PlannedBucket, Repeat, Rule,
+    Schedule, ScheduleSettings, Target,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
@@ -40,6 +41,7 @@ struct Held {
     funding: Option<EnvelopeFunding>,
     /// Days and cents.
     entries: Vec<(String, i64)>,
+    /// With what was charged to its card, as money that came in.
     transactions: Vec<(String, i64)>,
 }
 
@@ -401,7 +403,13 @@ impl Database {
                         "SELECT e.id, t.date, t.amount_cents FROM transactions t \
                          JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
                          JOIN envelopes e ON e.id = {ENVELOPE} \
-                         WHERE t.user_id = ?1 AND t.live = 1 AND t.date > e.since"
+                         WHERE t.user_id = ?1 AND t.live = 1 AND t.date > e.since \
+                         UNION ALL \
+                         SELECT e.id, t.date, -t.amount_cents FROM transactions t \
+                         JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
+                         JOIN envelopes e ON e.id = {CARD_ENVELOPE} \
+                         WHERE t.user_id = ?1 AND t.live = 1 AND t.date > e.since \
+                           AND NOT ({TRANSFER} AND t.amount_cents > 0)"
                     ),
                     params![user_id],
                 ))
@@ -793,6 +801,31 @@ impl Database {
         }
         stmts.extend(colors);
         self.exec(stmts).await?;
+        Ok(())
+    }
+
+    /// Hold the money for a card's bill in an envelope, or with `None` in none, from the end of `day` on.
+    pub async fn set_card_envelope(
+        &self,
+        user_id: &str,
+        account_id: &str,
+        to: &CardEnvelope,
+    ) -> Res<()> {
+        need_day(&to.day)?;
+        let changed = self
+            .exec(vec![Stmt::new(
+                format!(
+                    "INSERT INTO card_envelopes (user_id, account_id, since, envelope_id) \
+                     SELECT a.user_id, a.id, ?3, ?4 FROM accounts a WHERE a.id = ?2 AND a.user_id = ?1 AND {KIND} = 'card' \
+                       AND (?4 IS NULL OR EXISTS (SELECT 1 FROM envelopes e WHERE e.id = ?4 AND e.user_id = ?1)) \
+                     ON CONFLICT (account_id, since) DO UPDATE SET envelope_id = excluded.envelope_id"
+                ),
+                params![user_id, account_id, &to.day, to.envelope_id.as_ref()],
+            )])
+            .await?;
+        if changed == [0] {
+            return Err(StoreError::NotFound);
+        }
         Ok(())
     }
 

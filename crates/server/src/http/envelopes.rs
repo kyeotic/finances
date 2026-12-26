@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post, put};
 use finances_api::envelopes::{
-    BucketPlan, Entry, EnvelopeSettings, Envelopes, FundNow, Move, NewEnvelope, Payer,
-    ScheduleSettings,
+    BucketPlan, CardEnvelope, Entry, EnvelopeSettings, Envelopes, FundNow, Move, NewEnvelope,
+    Payer, ScheduleSettings,
 };
 use finances_api::ledger::LabelRef;
 use serde::Deserialize;
@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/envelopes/{id}", put(set))
         .route("/envelopes/{id}/entries", get(entries))
         .route("/envelopes/move", post(move_money))
+        .route("/accounts/{id}/envelope", put(set_card_envelope))
         .route("/funding", post(create_schedule))
         .route("/funding/payers", get(payers))
         .route("/funding/{id}", put(set_schedule).delete(delete_schedule))
@@ -38,6 +39,15 @@ async fn envelopes(
     Query(q): Query<FundNow>,
 ) -> Answer<Envelopes> {
     Ok(Json(s.db.envelopes(&me.uid, &q.day).await?))
+}
+
+async fn set_card_envelope(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(account): Path<String>,
+    Json(to): Json<CardEnvelope>,
+) -> Answer<()> {
+    Ok(Json(s.db.set_card_envelope(&me.uid, &account, &to).await?))
 }
 
 async fn create(

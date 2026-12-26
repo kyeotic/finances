@@ -167,9 +167,22 @@ macro_rules! transfer {
 }
 pub(super) const TRANSFER: &str = transfer!();
 
+/// The envelope that holds the money for the card `$account`'s bill on the day of a transaction `t`.
+macro_rules! card_envelope {
+    ($account:literal) => {
+        concat!(
+            "(SELECT cd.envelope_id FROM card_envelopes cd WHERE cd.account_id = ",
+            $account,
+            " AND cd.since < t.date ORDER BY cd.since DESC LIMIT 1)"
+        )
+    };
+}
+/// That of the card that `t` was made with.
+pub(super) const CARD_ENVELOPE: &str = card_envelope!("t.account_id");
+
 /// The envelope of a transaction `t`: the user's choice for it alone, else its merchant's on its day,
 /// else its category's, else Beacon's bucket. Merchants and categories have no say in transfers: a
-/// card's purchases count, so its bill doesn't.
+/// card's purchases count, so its bill doesn't. Money that goes to a card comes out of the card's.
 macro_rules! envelope {
     () => {
         concat!(
@@ -180,7 +193,10 @@ macro_rules! envelope {
                ORDER BY me.since DESC LIMIT 1), (SELECT ce.envelope_id FROM category_envelopes ce \
                WHERE ce.category_id = ",
             category!(),
-            " AND ce.since <= t.date ORDER BY ce.since DESC LIMIT 1)) END, t.envelope_id)"
+            " AND ce.since <= t.date ORDER BY ce.since DESC LIMIT 1)) \
+               WHEN t.amount_cents < 0 THEN ",
+            card_envelope!("(SELECT o.account_id FROM transactions o WHERE o.id = t.transfer_with)"),
+            " END, t.envelope_id)"
         )
     };
 }
@@ -818,8 +834,10 @@ impl Database {
             .query(Stmt::new(
                 format!(
                     "SELECT a.id, a.name, a.institution, a.mask, \
-                     (SELECT COUNT(*) FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.live = 1), {KIND} \
-                     FROM accounts a WHERE a.user_id = ? AND a.sandbox <= ? ORDER BY a.institution, a.name, a.id"
+                     (SELECT COUNT(*) FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.live = 1), {KIND}, \
+                     e.id, e.name FROM accounts a LEFT JOIN envelopes e ON e.id = \
+                       (SELECT cd.envelope_id FROM card_envelopes cd WHERE cd.account_id = a.id ORDER BY cd.since DESC LIMIT 1) \
+                     WHERE a.user_id = ? AND a.sandbox <= ? ORDER BY a.institution, a.name, a.id"
                 ),
                 params![user_id, sandbox],
             ))
@@ -832,6 +850,7 @@ impl Database {
                     institution: r.opt_str(2)?,
                     mask: r.opt_str(3)?,
                     kind: kind(&r.str(5)?),
+                    envelope: label(r, 6)?,
                     transactions: r.u64(4)?,
                 })
             })

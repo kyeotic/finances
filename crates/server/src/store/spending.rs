@@ -159,9 +159,10 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::super::NewItem;
-    use super::super::ledger::{BEACON, Delivery, PLAID, SourceAccount};
+    use super::super::ledger::tests::report;
+    use super::super::ledger::{BEACON, Delivery, Named, NewReport, PLAID, SourceAccount};
     use super::*;
-    use finances_api::envelopes::EnvelopeSettings;
+    use finances_api::envelopes::{CardEnvelope, EnvelopeSettings};
     use finances_api::ledger::AssignAccount;
     use finances_crypto::Sealed;
 
@@ -264,6 +265,206 @@ mod tests {
         assert_eq!(safe(&db, &user).await, Some(30_000));
         bank_says(&db, &user, &item, 60_000).await;
         assert_eq!(safe(&db, &user).await, Some(-10_000));
+    }
+
+    async fn envelope(db: &Database, user: &str, name: &str, cents: i64) -> String {
+        let day = "2026-03-01";
+        let id = db.create_envelope(user, name, day).await.unwrap().id;
+        let settings = EnvelopeSettings {
+            name: name.into(),
+            group: None,
+            archived: false,
+            categories: vec![],
+            merchants: vec![],
+            target: None,
+            funding: None,
+            balance_cents: Some(cents),
+            day: day.into(),
+        };
+        db.set_envelope(user, &id, &settings).await.unwrap();
+        id
+    }
+
+    /// Say which envelope is for an account's bill, from the end of a day in March on.
+    async fn link(db: &Database, user: &str, account: &str, to: Option<&str>, day: u8) -> Res<()> {
+        let all = db.accounts(user, false).await.unwrap();
+        let account = all.into_iter().find(|a| a.name == account);
+        let to = CardEnvelope {
+            envelope_id: to.map(Into::into),
+            day: format!("2026-03-{day:02}"),
+        };
+        let id = account.map_or("none".into(), |a| a.id);
+        db.set_card_envelope(user, &id, &to).await
+    }
+
+    /// A transaction in an account on a day in March.
+    fn on(account: &str, day: u8, cents: i64, text: &str, envelope: Option<&str>) -> NewReport {
+        let envelope = envelope.map(|name| Named {
+            key: name.into(),
+            name: name.into(),
+        });
+        NewReport {
+            account_key: account.into(),
+            envelope,
+            ..report(text, &format!("2026-03-{day:02}"), cents, text)
+        }
+    }
+
+    async fn take_in(db: &Database, user: &str, r: NewReport) {
+        let account = SourceAccount {
+            external_key: r.account_key.clone(),
+            name: r.account_key.clone(),
+            institution: None,
+            kind: None,
+            mask: None,
+        };
+        let delivery = Delivery {
+            source: PLAID,
+            sandbox: false,
+            accounts: vec![account],
+            reports: vec![r],
+            removed: vec![],
+            cursor: None,
+        };
+        db.take_in(user, delivery).await.unwrap();
+    }
+
+    /// The balances of envelopes, in the order of their names.
+    async fn held(db: &Database, user: &str) -> Vec<i64> {
+        let safe = db.safe_to_spend(user, false, DAY).await.unwrap();
+        safe.envelopes.iter().map(|e| e.cents).collect()
+    }
+
+    const PAID: &str = "Payment Thank You";
+    const BILL: &str = "TESTBANK CREDIT CRD AUTOPAY";
+
+    #[tokio::test]
+    async fn a_cards_envelope_holds_the_money_for_its_bill() {
+        let (db, user, item) = setup().await;
+        bank_says(&db, &user, &item, 100_000).await;
+        envelope(&db, &user, "Groceries", 20_000).await;
+        let bill = envelope(&db, &user, "The bill", 0).await;
+        link(&db, &user, "Card", Some(&bill), 1).await.unwrap();
+        assert_eq!(safe(&db, &user).await, Some(80_000));
+
+        let food = Some("Groceries");
+        let pending = NewReport {
+            pending: true,
+            ..on("Card", 3, -4_000, "store 1", food)
+        };
+        for (r, checking, groceries, bill, expected) in [
+            // It's in what the card owed at first.
+            (on("Card", 1, -900, "old", food), 100_000, 20_000, 0, 80_000),
+            (pending, 100_000, 16_000, 4_000, 80_000),
+            (
+                on("Card", 3, -5_000, "store 1", food),
+                100_000,
+                15_000,
+                5_000,
+                80_000,
+            ),
+            (
+                on("Card", 4, -3_000, "gift", None),
+                100_000,
+                15_000,
+                8_000,
+                77_000,
+            ),
+            (
+                on("Card", 5, -17_000, "store 2", food),
+                100_000,
+                -2_000,
+                25_000,
+                75_000,
+            ),
+            (
+                on("Card", 6, 3_000, "gift back", None),
+                100_000,
+                -2_000,
+                22_000,
+                78_000,
+            ),
+            // The card shows the payment first. Beacon had it in another envelope.
+            (
+                on("Card", 7, 12_000, PAID, None),
+                100_000,
+                -2_000,
+                22_000,
+                78_000,
+            ),
+            (
+                on("Checking", 9, -12_000, BILL, food),
+                88_000,
+                -2_000,
+                10_000,
+                78_000,
+            ),
+        ] {
+            let what = r.raw_description.clone();
+            take_in(&db, &user, r).await;
+            bank_says(&db, &user, &item, checking).await;
+            assert_eq!(held(&db, &user).await, [groceries, bill], "{what}");
+            assert_eq!(safe(&db, &user).await, Some(expected), "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_can_pay_another_and_change_its_envelope() {
+        let (db, user, item) = setup().await;
+        add(&db, &user, PLAID, "Other card").await;
+        let cards = ["Card", "Other card"].map(|name| Balance {
+            account_key: name.into(),
+            kind: AccountKind::Card,
+            cents: None,
+        });
+        db.save_balances(&user, &item, None, &cards).await.unwrap();
+        let first = envelope(&db, &user, "1", 50_000).await;
+        let other = envelope(&db, &user, "2", 0).await;
+        let new = envelope(&db, &user, "3", 0).await;
+        link(&db, &user, "Card", Some(&first), 1).await.unwrap();
+        link(&db, &user, "Other card", Some(&other), 1)
+            .await
+            .unwrap();
+
+        take_in(&db, &user, on("Other card", 3, -30_000, BILL, None)).await;
+        take_in(&db, &user, on("Card", 3, 30_000, PAID, None)).await;
+        assert_eq!(held(&db, &user).await, [20_000, 30_000, 0]);
+
+        // What was charged by the end of that day stays where it was.
+        take_in(&db, &user, on("Card", 5, -1_000, "a", None)).await;
+        link(&db, &user, "Card", None, 5).await.unwrap();
+        link(&db, &user, "Card", Some(&new), 5).await.unwrap();
+        take_in(&db, &user, on("Card", 6, -200, "b", None)).await;
+        assert_eq!(held(&db, &user).await, [21_000, 30_000, 200]);
+        link(&db, &user, "Card", None, 6).await.unwrap();
+        take_in(&db, &user, on("Card", 7, -400, "c", None)).await;
+        assert_eq!(held(&db, &user).await, [21_000, 30_000, 200]);
+    }
+
+    #[tokio::test]
+    async fn only_the_users_own_card_gets_their_envelope() {
+        let (db, user, item) = setup().await;
+        bank_says(&db, &user, &item, 100_000).await;
+        let bill = envelope(&db, &user, "The bill", 0).await;
+        assert!(link(&db, &user, "Checking", Some(&bill), 1).await.is_err());
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        let theirs = envelope(&db, &other, "Theirs", 0).await;
+        assert!(link(&db, &user, "Card", Some(&theirs), 1).await.is_err());
+        let all = db.accounts(&user, false).await.unwrap();
+        let card = all.iter().find(|a| a.name == "Card").unwrap();
+        let to = CardEnvelope {
+            envelope_id: None,
+            day: DAY.into(),
+        };
+        let not_theirs = db.set_card_envelope(&other, &card.id, &to).await;
+        assert!(not_theirs.is_err());
+
+        link(&db, &user, "Card", Some(&bill), 1).await.unwrap();
+        let all = db.accounts(&user, false).await.unwrap();
+        let names: Vec<_> = all.iter().filter_map(|a| a.envelope.as_ref()).collect();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].name, "The bill");
     }
 
     #[tokio::test]

@@ -12,6 +12,7 @@ Budget calls them buckets, and an import matches its buckets to them. No money m
 | `envelope_entries` | what went in or out besides transactions: a funding, a move, the starting balance, a correction |
 | `category_envelopes` | the envelope of a category's transactions from a day on |
 | `merchant_envelopes` | the same for a merchant's |
+| `card_envelopes` | the envelope that holds the money for a credit card's bill, from the end of a day on |
 
 `crates/server/src/store/envelopes.rs` reads and writes them, and `crates/server/src/funding.rs` works
 out amounts.
@@ -24,7 +25,8 @@ It's the first of these that there is (`envelope!` in `store/ledger.rs`), worked
 2. its merchant's on its day, from `merchant_envelopes`, unless it's an
    [internal transfer](transactions.md#internal-transfers)
 3. its category's, from `category_envelopes`, with the same exception
-4. Beacon's bucket
+4. the card's, if it's a [payment to a credit card](#credit-cards)
+5. Beacon's bucket
 
 Merchants and categories have no say in transfers because purchases on a card count on the day they were
 made, so paying the card's bill would count them twice.
@@ -49,6 +51,33 @@ have none until then, and aren't funded. [The import of its buckets](#beacons-bu
 
 Transactions that are exempt from analysis count, because the money is gone. Those of Plaid's made-up
 banks never do.
+
+## Credit cards
+
+A credit card can have an envelope that holds the money for its bill, chosen on `/accounts` and stored in
+`card_envelopes`. Without one, a purchase on the card empties its own envelope while the money is still in
+checking, and [safe to spend](safe-to-spend.md) goes up. Two rules, worked out on every read:
+
+1. **Everything on the card changes the card's envelope** by the same amount, except payments to the card
+   (`held` in `store/envelopes.rs`). Purchases, fees and interest add to it, and refunds take from it. A
+   purchase still comes out of its own envelope too.
+2. **A payment comes out of the card's envelope on the paying side**, which is the
+   [other side of the transfer](transactions.md#internal-transfers) (`envelope!`). Checking and the envelope go
+   down together, so nothing has to wait for the withdrawal, as it does in Beacon.
+
+With made-up amounts: $1,000 in checking, $200 in Groceries and nothing owed, so $800 is safe to spend. $50 of
+groceries on the card make it $150 in Groceries and $50 in the card's envelope, and still $800. A purchase of
+$30 in no envelope makes it $770. Paying the $80 changes nothing more: $920 − 150 − 0 = $770.
+
+- **It starts with everything the card owes**, which the user types in as the envelope's balance, with pending
+  charges and with a payment that hasn't left checking yet. With less, paying off the rest would take the
+  envelope below zero, and purchases would make safe to spend go up again until it's back.
+- **It counts from the day after it was chosen**, not from the envelope's first day: the balance may have been
+  corrected since. A card that gets another envelope leaves what it charged before in the old one.
+- **A card's balance at the bank isn't used.** It changes on other days than checking does.
+- **If checking shows a payment before the card does**, the envelope holds too much until the card has it.
+- **A payment from an account that isn't in KyFy** never comes out. The user corrects the balance.
+- **Importing Beacon's buckets again** sets the envelope back to what Beacon has in it.
 
 ## A deposit triggers the funding
 

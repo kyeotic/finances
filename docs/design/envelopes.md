@@ -66,6 +66,20 @@ Chosen while building it:
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
 - An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.
 
+## Credit cards
+
+kyeotic asked for Beacon's credit card integration: "there will be envelopes for the credit card debt." He
+agreed to these:
+
+- Each of his cards gets an envelope of its own, so that it can be compared with the bill. Two cards can share
+  one, but nothing suggests it.
+- It starts with everything the card owes, and not only with what he has set aside, as in Beacon. Safe to spend
+  drops once and is right from then on.
+- There is no hold on a payment, no "Release now" and no matching of refunds to purchases.
+
+Chosen while building it: the envelope is chosen beside the card on `/accounts`, where other accounts are marked
+as checking or savings. The envelope looks like any other on `/envelopes`.
+
 ## Bringing buckets over from Beacon
 
 He asked whether a script could collect his buckets, instead of a screenshot of each. He agreed that vaults

@@ -11,6 +11,8 @@ pub struct Account {
     /// Its last digits.
     pub mask: Option<String>,
     pub kind: AccountKind,
+    /// The one that holds the money for its bill, if it's a card.
+    pub envelope: Option<LabelRef>,
     pub transactions: u64,
 }
 

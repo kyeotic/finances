@@ -1115,8 +1115,7 @@ td.name > div {
   text-align: right;
 }
 .banks li > button { flex: none; }
-.kind { flex: none; width: 120px; }
-span.kind { padding-left: 15px; font-weight: 400; }
+.kind { flex: none; width: 190px; }
 .list label {
   display: flex;
   flex: 1;
@@ -1328,7 +1327,7 @@ span.kind { padding-left: 15px; font-weight: 400; }
   .list label select { width: 100%; }
   .banks li, .accounts li { flex-wrap: wrap; gap: 6px 12px; }
   .accounts li > a { flex: 1; }
-  .kind { width: 132px; }
+  .kind { width: 160px; }
   .accounts li > small { order: 1; }
   .banks li > span:not(.logo) { flex: 1; }
   .banks li > small { order: 1; flex: 1 0 100%; text-align: left; }
