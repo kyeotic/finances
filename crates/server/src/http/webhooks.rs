@@ -8,8 +8,9 @@ use crate::webhooks::{Data, Email, Request, Secret, Webhooks};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Json;
+use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
 use finances_api::webhooks::{Receiver, Webhook, WebhookInput, WebhookSecret};
 use finances_crypto::Keyring;
@@ -18,6 +19,9 @@ use serde_json::Value;
 
 /// Pigeon asks for room for at least 10 MB.
 const MAX_BODY: usize = 25 * 1024 * 1024;
+
+/// What the debug receiver keeps, as every snapshot has it too.
+const MAX_KEPT: usize = 2 * 1024 * 1024;
 
 /// For other services. A signature takes the place of the login and of Cloudflare Access.
 pub fn receivers() -> Router<AppState> {
@@ -33,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/", get(list).post(create))
         .route("/{id}", put(update).delete(remove))
         .route("/{id}/secret", put(save_secret))
+        .route("/requests/{id}", get(kept))
 }
 
 fn keys(webhooks: &Webhooks) -> Result<&Keyring, Failed> {
@@ -45,13 +50,28 @@ fn keys(webhooks: &Webhooks) -> Result<&Keyring, Failed> {
 
 async fn list(State(s): State<AppState>, Sess(me): Sess) -> Result<Json<Vec<Webhook>>, Failed> {
     let failures = s.db.webhook_failures(&me.uid).await?;
+    let requests = s.db.kept_requests(&me.uid).await?;
     let webhooks = s.db.webhooks(&me.uid).await?;
     let view = |w: &WebhookRow| {
         let failures = failures.iter().filter(|(id, _)| *id == w.id);
-        s.webhooks
-            .view(w, failures.map(|(_, f)| f.clone()).collect())
+        let requests = requests.iter().filter(|(id, _)| *id == w.id);
+        s.webhooks.view(
+            w,
+            failures.map(|(_, f)| f.clone()).collect(),
+            requests.map(|(_, r)| r.clone()).collect(),
+        )
     };
     Ok(Json(webhooks.iter().map(view).collect()))
+}
+
+/// A request that the debug receiver kept. It's never sent as HTML, as someone else wrote it.
+async fn kept(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, Failed> {
+    let body = s.db.kept_body(&me.uid, &id).await?;
+    Ok(([(CONTENT_TYPE, "application/json")], body))
 }
 
 async fn create(
@@ -61,7 +81,7 @@ async fn create(
 ) -> Result<Json<Webhook>, Failed> {
     keys(&s.webhooks)?;
     let webhook = s.db.create_webhook(&me.uid, &input).await?;
-    Ok(Json(s.webhooks.view(&webhook, vec![])))
+    Ok(Json(s.webhooks.view(&webhook, vec![], vec![])))
 }
 
 async fn update(
@@ -128,7 +148,13 @@ async fn receive(
     // From here on it's from the sender, so the user gets to see what fails.
     let request: Value = serde_json::from_slice(&body).unwrap_or_default();
     let field = |path| request.pointer(path).and_then(Value::as_str);
-    let result = process(&s, &webhook, delivery, &request).await;
+    let result = match webhook.receiver {
+        Receiver::Amazon => amazon_request(&s, &webhook.user_id, delivery, &request).await,
+        Receiver::Debug => {
+            let about = field("/data/email/subject").or(field("/type"));
+            keep(&s, &webhook, delivery, about, &body).await
+        }
+    };
     let noted = s.db.webhook_outcome(
         &webhook,
         delivery,
@@ -154,10 +180,27 @@ fn unreadable(why: &str) -> Failed {
     refused(StatusCode::UNPROCESSABLE_ENTITY, why)
 }
 
-/// Let the webhook's receiver process a request.
-async fn process(
+/// Keep a request whatever it is, also what other receivers skip or can't read.
+async fn keep(
     s: &AppState,
     webhook: &WebhookRow,
+    delivery: &str,
+    about: Option<&str>,
+    body: &[u8],
+) -> Result<(), Failed> {
+    if body.len() > MAX_KEPT {
+        return Err(unreadable("It's larger than 2 MB, so it wasn't kept."));
+    }
+    let body = String::from_utf8_lossy(body);
+    s.db.keep_request(webhook, delivery, about, &body).await?;
+    tracing::info!(bytes = body.len(), "webhook request kept");
+    Ok(())
+}
+
+/// What Pigeon sends about Amazon's emails.
+async fn amazon_request(
+    s: &AppState,
+    user_id: &str,
     delivery: &str,
     request: &Value,
 ) -> Result<(), Failed> {
@@ -168,11 +211,7 @@ async fn process(
         return Ok(());
     }
     let Data { email } = Data::deserialize(&request.data).map_err(format)?;
-    match webhook.receiver {
-        Receiver::Amazon => {
-            amazon_email(s, &webhook.user_id, delivery, &request.timestamp, email).await
-        }
-    }
+    amazon_email(s, user_id, delivery, &request.timestamp, email).await
 }
 
 /// An email from Amazon.

@@ -7,7 +7,7 @@ use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use clap::Args;
-use finances_api::webhooks::{Failure, Webhook};
+use finances_api::webhooks::{Failure, Kept, Webhook};
 use finances_crypto::Keyring;
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -45,7 +45,12 @@ impl Webhooks {
         format!("webhooks/secret/v1/{id}").into_bytes()
     }
 
-    pub fn view(&self, webhook: &WebhookRow, failures: Vec<Failure>) -> Webhook {
+    pub fn view(
+        &self,
+        webhook: &WebhookRow,
+        failures: Vec<Failure>,
+        requests: Vec<Kept>,
+    ) -> Webhook {
         Webhook {
             id: webhook.id.clone(),
             name: webhook.name.clone(),
@@ -53,6 +58,7 @@ impl Webhooks {
             url: format!("{}/webhooks/{}", self.origin, webhook.id),
             has_secret: webhook.secret.is_some(),
             failures,
+            requests,
         }
     }
 

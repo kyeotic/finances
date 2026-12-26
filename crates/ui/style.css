@@ -1004,11 +1004,18 @@ td.name > div {
 .wide .bar button { flex: none; }
 .edit > p { margin: 0; }
 .edit .delete { margin-left: auto; }
-.failures { grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid var(--line); }
-.failures h3 { margin: 0; font-size: 1rem; }
-.failures ul { margin: 0 0 10px; padding: 0; list-style: none; }
-.failures ul li { display: grid; gap: 2px; padding: 10px 0; font-weight: 400; }
-.failures li > small { margin: 0; text-align: left; }
+.requests { grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid var(--line); }
+.requests h3 { margin: 0; font-size: 1rem; }
+.requests ul { margin: 0 0 10px; padding: 0; list-style: none; }
+.requests ul li { display: grid; gap: 2px; padding: 10px 0; font-weight: 400; }
+.requests li > small { margin: 0; text-align: left; }
+.requests a {
+  justify-self: start;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
 .new-webhook {
   padding: 18px;
   border: 1px solid var(--line);

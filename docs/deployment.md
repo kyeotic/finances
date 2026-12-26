@@ -145,12 +145,12 @@ To turn it off, blank the line and do the same.
 ## Webhooks
 
 A webhook is an address where another service sends something to KyFy. The user makes them on `/accounts`,
-under **Webhooks**, and picks a **receiver** for each, which decides what happens with what arrives. There
-is one so far:
+under **Webhooks**, and picks a **receiver** for each, which decides what happens with what arrives:
 
 | Receiver | What it does |
 |---|---|
 | Amazon orders | turns Amazon's emails, sent by Pigeon, into notes ([`transactions.md`](transactions.md#notes-from-amazon)) |
+| Debug | keeps the last 50 requests as they were sent, and does nothing else with them |
 
 **Connecting Pigeon**, the mail app on the same Docker host:
 
@@ -179,7 +179,7 @@ hours.
 | 204 | done, or nothing to do |
 | 401 | the signature is wrong or too old, or the secret isn't saved yet |
 | 404 | the webhook was deleted |
-| 422 | an order confirmation or shipment without items, or without an order number and total: Amazon probably changed its layout, and `crates/server/src/amazon.rs` needs a look |
+| 422 | Debug: a request over 2 MB, which isn't kept. Amazon: an order confirmation or shipment without items, or without an order number and total: Amazon probably changed its layout, and `crates/server/src/amazon.rs` needs a look |
 
 **Failures are on `/accounts`.** Opening a webhook lists the signed requests of the last 30 days that its
 receiver couldn't process, each with the email's subject and the reason (`webhook_failures`). One goes when
@@ -191,8 +191,22 @@ log has the reason, without anything from the email. Its guide suggests a 2xx fo
 used. KyFy answers 422 on purpose, so that Pigeon keeps it and can send it again once the receiver is fixed.
 A past email that can't be read gets 204, and is listed too.
 
-To add a receiver, add it to `Receiver` in `crates/api/src/webhooks.rs`. The compiler then points to the
-places that need it: its text in the UI and its handler in `crates/server/src/http/webhooks.rs`.
+**The debug receiver shows what a service sends** before there is a receiver for it. It takes any signed
+request, also a test or one that isn't about an email, and stores it whole (`webhook_requests`). Opening the
+webhook on `/accounts` lists them, and each opens as the JSON that was sent. To read them from here:
+
+```sh
+scripts/api prod GET /api/webhooks                # each webhook, with its `requests`
+scripts/api prod GET /api/webhooks/requests/ID    # one request's body
+```
+
+They are someone's real emails: keep them out of the repo and its tests, and ask kyeotic before sending them
+to another service. An agent that reads them sends them to its model. Deleting the webhook deletes them, but
+older backups still have them.
+
+To add a receiver, look at real requests with the debug one first. Then add it to `Receiver` in
+`crates/api/src/webhooks.rs`, and the compiler points to the places that need it: its text in the UI and its
+handler in `crates/server/src/http/webhooks.rs`.
 
 ## The stack
 

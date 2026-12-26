@@ -1,7 +1,7 @@
 //! The users' webhooks, with their sealed secrets.
 
 use super::{Database, NOW, Res, StoreError};
-use finances_api::webhooks::{Failure, Receiver, WebhookInput};
+use finances_api::webhooks::{Failure, Kept, Receiver, WebhookInput};
 use finances_crypto::Sealed;
 use finances_sql::{Row, Sql, Stmt, params};
 
@@ -16,6 +16,9 @@ pub struct WebhookRow {
 }
 
 const COLUMNS: &str = "id, user_id, name, receiver, secret_sealed, secret_key_id";
+
+/// How many requests the debug receiver keeps for each webhook.
+const KEEP_REQUESTS: i64 = 50;
 
 const OLD_FAILURE: &str = "failed_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')";
 
@@ -94,7 +97,7 @@ impl Database {
         .await
     }
 
-    /// What came through it stays.
+    /// The purchases that came through it stay. The requests that were kept go.
     pub async fn delete_webhook(&self, user_id: &str, id: &str) -> Res<()> {
         self.change_webhook(Stmt::new(
             "DELETE FROM webhooks WHERE id = ? AND user_id = ?",
@@ -172,6 +175,71 @@ impl Database {
         }
         self.exec(stmts).await?;
         Ok(())
+    }
+
+    /// Keep a request as it was sent, in place of the webhook's oldest. One that's already kept stays.
+    pub async fn keep_request(
+        &self,
+        webhook: &WebhookRow,
+        delivery: &str,
+        about: Option<&str>,
+        body: &str,
+    ) -> Res<()> {
+        self.exec(vec![
+            Stmt::new(
+                "INSERT INTO webhook_requests (id, webhook_id, user_id, delivery_id, about, body) \
+                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (webhook_id, delivery_id) DO NOTHING",
+                params![
+                    ulid::Ulid::new().to_string(),
+                    &webhook.id,
+                    &webhook.user_id,
+                    delivery,
+                    about,
+                    body
+                ],
+            ),
+            Stmt::new(
+                "DELETE FROM webhook_requests WHERE webhook_id = ? AND rowid NOT IN \
+                 (SELECT rowid FROM webhook_requests WHERE webhook_id = ? ORDER BY rowid DESC LIMIT ?)",
+                params![&webhook.id, &webhook.id, KEEP_REQUESTS],
+            ),
+        ])
+        .await?;
+        Ok(())
+    }
+
+    /// The requests that were kept for the user's webhooks, each with its webhook's id. The newest is first.
+    pub async fn kept_requests(&self, user_id: &str) -> Res<Vec<(String, Kept)>> {
+        self.db
+            .query(Stmt::new(
+                "SELECT webhook_id, id, about, octet_length(body), received_at FROM webhook_requests \
+                 WHERE user_id = ? ORDER BY rowid DESC",
+                params![user_id],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                let kept = Kept {
+                    id: r.str(1)?,
+                    about: r.opt_str(2)?,
+                    bytes: r.i64(3)?,
+                    received_at: r.str(4)?,
+                };
+                Ok((r.str(0)?, kept))
+            })
+            .collect()
+    }
+
+    /// A kept request's body.
+    pub async fn kept_body(&self, user_id: &str, id: &str) -> Res<String> {
+        let row = self
+            .q1(Stmt::new(
+                "SELECT body FROM webhook_requests WHERE id = ? AND user_id = ?",
+                params![id, user_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        Ok(row.str(0)?)
     }
 
     async fn change_webhook(&self, stmt: Stmt) -> Res<()> {

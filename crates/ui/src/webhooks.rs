@@ -1,7 +1,7 @@
 //! The webhooks on `/accounts`: addresses where other services send something, and what KyFy does with it.
 
 use crate::{api, when};
-use finances_api::webhooks::{Failure, Receiver, Webhook, WebhookInput, WebhookSecret};
+use finances_api::webhooks::{Failure, Kept, Receiver, Webhook, WebhookInput, WebhookSecret};
 use leptos::prelude::*;
 
 /// A receiver's name, and what it does.
@@ -10,6 +10,10 @@ fn about(receiver: Receiver) -> (&'static str, &'static str) {
         Receiver::Amazon => (
             "Amazon orders",
             "Reads Amazon's order and shipping emails, sent by Pigeon, and notes on each Amazon transaction what was bought. Its other emails are skipped.",
+        ),
+        Receiver::Debug => (
+            "Debug",
+            "Keeps the last 50 requests exactly as they were sent, to see what a service sends before KyFy has a receiver for it. Nothing else happens with them.",
         ),
     }
 }
@@ -23,10 +27,14 @@ pub fn Webhooks() -> impl IntoView {
     let row = move |w: Webhook| {
         let id = StoredValue::new(w.id.clone());
         let open = move || editing.get().as_ref() == Some(&id.get_value());
-        let state = match w.failures.len() {
-            _ if !w.has_secret => " · Needs a secret".into(),
+        let count = |n: usize, what: &str| match n {
             0 => String::new(),
-            n => format!(" · {n} failed"),
+            n => format!(" · {n} {what}"),
+        };
+        let state = if w.has_secret {
+            count(w.requests.len(), "kept") + &count(w.failures.len(), "failed")
+        } else {
+            " · Needs a secret".into()
         };
         let shown = w.clone();
         view! {
@@ -190,10 +198,11 @@ fn Edit(webhook: Webhook, done: impl Fn() + Copy + 'static) -> impl IntoView {
         let removed = remove.value().get().and_then(Result::err);
         removed.or(save.value().get().and_then(Result::err))
     };
-    let question = format!(
-        "Delete the webhook {}? What it sent so far stays.",
-        webhook.name
-    );
+    let rest = match webhook.requests.len() {
+        0 => "What it sent so far stays.",
+        _ => "The requests kept under it are deleted too.",
+    };
+    let question = format!("Delete the webhook {}? {rest}", webhook.name);
     let (hint, placeholder) = if webhook.has_secret {
         (
             "A secret is saved. Paste another one only to replace it.",
@@ -252,8 +261,33 @@ fn Edit(webhook: Webhook, done: impl Fn() + Copy + 'static) -> impl IntoView {
             </div>
             {move || failed().map(|e| view! { <p role="alert">{e}</p> })}
             <Failures failures=webhook.failures />
+            <Requests requests=webhook.requests />
         </form>
     }
+}
+
+/// What the debug receiver kept. Each opens as the JSON that was sent.
+#[component]
+fn Requests(requests: Vec<Kept>) -> impl IntoView {
+    let row = |r: Kept| {
+        view! {
+            <li>
+                <a href=format!("/api/webhooks/requests/{}", r.id) target="_blank">
+                    {r.about.unwrap_or_else(|| "No subject".into())}
+                </a>
+                <small>{when::moment(&r.received_at)} {format!(" · {} KB", (r.bytes + 1023) / 1024)}</small>
+            </li>
+        }
+    };
+    (!requests.is_empty()).then(|| {
+        view! {
+            <section class="requests">
+                <h3>"Kept requests"</h3>
+                <ul>{requests.into_iter().map(row).collect_view()}</ul>
+                <small>"Only the last 50 are kept. Deleting the webhook deletes them."</small>
+            </section>
+        }
+    })
 }
 
 /// What the receiver couldn't process lately.
@@ -271,7 +305,7 @@ fn Failures(failures: Vec<Failure>) -> impl IntoView {
     };
     (!failures.is_empty()).then(|| {
         view! {
-            <section class="failures">
+            <section class="requests">
                 <h3>"Failed in the last 30 days"</h3>
                 <ul>{failures.into_iter().map(row).collect_view()}</ul>
                 <small>"Each one leaves this list once it's sent again and works."</small>

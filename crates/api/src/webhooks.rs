@@ -8,15 +8,18 @@ use serde::{Deserialize, Serialize};
 pub enum Receiver {
     /// Notes on Amazon's transactions, from its emails, which Pigeon sends.
     Amazon,
+    /// Keeps the requests as they are, to see what a service sends before there is a receiver for it.
+    Debug,
 }
 
 impl Receiver {
-    pub const ALL: [Receiver; 1] = [Receiver::Amazon];
+    pub const ALL: [Receiver; 2] = [Receiver::Amazon, Receiver::Debug];
 
     /// As in JSON and in the database.
     pub fn key(self) -> &'static str {
         match self {
             Receiver::Amazon => "amazon",
+            Receiver::Debug => "debug",
         }
     }
 
@@ -37,6 +40,20 @@ pub struct Webhook {
     pub has_secret: bool,
     /// Of the last 30 days, the newest first.
     pub failures: Vec<Failure>,
+    /// What [`Receiver::Debug`] kept, the newest first.
+    pub requests: Vec<Kept>,
+}
+
+/// A request that was kept. `GET /api/webhooks/requests/{id}` is its body, as it was sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub id: String,
+    /// The email's subject, or the request's type.
+    pub about: Option<String>,
+    /// Of the body.
+    pub bytes: i64,
+    /// In UTC.
+    pub received_at: String,
 }
 
 /// A request that its receiver couldn't process. It's listed until a later try works.

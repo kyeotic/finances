@@ -802,6 +802,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_debug_receiver_keeps_requests_as_they_were_sent() {
+        use crate::webhooks::tests::{SECRET, sign};
+        use finances_api::webhooks::Webhook;
+        let db = Database::in_memory().await;
+        let local_user = db.local_user().await.unwrap();
+        let key = finances_crypto::Key::from_bytes(&[7; 32]);
+        let keys = finances_crypto::Keyring::new(key, vec![]);
+        let app = router(
+            AppState {
+                auth: Auth::None { local_user },
+                db: db.clone(),
+                plaid: None,
+                claude: None,
+                webhooks: Webhooks::new(Some(keys), "http://finances.test:8080"),
+            },
+            None,
+        );
+        let call = async |method: &str, path: &str, mut headers: HeaderMap, body: &str| {
+            headers.insert("x-requested-with", "finances-ui".parse().unwrap());
+            headers.insert("content-type", "application/json".parse().unwrap());
+            let mut req = Request::builder().method(method).uri(path);
+            *req.headers_mut().unwrap() = headers;
+            let req = req.body(Body::from(body.to_string())).unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            let (status, kind) = (res.status(), res.headers().get("content-type").cloned());
+            let body = axum::body::to_bytes(res.into_body(), 100_000)
+                .await
+                .unwrap();
+            (status, kind, String::from_utf8(body.to_vec()).unwrap())
+        };
+        let api = async |method: &str, path: &str, body: &str| {
+            call(method, path, HeaderMap::new(), body).await
+        };
+        let webhook = async || -> Webhook {
+            let (_, _, body) = api("GET", "/api/webhooks", "").await;
+            let all: Vec<Webhook> = serde_json::from_str(&body).unwrap();
+            all.into_iter().next().unwrap()
+        };
+        let input = r#"{"name":"Look","receiver":"debug"}"#;
+        api("POST", "/api/webhooks", input).await;
+        let id = webhook().await.id;
+        let settings = format!("/api/webhooks/{id}");
+        let secret = format!(r#"{{"secret":"{SECRET}"}}"#);
+        api("PUT", &format!("{settings}/secret"), &secret).await;
+        let address = format!("/webhooks/{id}");
+        let send = async |delivery: &str, body: &str| {
+            let headers = sign(delivery, auth::now(), body);
+            call("POST", &address, headers, body).await.0
+        };
+
+        let email = r#"{ "type":"email.matched", "data":{"email":{"subject":"Your order","html":"<b>1 é</b>"},"extra":[1]}}"#;
+        let status = call("POST", &address, HeaderMap::new(), email).await.0;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(
+            webhook().await.requests.is_empty(),
+            "no strangers' requests"
+        );
+        for (delivery, body) in [
+            ("a", email),
+            ("a", email), // tried again
+            ("b", r#"{"type":"webhook.test"}"#),
+            ("c", "not JSON"),
+        ] {
+            assert_eq!(send(delivery, body).await, StatusCode::NO_CONTENT);
+        }
+        let kept = webhook().await.requests;
+        let about: Vec<_> = kept.iter().map(|r| r.about.as_deref()).collect();
+        assert_eq!(about, [None, Some("webhook.test"), Some("Your order")]);
+        assert_eq!(kept[2].bytes, email.len() as i64);
+        let first = format!("/api/webhooks/requests/{}", kept[2].id);
+        let (status, kind, body) = api("GET", &first, "").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, email));
+        assert_eq!(kind.unwrap(), "application/json");
+
+        let large = "x".repeat(2 * 1024 * 1024 + 1);
+        let status = send("large", &large).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let now = webhook().await;
+        assert_eq!((now.requests.len(), now.failures.len()), (3, 1));
+
+        for n in 0..48 {
+            send(&format!("n{n}"), &format!(r#"{{"type":"{n}"}}"#)).await;
+        }
+        let now = webhook().await.requests;
+        assert_eq!(now.len(), 50, "the newest");
+        assert_eq!(now[0].about.as_deref(), Some("47"));
+        assert_eq!(api("GET", &first, "").await.0, StatusCode::NOT_FOUND);
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(db.kept_requests(&other).await.unwrap().is_empty());
+        assert!(db.kept_body(&other, &now[0].id).await.is_err());
+
+        api("DELETE", &settings, "").await;
+        let last = format!("/api/webhooks/requests/{}", now[0].id);
+        assert_eq!(api("GET", &last, "").await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
     async fn the_internal_api_needs_its_key() {
         let db = Database::in_memory().await;
         let user = db.local_user().await.unwrap();
