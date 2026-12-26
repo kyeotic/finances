@@ -890,7 +890,7 @@ fn Behind(
             }
         }
     });
-    // Another page of the same list starts at its top, as on `/transactions`. Nothing else scrolls.
+    // Another page of the same list starts at its top, as on `/`. Nothing else scrolls.
     let header = NodeRef::<leptos::html::Header>::new();
     Effect::new(move |last: Option<Option<Address>>| {
         let last = last.flatten();

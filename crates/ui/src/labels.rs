@@ -5,7 +5,7 @@ use crate::{Amount, Nav, api, count};
 use finances_api::ledger::{Label, LabelKind, LabelName, LabelRef};
 use leptos::prelude::*;
 
-/// The page's title, the path of its API, and the filter of `/transactions`.
+/// The page's title, the path of its API, and the filter of `/`.
 fn names(kind: LabelKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         LabelKind::Merchants => ("Merchants", "/api/labels/merchants", "merchant"),
@@ -40,7 +40,7 @@ pub fn Labels(kind: LabelKind) -> impl IntoView {
             };
             view! { <MerchantLogo name=l.name.clone() merchant logo=l.logo /> }
         });
-        let href = format!("/transactions?{filter}={}", l.id);
+        let href = format!("/?{filter}={}", l.id);
         let (id, open_id) = (l.id.clone(), l.id.clone());
         let current = (l.name.clone(), l.folder.clone().unwrap_or_default());
         view! {

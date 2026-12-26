@@ -9,11 +9,19 @@ kyeotic asked for the number, and settled what's in it:
   assumed to fill those of bills.
 - Accounts are marked as checking or savings, and savings don't count. That also lets him leave out Fidelity
   until it's linked.
+- It's "the true focus": the home page is this number and the [transactions](transactions.md#the-home-page), which
+  lost their own tab.
+- It's a panel of its own, as in Beacon, and as wide as the page. He turned down a narrower one. A toggle in its
+  corner shows the total in checking and the total in envelopes as rows of a table, with the names on the left
+  and the amounts on the right. The page listed each account and envelope at first.
 
 Chosen while building it:
 
-- KyFy opens on it, where it had only its name and the links. The name at the top of every page leads there.
-- What it's made of is right below, open. Each account and envelope leads to its transactions.
+- The name at the top of every page leads to it.
+- The panel is as white as the others.
+- The toggle starts closed. When an envelope is overspent, it says that it counts as zero, because the total
+  then isn't the one on `/envelopes`.
+- A change to a transaction works the number out again, as it may move money between envelopes.
 - It's in ink and not green, which is for money that comes in. Below zero it's red.
 - It's gray when a balance is over 2 days old. The page says from when the oldest one is, and whether the
   bank wants a new login.

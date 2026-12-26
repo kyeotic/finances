@@ -5,12 +5,12 @@ applies everywhere. Each area has a page of its own: read one only when you chan
 
 | Page | Read it when you change |
 |---|---|
-| [`design/transactions.md`](design/transactions.md) | the transaction list, its day groups, names, notes and logos, or the edit form |
+| [`design/transactions.md`](design/transactions.md) | the transaction list, its filters, day groups, names, notes and logos, or the edit form |
 | [`design/categories.md`](design/categories.md) | the category picker, folder colors or recent categories |
 | [`design/transfers.md`](design/transfers.md) | how internal transfers are shown, marked or filtered |
 | [`design/webhooks.md`](design/webhooks.md) | the webhooks on `/accounts` |
 | [`design/envelopes.md`](design/envelopes.md) | the Envelopes page, income or funding rules |
-| [`design/safe-to-spend.md`](design/safe-to-spend.md) | the number KyFy opens on, or how accounts are marked as checking or savings |
+| [`design/safe-to-spend.md`](design/safe-to-spend.md) | the number on top of the home page, or how accounts are marked as checking or savings |
 | [`design/reports.md`](design/reports.md) | a report, or the list of transactions it opens |
 
 Each section starts with what kyeotic asked for. The rest was chosen while building it, and is easier to

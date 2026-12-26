@@ -57,6 +57,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--paper);
@@ -225,7 +226,7 @@ option {
   background: var(--surface);
   color: var(--ink);
 }
-.filters select.chosen {
+.filters .chosen {
   border-color: var(--accent);
   font-weight: 600;
 }
@@ -258,6 +259,15 @@ input::placeholder {
   color: #ffffff;
 }
 .danger:hover { background: #a52a37; }
+.funnel { gap: 7px; padding: 0 10px; }
+.funnel svg {
+  width: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.funnel[aria-expanded="true"] { background: var(--band); }
 .chip {
   gap: 8px;
   border-color: var(--accent);
@@ -270,6 +280,8 @@ input::placeholder {
 }
 .filters { margin-bottom: 16px; }
 .filters select { max-width: 200px; }
+/* The drop-downs, on a line of their own so that the button that shows them stays where it is. */
+.choices { flex: 1 0 100%; }
 .search { flex: 1 1 220px; }
 .search input {
   width: 100%;
@@ -428,6 +440,44 @@ td.name > .logo {
 
 /* ---- safe to spend ---- */
 
+.spending {
+  position: relative;
+  margin-bottom: 20px;
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.fold {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+}
+.fold::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--chevron) center / contain no-repeat;
+}
+.fold[aria-expanded="true"]::after { transform: rotate(180deg); }
+.parts {
+  margin: 16px 0 -8px;
+  border-top: 1px solid var(--line);
+}
+.parts > div {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 10px 0;
+}
+.parts > div + div { border-top: 1px solid var(--line); }
+.parts small { display: block; }
+.parts dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .what { font-size: 18px; letter-spacing: -0.01em; }
 .safe {
   margin: 2px 0 0;
@@ -440,7 +490,7 @@ td.name > .logo {
 .safe.out { color: var(--out); }
 .safe.unsure { color: var(--muted); }
 .as-of {
-  margin: 6px 0 20px;
+  margin: 6px 0 0;
   color: var(--muted);
 }
 .notice {
@@ -449,44 +499,6 @@ td.name > .logo {
   border-radius: 9px;
 }
 .notice a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.parts { overflow: hidden; }
-.parts > * + * { border-top: 1px solid var(--line); }
-.parts summary {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 11px 18px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.parts summary::before {
-  content: "";
-  flex: none;
-  width: 12px;
-  height: 12px;
-  background: var(--chevron) center / contain no-repeat;
-  transform: rotate(-90deg);
-}
-.parts [open] summary::before { transform: none; }
-.parts summary:focus-visible { outline-offset: -2px; }
-.parts .number {
-  flex: none;
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
-.parts ul {
-  margin: 0;
-  padding: 0 0 8px;
-  list-style: none;
-}
-.list.parts li {
-  flex-wrap: wrap;
-  gap: 0 10px;
-  padding: 3px 18px 3px 40px;
-  border: 0;
-  font-weight: 400;
-}
-.list.parts li > small { margin: 0; }
 
 /* ---- envelopes ---- */
 
@@ -1228,7 +1240,7 @@ td.name > div {
     flex: 1 1 auto;
     max-width: none;
   }
-  .filters .search { flex-basis: 100%; }
+  .spending { padding: 16px 18px; }
 
   /* A transaction is a card: name and amount, then its note, then where it's filed. */
   .ledger, .ledger tbody { display: block; }

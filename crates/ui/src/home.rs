@@ -1,18 +1,22 @@
-//! `/transactions`: the ledger, filtered by the page's query, with the user's edits.
+//! `/`: what's safe to spend, and the ledger, filtered by the page's query, with the user's edits.
 
 use crate::ledger::{Choose, Known, Ledger, category_name};
 use crate::logo::Logo;
-use crate::{Amount, Nav, api, count, when};
+use crate::spending::Spending;
+use crate::{Amount, Nav, api, when};
 use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
+use finances_api::spending::SafeToSpend;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
 
 const FILTERS: [&str; 6] = [
     "merchant", "category", "envelope", "account", "transfer", "q",
 ];
+/// Those behind the button with the funnel.
+const FOLDED: [&str; 4] = ["category", "envelope", "account", "transfer"];
 
 #[component]
-pub fn TransactionsPage() -> impl IntoView {
+pub fn Home() -> impl IntoView {
     let query = use_query_map();
     let filter = move |name: &str| query.read().get(name).unwrap_or_default();
     // The page's query with some of it changed. Changing a filter goes back to the first page.
@@ -32,6 +36,9 @@ pub fn TransactionsPage() -> impl IntoView {
         }
         params.to_query_string()
     };
+    let safe = LocalResource::new(|| async {
+        api::get::<SafeToSpend>(&format!("/api/safe-to-spend?day={}", when::today())).await
+    });
     let list = LocalResource::new(move || {
         let offset = filter("offset");
         let url = format!(
@@ -43,46 +50,29 @@ pub fn TransactionsPage() -> impl IntoView {
     let known = Known::load();
     let duplicates = LocalResource::new(|| api::get::<Vec<Duplicate>>("/api/duplicates"));
     let refresh = move || {
+        safe.refetch();
         list.refetch();
         known.refetch();
         duplicates.refetch();
     };
     let navigate = use_navigate();
     let go = Callback::new(move |(name, value): (&'static str, String)| {
-        navigate(
-            &format!("/transactions{}", with(&[(name, &value)])),
-            Default::default(),
-        );
+        navigate(&format!("/{}", with(&[(name, &value)])), Default::default());
+    });
+
+    let chosen = Memo::new(move |_| FOLDED.iter().filter(|f| !filter(f).is_empty()).count());
+    // A link to some of the transactions shows what it chose.
+    let open = RwSignal::new(false);
+    Effect::new(move || {
+        if chosen.get() > 0 {
+            open.set(true);
+        }
     });
 
     view! {
         <Nav />
         <main class="page">
-            <div class="head">
-                <h1>"Transactions"</h1>
-                {move || {
-                    list.get()
-                        .and_then(Result::ok)
-                        .map(|found| {
-                            view! {
-                                <dl class="summary">
-                                    <div>
-                                        <dt>"Transactions"</dt>
-                                        <dd>{count(found.count)}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>"Money in"</dt>
-                                        <dd><Amount cents=found.in_cents /></dd>
-                                    </div>
-                                    <div>
-                                        <dt>"Money out"</dt>
-                                        <dd><Amount cents=found.out_cents /></dd>
-                                    </div>
-                                </dl>
-                            }
-                        })
-                }}
-            </div>
+            <Spending safe />
             {move || {
                 duplicates
                     .get()
@@ -93,6 +83,8 @@ pub fn TransactionsPage() -> impl IntoView {
             {move || {
                 let k = known.choices();
                 let merchant = filter("merchant");
+                // How many are on, in case they are folded away.
+                let on = Some(chosen.get()).filter(|n| *n > 0);
                 view! {
                     <div class="bar filters">
                         <form class="search" on:submit=|e| e.prevent_default()>
@@ -104,34 +96,18 @@ pub fn TransactionsPage() -> impl IntoView {
                                 on:change=move |e| go.run(("q", event_target_value(&e)))
                             />
                         </form>
-                        <Choose
-                            label="All accounts"
-                            none=None
-                            current=filter("account")
-                            options=k.accounts.iter().map(|a| (a.id.clone(), a.name.clone())).collect()
-                            on_change=move |v| go.run(("account", v))
-                        />
-                        <Choose
-                            label="All categories"
-                            none=Some("No category")
-                            current=filter("category")
-                            options=k.categories.iter().map(|l| (l.id.clone(), category_name(l))).collect()
-                            on_change=move |v| go.run(("category", v))
-                        />
-                        <Choose
-                            label="All envelopes"
-                            none=Some("No envelope")
-                            current=filter("envelope")
-                            options=k.envelopes.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
-                            on_change=move |v| go.run(("envelope", v))
-                        />
-                        <Choose
-                            label="With transfers"
-                            none=Some("No transfers")
-                            current=filter("transfer")
-                            options=vec![("only".into(), "Only transfers".into())]
-                            on_change=move |v| go.run(("transfer", v))
-                        />
+                        <button
+                            class="funnel"
+                            class:chosen=on.is_some()
+                            aria-label=on.map_or("Filter".into(), |n| format!("Filter, {n} on"))
+                            aria-expanded=move || open.get().to_string()
+                            on:click=move |_| open.update(|o| *o = !*o)
+                        >
+                            <svg viewBox="0 0 20 20" aria-hidden="true">
+                                <path d="M3 4h14l-5.4 6.6v5.2l-3.2-1.6v-3.6z" />
+                            </svg>
+                            {on}
+                        </button>
                         {k
                             .merchants
                             .iter()
@@ -148,6 +124,36 @@ pub fn TransactionsPage() -> impl IntoView {
                                     </button>
                                 }
                             })}
+                        <div class="bar choices" hidden=move || !open.get()>
+                            <Choose
+                                label="All accounts"
+                                none=None
+                                current=filter("account")
+                                options=k.accounts.iter().map(|a| (a.id.clone(), a.name.clone())).collect()
+                                on_change=move |v| go.run(("account", v))
+                            />
+                            <Choose
+                                label="All categories"
+                                none=Some("No category")
+                                current=filter("category")
+                                options=k.categories.iter().map(|l| (l.id.clone(), category_name(l))).collect()
+                                on_change=move |v| go.run(("category", v))
+                            />
+                            <Choose
+                                label="All envelopes"
+                                none=Some("No envelope")
+                                current=filter("envelope")
+                                options=k.envelopes.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
+                                on_change=move |v| go.run(("envelope", v))
+                            />
+                            <Choose
+                                label="With transfers"
+                                none=Some("No transfers")
+                                current=filter("transfer")
+                                options=vec![("only".into(), "Only transfers".into())]
+                                on_change=move |v| go.run(("transfer", v))
+                            />
+                        </div>
                     </div>
                 }
             }}
@@ -155,9 +161,10 @@ pub fn TransactionsPage() -> impl IntoView {
                 list
                 known
                 offset=Signal::derive(move || filter("offset").parse().unwrap_or(0))
-                page=move |to: u64| format!("/transactions{}", with(&[("offset", &to.to_string())]))
+                page=move |to: u64| format!("/{}", with(&[("offset", &to.to_string())]))
                 refresh
                 picked=move |_: &Transaction, _: &Transaction, others| {
+                    safe.refetch();
                     if others {
                         list.refetch();
                     }

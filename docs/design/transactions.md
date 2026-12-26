@@ -6,6 +6,18 @@ Part of KyFy's [design](../design.md). How the data works is in
 kyeotic asked for the list in a [report](reports.md) to be the same one, so that editing works
 identically. Both are `Ledger` in `crates/ui/src/ledger.rs`: what changes there changes in both.
 
+## The home page
+
+kyeotic asked for the list to be on the home page, under [safe to spend](safe-to-spend.md), and not have a tab.
+He had the number of transactions, "Money in" and "Money out" removed there, and the drop-downs for account,
+category, envelope and transfers put behind a toggle. He didn't like the word "Filters"
+on it, so it's a funnel.
+
+- Search stays in sight, and so does the merchant that a click on a name chose, as neither is a drop-down.
+- The filters open by themselves when one is chosen, because links on other pages and in the list do that. Closed,
+  the funnel is outlined and has the number of those that are on, so that a short list explains itself.
+- Old addresses under `/transactions` lead to `/` with their filters.
+
 ## Grouped by day
 
 kyeotic asked for a header for each day, with only the time on the transactions under it: local time

@@ -194,7 +194,7 @@ fn Table(
         view! {
             <tr>
                 <td class="name">
-                    <a href=format!("/transactions?envelope={}", e.id)>{e.name}</a>
+                    <a href=format!("/?envelope={}", e.id)>{e.name}</a>
                 </td>
                 <td class="holds">{labels.join(", ")}</td>
                 <td class="how">

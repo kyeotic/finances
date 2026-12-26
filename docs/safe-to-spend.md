@@ -1,6 +1,6 @@
 # Safe to spend
 
-The number KyFy opens on is what's in checking, less what's in envelopes. `safe_to_spend` in
+The number on top of the home page is what's in checking, less what's in envelopes. `safe_to_spend` in
 `crates/server/src/store/spending.rs` works it out on every read, and nothing stores it.
 
 With made-up amounts: $2,400 in checking, and envelopes of $700, $250, $200 and one that is $20 overspent.

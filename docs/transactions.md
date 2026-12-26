@@ -83,7 +83,7 @@ it.
 
 Money moved between two of the user's accounts is neither spending nor income, and neither is paying
 off a credit card. A transaction is a transfer if `COALESCE(user_transfer, transfer)` (`TRANSFER` in
-`store/ledger.rs`). [Reports](#reports) leave transfers out. The totals on `/transactions` count them
+`store/ledger.rs`). [Reports](#reports) leave transfers out. The list on the home page has them
 unless its filter says **No transfers**.
 
 `find_transfers` fills `transfer`, and `transfer_with` with the other side if it finds one. It runs
@@ -237,7 +237,7 @@ Then, for each report:
    source hasn't reported (`crates/server/src/matching.rs`). The one with the same bank text wins,
    nearest date first. Plaid has two versions of that text, the bank's and its own (`name`), and either
    counts. If the text differs, each must be the other's only candidate.
-4. What's left becomes a new transaction. If it looks like another, `/transactions` asks the user.
+4. What's left becomes a new transaction. If it looks like another, the home page asks the user.
 
 One source's own rows are never merged with each other: two equal bus fares are two purchases. Linking
 a bank again counts as another source, because Plaid gives everything new ids. A wrong match can be

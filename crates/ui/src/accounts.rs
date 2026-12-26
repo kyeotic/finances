@@ -165,7 +165,7 @@ pub fn Accounts() -> impl IntoView {
                                     view! {
                                         <li>
                                             <Logo name=a.institution.clone().unwrap_or_else(|| a.name.clone()) logo=None />
-                                            <a href=format!("/transactions?account={}", a.id)>
+                                            <a href=format!("/?account={}", a.id)>
                                                 {full_name(&a.name, &a.institution, &a.mask)}
                                             </a>
                                             <small>{count(a.transactions)} " transactions"</small>

@@ -155,7 +155,7 @@ pub fn Ledger(
         let id = t.id.clone();
         let open_id = t.id.clone();
         let link = |kind: &str, l: &LabelRef| {
-            view! { <a href=format!("/transactions?{kind}={}", l.id)>{l.name.clone()}</a> }
+            view! { <a href=format!("/?{kind}={}", l.id)>{l.name.clone()}</a> }
         };
         let logo = match t.merchant.clone() {
             Some(merchant) => {
@@ -199,7 +199,7 @@ pub fn Ledger(
                     let hue = known.hues.with(|h| h.get(&c.id).copied());
                     view! {
                         <a
-                            href=format!("/transactions?category={}", c.id)
+                            href=format!("/?category={}", c.id)
                             title="Right-click to change"
                             class:tinted=hue.is_some()
                             style=hue.map(|h| format!("--hue: {h}"))
@@ -239,7 +239,7 @@ pub fn Ledger(
                     <div>
                         {match &t.merchant {
                             Some(m) => {
-                                view! { <a href=format!("/transactions?merchant={}", m.id)>{t.description.clone()}</a> }
+                                view! { <a href=format!("/?merchant={}", m.id)>{t.description.clone()}</a> }
                                     .into_any()
                             }
                             None => t.description.clone().into_any(),

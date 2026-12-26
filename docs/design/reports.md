@@ -15,7 +15,7 @@ kyeotic asked for this one, the first report at `/reports`:
 - What a period has left over is called **Surplus** and is green. What it is short of, the **Shortfall**, is
   red.
 - A click on a category lists its transactions, the latest or the largest first. The list
-  is the one on `/transactions`, so that editing works the same.
+  is the one on the home page, so that editing works the same.
 - The list is below the report, which has all the height it needs. Only the page as a whole scrolls, never
   a part of it. A second click on the category closes the list, which then takes no room.
 - He turned down two other layouts: a dialog, because it floated over the page and the category picker
@@ -33,7 +33,7 @@ Chosen while building it:
   minus, as its name says which it is, and it can't be opened.
 - A category is on one side, with its sum. A refund therefore makes its category smaller, and a category
   with more refunds than purchases is on the left. The line under the diagram says so, because "Money in"
-  and "Money out" differ from those on `/transactions`, which add up each side.
+  and "Money out" are then less than what came in and went out.
 - Transactions without a category are **No category**, in gray, on both sides. A missing paycheck and a
   missing purchase have nothing to do with each other, so they aren't one sum.
 - The left side has no folders: there are only a few categories on it.
@@ -66,12 +66,12 @@ the current year. It was called "Year to date" until kyeotic asked for the whole
 
 A click on a category doesn't scroll the page, even if the list opens out of sight below the diagram. It did
 at first, and kyeotic had that taken out. Only the links to older or newer transactions go to the top of the
-list, as on `/transactions`.
+list, as on the home page.
 
 The open category is underlined and its strip is darker. Clicking another one swaps the list. It stays
 open in another period, to compare months, and closes when all of it is hidden. By amount, there are no
 days to group by, so each row has its date.
 
 A transaction that gets another category, or becomes exempt or a transfer, leaves the list at once if it no
-longer belongs there. The diagram changes too. On `/transactions` such a row still stays until
+longer belongs there. The diagram changes too. On the home page such a row still stays until
 the list is loaded again, which a change to the merchant's other transactions does.

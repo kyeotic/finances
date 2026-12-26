@@ -2,20 +2,21 @@ mod accounts;
 mod api;
 mod buckets;
 mod envelopes;
+mod home;
 mod labels;
 mod ledger;
 mod logo;
 mod reports;
 mod spending;
-mod transactions;
 mod update;
 mod webhooks;
 mod when;
 
 use finances_api::ledger::LabelKind;
 use leptos::prelude::*;
-use leptos_router::components::{A, Route, Router, Routes};
-use leptos_router::path;
+use leptos_router::components::{A, Redirect, Route, Router, Routes};
+use leptos_router::hooks::use_query_map;
+use leptos_router::{NavigateOptions, path};
 
 fn main() {
     console_error_panic_hook::set_once();
@@ -29,9 +30,9 @@ fn App() -> impl IntoView {
         <Router>
             <update::Updates />
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
-                <Route path=path!("/") view=spending::SpendingPage />
+                <Route path=path!("/") view=home::Home />
                 <Route path=path!("/accounts") view=accounts::Accounts />
-                <Route path=path!("/transactions") view=transactions::TransactionsPage />
+                <Route path=path!("/transactions") view=Moved />
                 <Route path=path!("/reports") view=reports::ReportsPage />
                 <Route path=path!("/merchants") view=|| view! { <labels::Labels kind=LabelKind::Merchants /> } />
                 <Route path=path!("/categories") view=|| view! { <labels::Labels kind=LabelKind::Categories /> } />
@@ -39,6 +40,17 @@ fn App() -> impl IntoView {
             </Routes>
         </Router>
     }
+}
+
+/// `/transactions`, where the list was before it was part of `/`. Old addresses keep their filters.
+#[component]
+fn Moved() -> impl IntoView {
+    let query = use_query_map().get_untracked().to_query_string();
+    let options = NavigateOptions {
+        replace: true,
+        ..Default::default()
+    };
+    view! { <Redirect path=format!("/{query}") options /> }
 }
 
 /// The router marks the current page's link with `aria-current`.
@@ -56,7 +68,6 @@ pub fn Nav() -> impl IntoView {
                 "KyFy"
             </A>
             <nav>
-                <A href="/transactions">"Transactions"</A>
                 <A href="/reports">"Reports"</A>
                 <A href="/envelopes">"Envelopes"</A>
                 <A href="/categories">"Categories"</A>

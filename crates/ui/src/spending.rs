@@ -1,7 +1,7 @@
-//! `/`: how much money is safe to spend, and what that's made of.
+//! How much money is safe to spend, and what that's made of: the top of `/`.
 
 use crate::accounts::full_name;
-use crate::{Nav, api, money, when};
+use crate::{money, when};
 use finances_api::spending::{AccountBalance, SafeToSpend};
 use leptos::prelude::*;
 
@@ -18,17 +18,16 @@ fn name(a: &AccountBalance) -> String {
     full_name(&a.name, &a.institution, &a.mask)
 }
 
+/// A panel with the number, and what it's made of folded away under it.
 #[component]
-pub fn SpendingPage() -> impl IntoView {
-    let safe = LocalResource::new(|| async {
-        api::get::<SafeToSpend>(&format!("/api/safe-to-spend?day={}", when::today())).await
-    });
+pub fn Spending(safe: LocalResource<Result<SafeToSpend, String>>) -> impl IntoView {
+    // Out here, so that it stays as it is when the number is loaded again.
+    let open = RwSignal::new(false);
     view! {
-        <Nav />
-        <main class="page narrow">
+        <section class="spending">
             <h1 class="what">"Safe to spend"</h1>
             {move || match safe.get() {
-                None => view! { <p>"Loading…"</p> }.into_any(),
+                None => view! { <p class="safe unsure">"…"</p> }.into_any(),
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(safe)) => {
                     // The number is as old as the oldest balance in it.
@@ -42,14 +41,23 @@ pub fn SpendingPage() -> impl IntoView {
                         >
                             {safe.cents.map_or("Not known yet".into(), money)}
                         </p>
+                        <button
+                            class="icon fold"
+                            title="What it's made of"
+                            aria-label="What it's made of"
+                            aria-expanded=move || open.get().to_string()
+                            on:click=move |_| open.update(|o| *o = !*o)
+                        />
                         {as_of.map(|at| view! { <p class="as-of">"Balance from " {at}</p> })}
-                        <Notices safe=safe.clone() />
-                        <Parts safe />
+                        <dl class="parts" hidden=move || !open.get()>
+                            {parts(&safe)}
+                        </dl>
+                        <Notices safe />
                     }
                         .into_any()
                 }
             }}
-        </main>
+        </section>
     }
 }
 
@@ -103,64 +111,29 @@ fn Notices(safe: SafeToSpend) -> impl IntoView {
     }
 }
 
-#[component]
-fn Parts(safe: SafeToSpend) -> impl IntoView {
+/// The two sums that the number is the difference of.
+fn parts(safe: &SafeToSpend) -> impl IntoView + use<> {
     // Unknown if every one is.
     let there = safe
         .checking
         .iter()
         .filter_map(|a| a.cents)
         .reduce(|a, b| a + b);
-    let known = |cents: Option<i64>| cents.map_or("Unknown".into(), money);
     let set_aside: i64 = safe.envelopes.iter().map(|e| e.cents.max(0)).sum();
-    let checking = safe
-        .checking
-        .into_iter()
-        .map(|a| {
-            view! {
-                <li>
-                    <a href=format!("/transactions?account={}", a.id)>{name(&a)}</a>
-                    <span class="number">{known(a.cents)}</span>
-                </li>
-            }
-        })
-        .collect_view();
-    let envelopes = safe
-        .envelopes
-        .into_iter()
-        .map(|e| {
-            let over = (e.cents < 0).then(|| format!("{} overspent", money(-e.cents)));
-            view! {
-                <li>
-                    <a href=format!("/transactions?envelope={}", e.id)>{e.name}</a>
-                    <small>{over}</small>
-                    <span class="number">{money(-e.cents.max(0))}</span>
-                </li>
-            }
-        })
-        .collect_view();
+    // Without this, the sum looks wrong next to the one on `/envelopes`.
+    let overspent = match safe.envelopes.iter().filter(|e| e.cents < 0).count() {
+        0 => None,
+        1 => Some("1 overspent envelope counts as zero".to_string()),
+        n => Some(format!("{n} overspent envelopes count as zero")),
+    };
     view! {
-        <div class="list parts">
-            <Group label="In checking" total=known(there)>
-                {checking}
-            </Group>
-            <Group label="In envelopes" total=money(-set_aside)>
-                {envelopes}
-            </Group>
+        <div>
+            <dt>"In checking"</dt>
+            <dd>{there.map_or("Unknown".into(), money)}</dd>
         </div>
-    }
-}
-
-/// A sum with its parts, which one can fold away.
-#[component]
-fn Group(label: &'static str, total: String, children: Children) -> impl IntoView {
-    view! {
-        <details open>
-            <summary>
-                <span>{label}</span>
-                <span class="number">{total}</span>
-            </summary>
-            <ul>{children()}</ul>
-        </details>
+        <div>
+            <dt>"In envelopes" {overspent.map(|text| view! { <small>{text}</small> })}</dt>
+            <dd>{money(-set_aside)}</dd>
+        </div>
     }
 }
