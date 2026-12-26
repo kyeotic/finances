@@ -42,8 +42,9 @@ you change what they describe.
   `just deploy`, and once that succeeds `git switch main && git merge --ff-only NAME`. If the deploy
   fails, switch back to `main` without merging and report it. If that checkout has uncommitted changes
   or isn't on `main`, ask first. A deploy also releases what is on `main` and not live yet: say what.
-  Afterwards remove your worktree and branch. Pushing to GitHub isn't part of shipping and needs its
-  own yes.
+  Afterwards run `git switch --detach` in your worktree and delete the branch, but keep the worktree:
+  your thread can't start without it, and the user may still have questions. Pushing to GitHub isn't
+  part of shipping and needs its own yes.
 - **Read `docs/design.md` before changing the UI**, and of the pages it lists, only those for the area
   you change. Update them when a design choice changes.
 - **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
