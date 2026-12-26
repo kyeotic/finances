@@ -28,18 +28,35 @@ A login stops working when the bank password changes, or when the bank's consent
 at many banks. Fetching then says that the bank wants the user to log in again. **Log in again** next to
 the bank (`POST /api/plaid/items/{id}/link`) opens Plaid's page for the same Item
 ([update mode](https://plaid.com/docs/link/update-mode/)), and nothing else changes. It also works before
-the login expires.
+the login expires. `/accounts` fetches again when it opens and a bank had failed, so the notice goes away.
 
-Linking the bank a second time instead makes another Item, which costs one more, and at some banks it
-breaks the first one.
+Linking the bank a second time instead would make another Item, which costs one more, and at some banks it
+breaks the first one. So the server compares the new accounts with the linked ones, by bank, name and last
+digits, and doesn't exchange the public token if one is already there: that's
+[Plaid's advice](https://plaid.com/docs/link/duplicate-items/) against paying twice.
+
+## Removing a bank
+
+**Remove** next to a bank (`DELETE /api/plaid/items/{id}`) removes its Item at Plaid (`/item/remove`) and
+deletes its token. That ends its monthly fee after the current month. Until then it's charged, even if its
+login has expired. Its transactions stay, and a newer Beacon export still leaves its accounts out.
+Its balances are forgotten, so they no longer count as safe to spend.
 
 ## Fetching transactions
 
-**Get new transactions** on `/accounts` calls `POST /api/plaid/sync`, which asks Plaid for what changed
-at each bank since the last time (`/transactions/sync`). The first time, the user chooses which account
-each of the bank's accounts is, and nothing is stored before that. That choice can't be undone, so take
-a `just prod-backup` before linking a bank whose accounts are already here. Nothing fetches on its own
-yet.
+The server asks Plaid for what changed at each bank since the last time (`/transactions/sync`), when it
+starts and then every hour, for every user. **Get new transactions** on `/accounts` (`POST
+/api/plaid/sync`) does it right away. `/accounts` shows when each bank was last fetched, when Plaid itself
+last heard from it, and why a fetch failed. A fetch whose [balances](safe-to-spend.md#balances) fail still
+counts, as the transactions are in.
+
+Fetching is part of the monthly fee. It only collects what Plaid has: Plaid checks a bank by itself, usually
+one to four times a day. Making it check now (`/transactions/refresh`) or asking for a real-time balance
+(`/accounts/balance/get`) costs money every time, so the server never does either.
+
+The first time, the user chooses which account each of the bank's accounts is, and nothing is stored before
+that. That choice can't be undone, so take a `just prod-backup` before linking a bank whose accounts are
+already here.
 
 Plaid needs a minute or so after linking to collect a bank's history, up to 24 months.
 [`docs/transactions.md`](transactions.md) says how the transactions are stored. Those of made-up banks
@@ -82,8 +99,7 @@ at a bank without OAuth such as First Platypus Bank. Its Items expire after 30 d
 **Production** has real banks. Plaid's free
 [Trial plan](https://plaid.com/docs/account/billing/#trial-plans) gives a new US or Canadian team 10
 Items there, shared by everyone who uses the app. Removing one doesn't free its place, so don't test
-with production. A paid plan bills each Item monthly until it's removed. KyFy can't remove one yet, but
-the user can at [my.plaid.com](https://my.plaid.com).
+with production. A paid plan bills each Item monthly until it's [removed](#removing-a-bank).
 
 It needs a use case chosen and published in Plaid's dashboard, under
 [Data Transparency Messaging](https://dashboard.plaid.com/link/data-transparency-v5) for the default Link

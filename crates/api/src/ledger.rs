@@ -78,6 +78,8 @@ pub struct Imported {
     pub preparing: bool,
     /// Banks that failed, and why.
     pub failed: Vec<String>,
+    /// Banks whose transactions are in but not their balances, and why.
+    pub balances_failed: Vec<String>,
 }
 
 /// The largest logo the server takes, in bytes.

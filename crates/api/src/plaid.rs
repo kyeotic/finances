@@ -17,11 +17,19 @@ pub struct LinkFinished {
     pub linked: usize,
 }
 
-/// `GET /api/plaid/items` lists these: a linked bank login (a Plaid Item).
+/// `GET /api/plaid/items` lists these: a linked bank login (a Plaid Item). `DELETE
+/// /api/plaid/items/{id}` removes one, which ends its monthly fee and keeps its transactions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkedItem {
     pub id: String,
     /// The bank's name, if Plaid gave one.
     pub institution: Option<String>,
     pub linked_at: String,
+    /// When its transactions were last stored.
+    pub fetched_at: Option<String>,
+    /// Why the last fetch stored nothing.
+    pub failed: Option<String>,
+    /// When Plaid itself last heard from the bank.
+    pub checked_at: Option<String>,
+    pub needs_login: bool,
 }

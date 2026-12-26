@@ -1,4 +1,4 @@
-//! `/api/plaid`: link bank logins, list them, and fetch their transactions.
+//! `/api/plaid`: link bank logins, list and remove them, and fetch their transactions.
 
 use super::{AppState, Failed, Sess};
 use crate::logos;
@@ -7,7 +7,7 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Json;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use finances_api::ledger::Imported;
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/items", get(items))
+        .route("/items/{id}", delete(remove))
         .route("/items/{id}/link", post(start_again))
         .route("/link", post(start))
         .route("/link/finish", post(finish))
@@ -68,6 +69,18 @@ async fn start_again(
         .await
         .map_err(plaid_failed)?;
     Ok(Json(LinkStarted { url }))
+}
+
+async fn remove(
+    State(s): State<AppState>,
+    Sess(session): Sess,
+    Path(id): Path<String>,
+) -> Result<Json<()>, Failed> {
+    configured(&s)?
+        .remove(&s.db, &session.uid, &id)
+        .await
+        .map_err(plaid_failed)?;
+    Ok(Json(()))
 }
 
 async fn finish(

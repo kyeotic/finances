@@ -1,5 +1,5 @@
-//! `/accounts`: the linked bank logins, linking another, importing transactions, and webhooks. Plaid's page
-//! returns here.
+//! `/accounts`: the linked bank logins, linking and removing one, importing transactions, and webhooks.
+//! Plaid's page returns here.
 
 use crate::buckets::ScriptSteps;
 use crate::logo::Logo;
@@ -92,6 +92,31 @@ pub fn Accounts() -> impl IntoView {
                 Import::Beacon(file) => api::post_file("/api/import/beacon", file).await,
             };
             accounts.refetch();
+            unassigned.refetch();
+            banks.refetch();
+            done
+        }
+    });
+    // Fetch from a bank that never worked or doesn't now: the user may have just linked it, or logged in
+    // there again.
+    let tried = StoredValue::new(false);
+    Effect::new(move || {
+        let Some(Ok((_, items))) = banks.get() else {
+            return;
+        };
+        let broken = items
+            .iter()
+            .any(|i| i.fetched_at.is_none() || i.failed.is_some() || i.needs_login);
+        if broken && !tried.get_value() {
+            tried.set_value(true);
+            import.dispatch_local(Import::Plaid);
+        }
+    });
+    let remove = Action::new_local(move |id: &String| {
+        let url = format!("/api/plaid/items/{id}");
+        async move {
+            let done = api::delete::<()>(&url).await;
+            banks.refetch();
             unassigned.refetch();
             done
         }
@@ -186,7 +211,7 @@ pub fn Accounts() -> impl IntoView {
                             view! { <p class="empty">"No bank linked yet."</p> }.into_any()
                         } else {
                             view! {
-                                <ul class="list banks">{items.into_iter().map(|item| row(item, link)).collect_view()}</ul>
+                                <ul class="list banks">{items.into_iter().map(|item| row(item, link, remove)).collect_view()}</ul>
                                 <button
                                     class="primary"
                                     disabled=move || import.pending().get()
@@ -203,7 +228,9 @@ pub fn Accounts() -> impl IntoView {
                         <button
                             disabled=move || link.pending().get()
                             on:click=move |_| {
-                                link.dispatch_local(None);
+                                if window().confirm_with_message(LINK).unwrap_or_default() {
+                                    link.dispatch_local(None);
+                                }
                             }
                         >
                             "Link a bank"
@@ -213,6 +240,7 @@ pub fn Accounts() -> impl IntoView {
                 }
             }}
             {move || link_failed().map(|e| view! { <p role="alert">{e}</p> })}
+            {move || remove.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
 
             <h2>"Beacon Budget"</h2>
             <p>
@@ -360,14 +388,39 @@ fn kind(
     .into_any()
 }
 
-fn row(item: LinkedItem, link: Action<Option<String>, Result<(), String>>) -> impl IntoView {
-    let since = when::short(item.linked_at.get(..10).unwrap_or_default());
+const LINK: &str = "Link another bank?\n\nPlaid charges a monthly fee for each linked bank until you remove it. \
+    If a bank that's already here stopped working, choose \"Log in again\" next to it instead: that adds no fee.";
+
+fn row(
+    item: LinkedItem,
+    link: Action<Option<String>, Result<(), String>>,
+    remove: Action<String, Result<(), String>>,
+) -> impl IntoView {
+    let fetched = match &item.fetched_at {
+        Some(at) => format!("Last fetched {}", when::lately(at)),
+        None => "Not fetched yet".into(),
+    };
+    let checked = item
+        .checked_at
+        .map(|at| format!(" · Plaid checked the bank {}", when::lately(&at)));
+    let problem = match item.failed {
+        Some(why) => Some(format!("Can't fetch now: {why}.")),
+        None if item.needs_login => Some("The bank wants you to log in again.".into()),
+        None => None,
+    };
     let bank = item.institution.unwrap_or_else(|| "Unnamed bank".into());
+    let question = format!(
+        "Remove {bank}?\n\nKyFy stops fetching from it, and Plaid stops charging for it after this month. Its transactions stay. \
+         Linking it again later adds the fee again."
+    );
+    let id = item.id.clone();
     view! {
         <li>
             <Logo name=bank.clone() logo=None />
-            <span>{bank}</span>
-            <small>"Linked " {since}</small>
+            <div>
+                {bank} <small>{fetched} {checked}</small>
+                {problem.map(|p| view! { <small role="alert">{p}</small> })}
+            </div>
             <button
                 disabled=move || link.pending().get()
                 on:click=move |_| {
@@ -376,10 +429,22 @@ fn row(item: LinkedItem, link: Action<Option<String>, Result<(), String>>) -> im
             >
                 "Log in again"
             </button>
+            <button
+                class="quiet delete"
+                disabled=move || remove.pending().get()
+                on:click=move |_| {
+                    if window().confirm_with_message(&question).unwrap_or_default() {
+                        remove.dispatch_local(id.clone());
+                    }
+                }
+            >
+                "Remove"
+            </button>
         </li>
     }
 }
 
+/// What an import did. A bank that couldn't be fetched says so in the list of banks.
 #[component]
 fn Outcome(done: Imported) -> impl IntoView {
     let counts = format!(
@@ -389,14 +454,14 @@ fn Outcome(done: Imported) -> impl IntoView {
     let any = done.added + done.matched + done.updated > 0;
     let left_out = done.left_out.join(", ");
     view! {
-        {(any || !done.needs_accounts).then(|| view! { <p>{counts}</p> })}
+        {(any || !done.needs_accounts && done.failed.is_empty()).then(|| view! { <p>{counts}</p> })}
         {(done.skipped_pending > 0 && !done.needs_accounts)
             .then(|| view! { <p>"Pending transactions left out: " {done.skipped_pending}</p> })}
         {(!left_out.is_empty())
             .then(|| view! { <p>"Left out, because Plaid covers them: " {left_out}</p> })}
         {done.needs_accounts.then(|| view! { <p>"Choose which accounts these are to finish the import."</p> })}
+        {done.balances_failed.into_iter().map(|e| view! { <p role="alert">{e}</p> }).collect_view()}
         {done.preparing.then(|| view! { <p>"Plaid is still collecting history. Try again in a minute."</p> })}
-        {done.failed.into_iter().map(|e| view! { <p role="alert">{e}</p> }).collect_view()}
     }
 }
 

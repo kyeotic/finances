@@ -73,7 +73,10 @@ pub fn SpendingPage() -> impl IntoView {
 /// What went wrong with a refresh, if anything.
 fn outcome(done: Result<Imported, String>) -> impl IntoView {
     let (failed, needs_accounts) = match done {
-        Ok(done) => (done.failed, done.needs_accounts),
+        Ok(done) => (
+            [done.failed, done.balances_failed].concat(),
+            done.needs_accounts,
+        ),
         Err(e) => (vec![e], false),
     };
     view! {

@@ -480,11 +480,12 @@ impl Database {
                 .iter()
                 .map(|a| {
                     Stmt::new(
-                        "INSERT INTO account_sources (id, user_id, source, external_key, name, institution, type, mask, sandbox) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                        "INSERT INTO account_sources (id, user_id, source, external_key, name, institution, type, mask, sandbox, item_id) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                         ON CONFLICT (user_id, source, external_key) DO UPDATE SET item_id = excluded.item_id",
                         params![
                             id(), user_id, source, &a.external_key, &a.name, a.institution.as_ref(),
-                            a.kind.as_ref(), a.mask.as_ref(), delivery.sandbox
+                            a.kind.as_ref(), a.mask.as_ref(), delivery.sandbox, delivery.cursor.map(|(item, _)| item)
                         ],
                     )
                 })

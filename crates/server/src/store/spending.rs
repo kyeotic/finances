@@ -468,6 +468,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_removed_banks_balance_no_longer_counts() {
+        let (db, user, item) = setup().await;
+        bank_says(&db, &user, &item, 100_000).await;
+        db.remove_plaid_item(&user, &item).await.unwrap();
+        let safe = db.safe_to_spend(&user, false, DAY).await.unwrap();
+        assert_eq!(safe.cents, None);
+        assert_eq!(safe.checking.len(), 1, "it's still there, as unknown");
+    }
+
+    #[tokio::test]
     async fn only_the_users_checking_counts() {
         let (db, user, item) = setup().await;
         assert_eq!(safe(&db, &user).await, None, "no balance yet");

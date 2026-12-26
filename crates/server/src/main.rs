@@ -391,6 +391,11 @@ async fn serve(args: ServeArgs) -> Result<()> {
         );
     }
 
+    let plaid = plaid.map(std::sync::Arc::new);
+    if let Some(plaid) = &plaid {
+        plaid::spawn(plaid.clone(), db.clone());
+    }
+
     let auth = match oidc {
         Some(cfg) => auth::Auth::Oidc(std::sync::Arc::new(auth::Oidc::new(cfg)?)),
         None => auth::Auth::None {
@@ -400,7 +405,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
     let state = http::AppState {
         auth,
         db,
-        plaid: plaid.map(std::sync::Arc::new),
+        plaid,
         claude: claude.map(std::sync::Arc::new),
         webhooks,
     };

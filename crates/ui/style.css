@@ -1116,6 +1116,9 @@ td.name > div {
 }
 .banks li > button { flex: none; }
 .kind { flex: none; width: 190px; }
+.banks li > div { flex: 1; }
+.banks li small { display: block; font-weight: 400; }
+.banks li > .quiet { margin: 0 -14px 0 -8px; }
 .list label {
   display: flex;
   flex: 1;
@@ -1325,10 +1328,11 @@ td.name > div {
   .filters form.bar { flex: 1 1 100%; }
   .filters form.bar input { flex: 1 1 110px; min-width: 0; }
   .list label select { width: 100%; }
-  .banks li, .accounts li { flex-wrap: wrap; gap: 6px 12px; }
+  .accounts li { flex-wrap: wrap; gap: 6px 12px; }
   .accounts li > a { flex: 1; }
   .kind { width: 160px; }
   .accounts li > small { order: 1; }
-  .banks li > span:not(.logo) { flex: 1; }
-  .banks li > small { order: 1; flex: 1 0 100%; text-align: left; }
+  .banks li { flex-wrap: wrap; gap: 8px 12px; }
+  .banks li > div { flex: 1 0 calc(100% - 48px); }
+  .banks li > .quiet { margin: 0; }
 }

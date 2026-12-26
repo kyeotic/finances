@@ -3,12 +3,13 @@
 //! It uses Hosted Link: the browser goes to a page on Plaid's site and comes back to `/accounts`, so
 //! the UI loads nothing from another origin. The server then asks Plaid for the session's result and
 //! exchanges its public token. Plaid's webhook would deliver it too, but Cloudflare Access is in the
-//! way.
+//! way. For the same reason the server fetches transactions every hour, instead of when Plaid has new ones.
 //!
 //! The access token never leaves the server, and the database only holds it sealed with
 //! `PLAID_TOKEN_KEY`.
 
 use crate::auth;
+use crate::logos;
 use crate::store::ledger::{Delivery, Named, NamedCategory, NewReport, PLAID, SourceAccount};
 use crate::store::{Balance, Database, NewItem, OpenLink, SyncItem};
 use anyhow::{Context, Result, anyhow};
@@ -19,6 +20,8 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
@@ -30,6 +33,8 @@ const LINK_URL_SECS: i64 = 30 * 60;
 const PUBLIC_TOKEN_SECS: i64 = 30 * 60;
 /// The most history Plaid gives. It can't be raised once an item is linked.
 const HISTORY_DAYS: u32 = 730;
+/// Fetching is part of the monthly fee, and Plaid itself checks a bank one to four times a day.
+const FETCH_EVERY: Duration = Duration::from_secs(3600);
 
 /// Plaid. Off unless `PLAID_ENV` is set.
 #[derive(Args, Clone)]
@@ -127,6 +132,14 @@ struct LinkSessionResults {
 struct ItemAdded {
     public_token: String,
     institution: Option<Institution>,
+    #[serde(default)]
+    accounts: Vec<AccountAdded>,
+}
+
+#[derive(Deserialize)]
+struct AccountAdded {
+    name: Option<String>,
+    mask: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -302,16 +315,48 @@ fn report(payload: &Value) -> Result<NewReport> {
 
 const LOGIN_REQUIRED: &str = "ITEM_LOGIN_REQUIRED";
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct PlaidError {
     error_code: String,
     error_message: String,
     request_id: Option<String>,
 }
 
+impl std::error::Error for PlaidError {}
+
+impl fmt::Display for PlaidError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Plaid's own text is for developers.
+        if self.error_code == LOGIN_REQUIRED {
+            return f.write_str("the bank wants you to log in again");
+        }
+        write!(
+            f,
+            "Plaid: {} ({}, request {})",
+            self.error_message,
+            self.error_code,
+            self.request_id.as_deref().unwrap_or("unknown")
+        )
+    }
+}
+
 /// What a sealed access token is bound to, so it can't be passed off as another item's.
 fn token_aad(item_id: &str) -> String {
     format!("plaid/access-token/v1/{item_id}")
+}
+
+/// Fetch for everyone, now and then every hour.
+pub fn spawn(plaid: Arc<Plaid>, db: Database) {
+    tokio::spawn(async move {
+        loop {
+            let (plaid, db) = (plaid.clone(), db.clone());
+            // In a task of its own, so that a panic doesn't end the loop.
+            if let Err(e) = tokio::spawn(async move { plaid.sync_everyone(&db).await }).await {
+                tracing::error!(error = %e, "plaid sync task panicked");
+            }
+            tokio::time::sleep(FETCH_EVERY).await;
+        }
+    });
 }
 
 impl Plaid {
@@ -367,16 +412,7 @@ impl Plaid {
             return resp.json().await.context("unexpected answer from Plaid");
         }
         Err(match resp.json::<PlaidError>().await {
-            // Plaid's own text is for developers.
-            Ok(e) if e.error_code == LOGIN_REQUIRED => {
-                anyhow!("the bank wants you to log in again")
-            }
-            Ok(e) => anyhow!(
-                "Plaid: {} ({}, request {})",
-                e.error_message,
-                e.error_code,
-                e.request_id.as_deref().unwrap_or("unknown")
-            ),
+            Ok(e) => e.into(),
             Err(_) => anyhow!("Plaid: HTTP {status}"),
         })
     }
@@ -400,21 +436,50 @@ impl Plaid {
             },
         });
         if let Some(id) = item {
-            let items = db.plaid_items_to_sync(user_id, self.environment).await?;
-            let item = items.iter().find(|i| i.id == id).context("no such bank")?;
             // Without products: the item has them.
-            request["access_token"] = self.access_token(item)?.into();
-        } else {
-            // Plaid wants at least one product, and in production bills for the ones here.
-            request["products"] = json!(["transactions"]);
-            request["transactions"] = json!({ "days_requested": HISTORY_DAYS });
+            let item = self.item(db, user_id, id).await?;
+            request["access_token"] = self.access_token(&item)?.into();
+            // The item and its token stay the same, so there is nothing to collect.
+            let link: LinkToken = self.call("/link/token/create", request).await?;
+            return Ok(link.hosted_link_url);
         }
+        // Plaid wants at least one product, and in production bills for the ones here.
+        request["products"] = json!(["transactions"]);
+        request["transactions"] = json!({ "days_requested": HISTORY_DAYS });
         let link: LinkToken = self.call("/link/token/create", request).await?;
         let now = auth::now() as i64;
         let expires_at = now + LINK_URL_SECS + PUBLIC_TOKEN_SECS;
         db.start_plaid_link(user_id, self.environment, &link.link_token, expires_at, now)
             .await?;
         Ok(link.hosted_link_url)
+    }
+
+    async fn item(&self, db: &Database, user_id: &str, id: &str) -> Result<SyncItem> {
+        let items = db.plaid_items_to_sync(user_id, self.environment).await?;
+        items
+            .into_iter()
+            .find(|i| i.id == id)
+            .context("no such bank")
+    }
+
+    /// Remove an item at Plaid, which ends its monthly fee. Its transactions stay.
+    pub async fn remove(&self, db: &Database, user_id: &str, id: &str) -> Result<()> {
+        // A sync under way would remember its accounts again.
+        let _one_at_a_time = self.syncing.lock().await;
+        let item = self.item(db, user_id, id).await?;
+        let request = json!({ "access_token": self.access_token(&item)? });
+        if let Err(e) = self.call::<Value>("/item/remove", request).await {
+            // The user removed it at my.plaid.com, or an earlier try got this far.
+            let gone = e
+                .downcast_ref::<PlaidError>()
+                .is_some_and(|e| e.error_code == "ITEM_NOT_FOUND");
+            if !gone {
+                return Err(e);
+            }
+        }
+        db.remove_plaid_item(user_id, id).await?;
+        tracing::info!(item_id = %item.item_id, "plaid item removed");
+        Ok(())
     }
 
     /// Store the items of the user's Link sessions that have finished, and return how many. A
@@ -450,7 +515,14 @@ impl Plaid {
         if added.is_empty() {
             return Ok(0);
         }
+        let mut linked = 0;
+        let mut refused = None;
         for item in &added {
+            // Before the exchange, which is what makes it count as another item.
+            if let Some(account) = self.already_linked(db, user_id, item).await? {
+                refused = Some(account);
+                continue;
+            }
             let Exchanged {
                 access_token,
                 item_id,
@@ -477,9 +549,59 @@ impl Plaid {
             // Plaid support needs the id to remove an item whose token is lost.
             .with_context(|| format!("storing Plaid item {item_id}"))?;
             tracing::info!(%item_id, "plaid item linked");
+            linked += 1;
         }
         db.finish_plaid_link(user_id, &link.id).await?;
-        Ok(added.len())
+        match refused {
+            Some(account) => Err(anyhow!(
+                "{account} is linked already, so KyFy didn't link it again. If its bank stops working, \
+                 choose \"Log in again\" next to it."
+            )),
+            None => Ok(linked),
+        }
+    }
+
+    /// The first of a new item's accounts that the user has linked already.
+    async fn already_linked(
+        &self,
+        db: &Database,
+        user_id: &str,
+        item: &ItemAdded,
+    ) -> Result<Option<String>> {
+        let institution = item
+            .institution
+            .as_ref()
+            .and_then(|i| i.institution_id.as_deref());
+        for a in &item.accounts {
+            let (name, mask) = (a.name.as_deref(), a.mask.as_deref());
+            if db
+                .plaid_account_linked(user_id, self.environment, institution, name, mask)
+                .await?
+            {
+                let words = [name, mask].into_iter().flatten();
+                return Ok(Some(words.collect::<Vec<_>>().join(" ")));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn sync_everyone(&self, db: &Database) {
+        let users = match db.users_with_plaid_items(self.environment).await {
+            Ok(users) => users,
+            Err(e) => return tracing::error!(error = %e, "listing who has banks"),
+        };
+        for user in users {
+            match self.sync(db, &user).await {
+                Ok(done) => tracing::info!(
+                    added = done.added,
+                    updated = done.updated,
+                    failed = done.failed.len(),
+                    "plaid synced"
+                ),
+                Err(e) => tracing::error!(error = %format!("{e:#}"), "plaid sync"),
+            }
+            logos::save_missing(db.clone(), user).await;
+        }
     }
 
     /// Fetch what changed at each of the user's banks since the last time. One that fails doesn't
@@ -488,28 +610,37 @@ impl Plaid {
         let _one_at_a_time = self.syncing.lock().await;
         let mut all = Imported::default();
         for item in db.plaid_items_to_sync(user_id, self.environment).await? {
+            let bank = item.institution.as_deref().unwrap_or("A bank");
             let synced = self.sync_item(db, user_id, &item).await;
-            let balances = self
-                .sync_balances(db, user_id, &item, synced.is_ok())
-                .await
-                .context("can't get its balances");
-            let failed = match synced {
+            let balances = self.sync_balances(db, user_id, &item, synced.is_ok());
+            let balances = balances.await.context("can't get its balances");
+            let mut why = None;
+            match synced {
                 Ok(one) => {
+                    if one.needs_accounts {
+                        why = Some("choose which accounts these are first".into());
+                    }
                     all.added += one.added;
                     all.matched += one.matched;
                     all.updated += one.updated;
                     all.needs_accounts |= one.needs_accounts;
                     all.preparing |= one.preparing;
-                    balances.err()
+                    // The transactions are in, so the fetch didn't fail.
+                    if let Err(e) = balances {
+                        let failed = format!("{bank}: {e:#}");
+                        tracing::warn!(item_id = %item.item_id, error = %failed, "plaid balances");
+                        all.balances_failed.push(failed);
+                    }
                 }
-                Err(e) => Some(e),
-            };
-            if let Some(e) = failed {
-                let bank = item.institution.as_deref().unwrap_or("A bank");
-                let failed = format!("{bank}: {e:#}");
-                tracing::warn!(item_id = %item.item_id, error = %failed, "plaid sync");
-                all.failed.push(failed);
+                Err(e) => {
+                    let failed = format!("{bank}: {e:#}");
+                    tracing::warn!(item_id = %item.item_id, error = %failed, "plaid sync");
+                    all.failed.push(failed);
+                    why = Some(format!("{e:#}"));
+                }
             }
+            db.save_plaid_fetch(user_id, &item.id, why.as_deref())
+                .await?;
         }
         Ok(all)
     }
@@ -633,6 +764,8 @@ mod tests {
         done: bool,
         exchanged: bool,
         expired: bool,
+        no_balances: bool,
+        removed: bool,
     }
     type Shared = Arc<Mutex<Fake>>;
 
@@ -673,13 +806,20 @@ mod tests {
             "/link/token/get" => json!({ "link_sessions": [
                 { "link_session_id": "a" },
                 { "link_session_id": "b", "results": { "item_add_results": [{
-                    "public_token": "public-1", "accounts": [],
+                    "public_token": "public-1",
+                    "accounts": [{ "id": "new-id", "name": "Checking", "mask": "0000" }],
                     "institution": { "institution_id": "ins_109508", "name": "First Platypus Bank" },
                 }] } },
             ] }),
             "/item/public_token/exchange" if body["public_token"] == "public-1" && !s.exchanged => {
                 s.exchanged = true;
-                json!({ "access_token": TOKEN, "item_id": "item-1", "request_id": "r2" })
+                let id = if s.removed { "item-2" } else { "item-1" };
+                json!({ "access_token": TOKEN, "item_id": id, "request_id": "r2" })
+            }
+            "/item/remove" if s.removed => return refuse("ITEM_NOT_FOUND"),
+            "/item/remove" if body["access_token"] == TOKEN => {
+                s.removed = true;
+                json!({ "request_id": "r3" })
             }
             "/transactions/sync" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
             // Two pages, then nothing new.
@@ -703,6 +843,7 @@ mod tests {
                     "status": { "transactions": { "last_successful_update": "2026-03-05T06:07:08Z" } },
                 })
             }
+            "/accounts/get" if s.no_balances => return refuse("INTERNAL_SERVER_ERROR"),
             "/accounts/get" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
             "/accounts/get" if body["access_token"] == TOKEN => json!({ "accounts": [{
                 "account_id": "acc-1", "name": "Checking", "type": "depository", "subtype": "checking",
@@ -824,6 +965,8 @@ mod tests {
 
         let first = plaid.sync(&db, &user).await.unwrap();
         assert!(first.needs_accounts && first.added == 0);
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        assert!(item.fetched_at.is_none() && item.failed.is_some());
         let waiting = db.unassigned_accounts(&user, true).await.unwrap();
         let assign = AssignAccount {
             id: waiting[0].id.clone(),
@@ -833,6 +976,9 @@ mod tests {
 
         let second = plaid.sync(&db, &user).await.unwrap();
         assert_eq!(second.added, 2, "the first sync didn't use them up");
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        assert!(item.fetched_at.is_some() && item.failed.is_none());
+        assert_eq!(item.checked_at.as_deref(), Some("2026-03-05T06:07:08Z"));
         assert_eq!(plaid.sync(&db, &user).await.unwrap(), Imported::default());
 
         let list = db
@@ -858,6 +1004,13 @@ mod tests {
             Some("2026-03-05T06:07:08Z"),
             "when the bank said it, not when we asked"
         );
+
+        fake.lock().unwrap().no_balances = true;
+        let done = plaid.sync(&db, &user).await.unwrap();
+        assert_eq!((done.failed.len(), done.balances_failed.len()), (0, 1));
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        assert_eq!(item.failed, None, "the transactions are in");
+
         fake.lock().unwrap().expired = true;
         plaid.sync(&db, &user).await.unwrap();
         let safe = db.safe_to_spend(&user, true, "2026-03-06").await.unwrap();
@@ -872,16 +1025,14 @@ mod tests {
         fake.lock().unwrap().done = true;
         plaid.collect_links(&db, &user).await.unwrap();
         fake.lock().unwrap().expired = true;
-        let failed = plaid.sync(&db, &user).await.unwrap().failed;
-        assert_eq!(
-            failed,
-            ["First Platypus Bank: the bank wants you to log in again"]
-        );
+        plaid.sync_everyone(&db).await;
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        let failed = item.failed.as_deref();
+        assert_eq!(failed, Some("the bank wants you to log in again"));
 
-        let item = db.plaid_items(&user, "sandbox").await.unwrap()[0]
-            .id
-            .clone();
+        let item = item.id;
         plaid.start_link(&db, &user, Some(&item)).await.unwrap();
+        assert_eq!(plaid.collect_links(&db, &user).await.unwrap(), 0);
         let sent = fake.lock().unwrap().created.clone().unwrap();
         assert_eq!(sent["access_token"], TOKEN);
         assert!(sent.get("products").is_none(), "the item has them");
@@ -889,6 +1040,47 @@ mod tests {
         db.upsert_oidc_user("a", None, None).await.unwrap();
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
         assert!(plaid.start_link(&db, &other, Some(&item)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_account_is_linked_once_until_its_bank_is_removed() {
+        let (fake, plaid, _, db, user) = setup("secret").await;
+        fake.lock().unwrap().done = true;
+        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid.collect_links(&db, &user).await.unwrap();
+        plaid.sync(&db, &user).await.unwrap();
+
+        fake.lock().unwrap().exchanged = false;
+        plaid.start_link(&db, &user, None).await.unwrap();
+        let refused = plaid.collect_links(&db, &user).await.unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .starts_with("Checking 0000 is linked already")
+        );
+        assert!(
+            !fake.lock().unwrap().exchanged,
+            "it would cost a second fee"
+        );
+        assert_eq!(plaid.collect_links(&db, &user).await.unwrap(), 0, "done");
+
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        db.upsert_oidc_user("a", None, None).await.unwrap();
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(plaid.remove(&db, &other, &item.id).await.is_err());
+        assert!(!fake.lock().unwrap().removed, "not theirs");
+        plaid.remove(&db, &user, &item.id).await.unwrap();
+        assert!(fake.lock().unwrap().removed);
+        assert!(db.plaid_items(&user, "sandbox").await.unwrap().is_empty());
+        let waiting = db.unassigned_accounts(&user, true).await.unwrap();
+        assert!(waiting.is_empty(), "nobody can assign them anymore");
+
+        plaid.start_link(&db, &user, None).await.unwrap();
+        assert_eq!(plaid.collect_links(&db, &user).await.unwrap(), 1);
+        // The user removed this one at my.plaid.com.
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        plaid.remove(&db, &user, &item.id).await.unwrap();
+        assert!(db.plaid_items(&user, "sandbox").await.unwrap().is_empty());
     }
 
     #[test]

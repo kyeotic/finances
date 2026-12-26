@@ -113,8 +113,9 @@ impl Database {
     pub async fn plaid_items(&self, user_id: &str, environment: &str) -> Res<Vec<LinkedItem>> {
         self.db
             .query(Stmt::new(
-                "SELECT id, institution_name, created_at FROM plaid_items \
-                 WHERE user_id = ? AND environment = ? ORDER BY id",
+                "SELECT id, institution_name, created_at, fetched_at, fetch_failed, \
+                   last_successful_update, needs_login FROM plaid_items \
+                 WHERE user_id = ? AND environment = ? AND removed_at IS NULL ORDER BY id",
                 params![user_id, environment],
             ))
             .await?
@@ -124,6 +125,10 @@ impl Database {
                     id: r.str(0)?,
                     institution: r.opt_str(1)?,
                     linked_at: r.str(2)?,
+                    fetched_at: r.opt_str(3)?,
+                    failed: r.opt_str(4)?,
+                    checked_at: r.opt_str(5)?,
+                    needs_login: r.bool(6)?,
                 })
             })
             .collect()
@@ -137,7 +142,7 @@ impl Database {
         self.db
             .query(Stmt::new(
                 "SELECT id, item_id, institution_name, access_token_sealed, access_token_key_id, sync_cursor \
-                 FROM plaid_items WHERE user_id = ? AND environment = ? ORDER BY id",
+                 FROM plaid_items WHERE user_id = ? AND environment = ? AND removed_at IS NULL ORDER BY id",
                 params![user_id, environment],
             ))
             .await?
@@ -155,5 +160,74 @@ impl Database {
                 })
             })
             .collect()
+    }
+
+    pub async fn users_with_plaid_items(&self, environment: &str) -> Res<Vec<String>> {
+        self.db
+            .query(Stmt::new(
+                "SELECT DISTINCT user_id FROM plaid_items WHERE environment = ? AND removed_at IS NULL",
+                params![environment],
+            ))
+            .await?
+            .iter()
+            .map(|r| Ok(r.str(0)?))
+            .collect()
+    }
+
+    /// Remember that an item's transactions were stored just now, or why they weren't.
+    pub async fn save_plaid_fetch(&self, user_id: &str, id: &str, failed: Option<&str>) -> Res<()> {
+        self.exec(vec![Stmt::new(
+            format!(
+                "UPDATE plaid_items SET fetch_failed = ?1, \
+                 fetched_at = CASE WHEN ?1 IS NULL THEN {NOW} ELSE fetched_at END WHERE id = ?2 AND user_id = ?3"
+            ),
+            params![failed, id, user_id],
+        )])
+        .await?;
+        Ok(())
+    }
+
+    /// Whether the user has linked this account, at a bank that isn't removed. Plaid gives an account
+    /// another id each time it's linked, so this goes by its name and last digits.
+    pub async fn plaid_account_linked(
+        &self,
+        user_id: &str,
+        environment: &str,
+        institution_id: Option<&str>,
+        name: Option<&str>,
+        mask: Option<&str>,
+    ) -> Res<bool> {
+        Ok(self
+            .q1(Stmt::new(
+                "SELECT 1 FROM account_sources s JOIN plaid_items i ON i.id = s.item_id \
+                 WHERE i.user_id = ? AND i.environment = ? AND i.removed_at IS NULL AND i.institution_id IS ? \
+                 AND s.name = ? AND s.mask IS ? LIMIT 1",
+                params![user_id, environment, institution_id, name, mask],
+            ))
+            .await?
+            .is_some())
+    }
+
+    /// Forget an item that Plaid has removed, its balances, and its accounts that still waited to be
+    /// assigned. The others keep their transactions.
+    pub async fn remove_plaid_item(&self, user_id: &str, id: &str) -> Res<()> {
+        self.exec(vec![
+            Stmt::new(
+                "DELETE FROM account_sources WHERE item_id = ? AND user_id = ? AND account_id IS NULL",
+                params![id, user_id],
+            ),
+            Stmt::new(
+                "UPDATE account_sources SET balance_cents = NULL WHERE item_id = ? AND user_id = ?",
+                params![id, user_id],
+            ),
+            Stmt::new(
+                format!(
+                    "UPDATE plaid_items SET removed_at = {NOW}, access_token_sealed = '' WHERE id = ? AND user_id = ?"
+                ),
+                params![id, user_id],
+            ),
+        ])
+        .await?;
+        Ok(())
     }
 }
