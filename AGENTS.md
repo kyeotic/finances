@@ -52,6 +52,11 @@ you change what they describe.
 - **Never read or print a secret.** Not `.env`, not `infra/secrets.env`, not `/etc/finances/secrets` on
   the Docker host, not a container's environment.
   List names with `sed 's/=.*//' FILE`.
+- **Never use real data as test data.** The repo is public. Amounts, dates, merchants, items, order numbers,
+  account digits and email text in tests, fixtures, docs, screenshots and commit messages are made up, also
+  when a test reproduces something that happened with real data: keep what makes the case, and invent the
+  values. The same goes for credentials: a test builds its secrets, keys and tokens at runtime, so that
+  nothing in the source looks like one.
 - **Never put another app's secret id in `.vault-sync.toml`**, and run `vault-sync push` only when
   asked: it replaces the whole Bitwarden secret with the local `.env`.
 - **Migrations are append-only.** Never edit one a database has applied; add
