@@ -46,8 +46,12 @@ Chosen while building it:
 
 ### On a phone
 
-The diagram keeps its direction, and gets narrow. A folder's name is a line above its categories, as
-there is no room between the columns. Long names are cut off; the list has them in full.
+kyeotic found it squished, with categories and subcategories hard to tell apart. He suggested scrolling the
+diagram sideways, then a background or margin that ties each category to its subcategories, which is what it has.
+
+The diagram keeps its direction, and gets narrow. A folder is a card: its name is on top, on the folder's
+color, as there is no room between the columns, and its categories are below it, further in. What has no
+folder has no card. The whole line of a name can be tapped. Long names are cut off; the list has them in full.
 
 ### Periods
 

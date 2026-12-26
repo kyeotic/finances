@@ -436,7 +436,7 @@ struct Sizes {
     total: f64,
     /// The least room for what came in, and for a category.
     rows: [f64; 2],
-    /// A line of its own for a folder's name, above its categories.
+    /// A line of its own for a folder's name, above its categories. With one, the folder is a card.
     heading: f64,
 }
 
@@ -448,11 +448,11 @@ const WIDE: Sizes = Sizes {
     rows: [24.0, 21.0],
     heading: 0.0,
 };
-/// On a phone, a folder's name is above its categories, as there's no room between the columns.
+/// On a phone, a folder is a card with its name above its categories, as there's no room between the columns.
 const NARROW: Sizes = Sizes {
-    columns: [0.0, 31.0, 44.0, 50.0],
+    columns: [0.0, 30.0, 41.0, 49.0],
     bar: 2.2,
-    text: [54.0, 54.0],
+    text: [45.0, 54.0],
     total: 300.0,
     rows: [40.0, 30.0],
     heading: 28.0,
@@ -460,6 +460,8 @@ const NARROW: Sizes = Sizes {
 /// Above the diagram, for the total.
 const TOP: f64 = 28.0;
 const GAP: f64 = 10.0;
+/// Below the last category in a card.
+const CARD_END: f64 = 5.0;
 /// About as tall as a line of capitals.
 const THIN: f64 = 14.0;
 
@@ -520,6 +522,13 @@ struct Bar {
     color: Color,
 }
 
+/// What a folder and its categories are on, on a phone.
+struct Card {
+    y: f64,
+    height: f64,
+    color: Color,
+}
+
 /// A stream from one bar to another.
 struct Stream {
     item: Item,
@@ -529,6 +538,7 @@ struct Stream {
 }
 
 struct Drawing {
+    cards: Vec<Card>,
     streams: Vec<Stream>,
     bars: Vec<Bar>,
     tags: Vec<Tag>,
@@ -594,6 +604,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
 
     let [left, middle, folders, categories] = s.columns;
     let mut d = Drawing {
+        cards: vec![],
         streams: vec![],
         bars: vec![Bar {
             x: middle,
@@ -639,10 +650,21 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
     for (group, parts) in uses {
         let height = tall(&group);
         let rooms: Vec<_> = parts.iter().map(|c| tall(c).max(s.rows[1])).collect();
-        let room = (s.heading + rooms.iter().sum::<f64>())
-            .max(height)
-            .max(s.rows[1]);
-        let top = y + (room - height) / 2.0;
+        let card = s.heading > 0.0 && !parts.is_empty();
+        let (heading, end) = if card {
+            (s.heading, CARD_END)
+        } else {
+            (0.0, 0.0)
+        };
+        let room = rooms.iter().sum::<f64>().max(height).max(s.rows[1]);
+        let top = y + heading + (room - height) / 2.0;
+        if card {
+            d.cards.push(Card {
+                y,
+                height: heading + room + end,
+                color: group.color,
+            });
+        }
         d.bars.push(Bar {
             x: folders,
             y: top,
@@ -658,8 +680,8 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
         at_total += height;
         let narrow = s.heading > 0.0;
         d.tags.push(Tag {
-            y: if narrow && !parts.is_empty() {
-                y + s.heading / 2.0
+            y: if card {
+                y + heading / 2.0
             } else {
                 y + room / 2.0
             },
@@ -673,7 +695,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             },
             thin: !narrow && height < THIN,
         });
-        let (mut at_folder, mut row) = (top, y + s.heading);
+        let (mut at_folder, mut row) = (top, y + heading);
         for (item, room) in parts.into_iter().zip(rooms) {
             let height = tall(&item);
             let top = row + (room - height) / 2.0;
@@ -700,7 +722,7 @@ fn draw(flows: &[Flow], hues: &HashMap<String, u32>, s: &Sizes) -> Drawing {
             at_folder += height;
             row += room;
         }
-        y += room + GAP;
+        y += heading + room + end + GAP;
     }
     d.height = d.height.max(y - GAP);
     d
@@ -809,6 +831,21 @@ fn Diagram(
         let d = known.hues().with(|hues| draw(&flows.read(), hues, sizes));
         view! {
             <div class="flow" style=format!("height: {}px", d.height)>
+                {d
+                    .cards
+                    .into_iter()
+                    .map(|c| {
+                        let place = format!(
+                            "left: {}%; top: {}px; height: {}px; --heading: {}px; {}",
+                            sizes.columns[2],
+                            c.y,
+                            c.height,
+                            sizes.heading,
+                            c.color.style().unwrap_or_default(),
+                        );
+                        view! { <div class=format!("card {}", c.color.class()) style=place></div> }
+                    })
+                    .collect_view()}
                 <svg viewBox=format!("0 0 100 {}", d.height) preserveAspectRatio="none" aria-hidden="true">
                     {d.streams.into_iter().map(stream).collect_view()}
                     {d

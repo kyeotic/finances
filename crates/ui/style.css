@@ -1011,6 +1011,7 @@ td.name > div {
   margin-top: 24px;
 }
 .flow svg {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
@@ -1341,9 +1342,20 @@ td.name > div {
     gap: 0;
     line-height: 17px;
   }
+  /* A folder is a card: its name on its color, then its categories. */
+  .flow .card {
+    --top: var(--stream);
+    position: absolute;
+    right: 0;
+    border-radius: 9px;
+    background: linear-gradient(var(--top) var(--heading), var(--surface) 0);
+    box-shadow: var(--shadow);
+  }
+  .flow .card.tinted { --top: color-mix(in oklab, oklch(var(--stream-tint) var(--hue)) 75%, var(--surface)); }
   .group .text { width: 100%; }
   .group .amount { margin-left: auto; }
-  .leaf .text { padding-left: 10px; }
+  /* As tall as the line, for a thumb. */
+  .group .text, .leaf .text { padding: 5px 10px 5px 0; }
   /* The name and the cross, then the rest. */
   .behind > header > div:first-child { flex-basis: calc(100% - 60px); }
   .behind > header > * { order: 1; }
