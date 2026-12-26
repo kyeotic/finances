@@ -14,6 +14,8 @@ kyeotic asked for the number, and settled what's in it:
 - It's a panel of its own, as in Beacon, and as wide as the page. He turned down a narrower one. A toggle in its
   corner shows the total in checking and the total in envelopes as rows of a table, with the names on the left
   and the amounts on the right. The page listed each account and envelope at first.
+- A tap anywhere on the panel does the same as the toggle, whose arrow is a small target on a phone.
+- In the rows, an amount above zero is green and one below zero is red.
 
 Chosen while building it:
 
@@ -22,7 +24,7 @@ Chosen while building it:
 - The toggle starts closed. When an envelope is overspent, it says that it counts as zero, because the total
   then isn't the one on `/envelopes`.
 - A change to a transaction works the number out again, as it may move money between envelopes.
-- It's in ink and not green, which is for money that comes in. Below zero it's red.
+- The number itself is in ink and not green, which is for money that comes in. Below zero it's red.
 - It's gray when a balance is over 2 days old. The page says from when the oldest one is, and whether the
   bank wants a new login.
 - A checking account without a balance is "Unknown" and left out, and the page says so. It also says how many

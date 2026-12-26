@@ -68,8 +68,8 @@ pub fn Nav() -> impl IntoView {
                 "KyFy"
             </A>
             <nav>
-                <A href="/reports">"Reports"</A>
                 <A href="/envelopes">"Envelopes"</A>
+                <A href="/reports">"Reports"</A>
                 <A href="/categories">"Categories"</A>
                 <A href="/merchants">"Merchants"</A>
                 <A href="/accounts">"Accounts"</A>

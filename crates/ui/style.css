@@ -448,6 +448,7 @@ td.name > .logo {
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow);
+  cursor: pointer;
 }
 .fold {
   position: absolute;

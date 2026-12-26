@@ -24,7 +24,9 @@ pub fn Spending(safe: LocalResource<Result<SafeToSpend, String>>) -> impl IntoVi
     // Out here, so that it stays as it is when the number is loaded again.
     let open = RwSignal::new(false);
     view! {
-        <section class="spending">
+        // All of it is the button's target, as the arrow is small for a finger. The button's own click,
+        // also from the keyboard, ends up here too.
+        <section class="spending" on:click=move |_| open.update(|o| *o = !*o)>
             <h1 class="what">"Safe to spend"</h1>
             {move || match safe.get() {
                 None => view! { <p class="safe unsure">"…"</p> }.into_any(),
@@ -46,7 +48,6 @@ pub fn Spending(safe: LocalResource<Result<SafeToSpend, String>>) -> impl IntoVi
                             title="What it's made of"
                             aria-label="What it's made of"
                             aria-expanded=move || open.get().to_string()
-                            on:click=move |_| open.update(|o| *o = !*o)
                         />
                         {as_of.map(|at| view! { <p class="as-of">"Balance from " {at}</p> })}
                         <dl class="parts" hidden=move || !open.get()>
@@ -119,7 +120,14 @@ fn parts(safe: &SafeToSpend) -> impl IntoView + use<> {
         .iter()
         .filter_map(|a| a.cents)
         .reduce(|a, b| a + b);
-    let set_aside: i64 = safe.envelopes.iter().map(|e| e.cents.max(0)).sum();
+    let set_aside = -safe.envelopes.iter().map(|e| e.cents.max(0)).sum::<i64>();
+    let sum = |cents: Option<i64>| {
+        view! {
+            <dd class:in=cents.is_some_and(|c| c > 0) class:out=cents.is_some_and(|c| c < 0)>
+                {cents.map_or("Unknown".into(), money)}
+            </dd>
+        }
+    };
     // Without this, the sum looks wrong next to the one on `/envelopes`.
     let overspent = match safe.envelopes.iter().filter(|e| e.cents < 0).count() {
         0 => None,
@@ -129,11 +137,11 @@ fn parts(safe: &SafeToSpend) -> impl IntoView + use<> {
     view! {
         <div>
             <dt>"In checking"</dt>
-            <dd>{there.map_or("Unknown".into(), money)}</dd>
+            {sum(there)}
         </div>
         <div>
             <dt>"In envelopes" {overspent.map(|text| view! { <small>{text}</small> })}</dt>
-            <dd>{money(-set_aside)}</dd>
+            {sum(Some(set_aside))}
         </div>
     }
 }
