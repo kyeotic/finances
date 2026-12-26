@@ -485,13 +485,15 @@ impl Database {
             let (replacing, new): (Vec<&NewReport>, Vec<&NewReport>) = new
                 .into_iter()
                 .partition(|r| r.replaces.as_ref().is_some_and(|p| known.contains_key(p)));
+            let mut replaced = HashSet::new();
             for r in replacing {
-                let transaction = &known[r.replaces.as_ref().expect("partitioned on it")];
+                let pending = r.replaces.as_ref().expect("partitioned on it");
+                replaced.insert(pending);
+                let transaction = &known[pending];
                 stmts.push(save_report(user_id, source, account_source, transaction, r));
                 done.updated += 1;
             }
 
-            let (ids, old) = self.matchable(user_id, account, account_source).await?;
             let entries: Vec<Entry> = new
                 .iter()
                 .map(|r| {
@@ -502,7 +504,24 @@ impl Database {
                     })
                 })
                 .collect::<Res<_>>()?;
-            for (r, found) in new.iter().zip(matching::pair(&entries, &old)) {
+            // Plaid can't always say which pending one it was.
+            let (was, withdrawn) = self
+                .withdrawn(user_id, account_source, &delivery.removed, &replaced)
+                .await?;
+            let settled = matching::settled(&entries, &withdrawn);
+            let (mut unsettled, mut entries_left) = (vec![], vec![]);
+            for ((r, entry), found) in new.into_iter().zip(entries).zip(settled) {
+                if let Some(o) = found {
+                    stmts.push(save_report(user_id, source, account_source, &was[o], r));
+                    done.updated += 1;
+                } else {
+                    unsettled.push(r);
+                    entries_left.push(entry);
+                }
+            }
+
+            let (ids, old) = self.matchable(user_id, account, account_source).await?;
+            for (r, found) in unsettled.iter().zip(matching::pair(&entries_left, &old)) {
                 let transaction = match found {
                     Some(o) => {
                         done.matched += 1;
@@ -655,6 +674,39 @@ impl Database {
             .iter()
             .map(|r| Ok((r.str(0)?, r.str(1)?)))
             .collect()
+    }
+
+    /// The transactions of this source account's pending reports that are among `removed` and that nothing
+    /// is known to replace.
+    async fn withdrawn(
+        &self,
+        user_id: &str,
+        account_source: &str,
+        removed: &[String],
+        replaced: &HashSet<&String>,
+    ) -> Res<(Vec<String>, Vec<Entry>)> {
+        let (mut ids, mut entries) = (vec![], vec![]);
+        for r in self
+            .db
+            .query(Stmt::new(
+                "SELECT external_id, transaction_id, date, amount_cents, raw_description, \
+                   json_extract(payload, '$.name') FROM transaction_reports \
+                 WHERE user_id = ? AND account_source_id = ? AND pending = 1 AND removed_at IS NULL ORDER BY id",
+                params![user_id, account_source],
+            ))
+            .await?
+        {
+            let external_id = r.str(0)?;
+            if removed.contains(&external_id) && !replaced.contains(&external_id) {
+                ids.push(r.str(1)?);
+                entries.push(Entry {
+                    day: need_day(&r.str(2)?)?,
+                    amount_cents: r.i64(3)?,
+                    texts: texts(&r.str(4)?, r.opt_str(5)?.as_deref()),
+                });
+            }
+        }
+        Ok((ids, entries))
     }
 
     /// The account's transactions that this source account hasn't reported.
@@ -2234,51 +2286,54 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_posted_transaction_keeps_the_edits_of_its_pending_one() {
-        let (db, user) = setup().await;
-        let pending = NewReport {
-            pending: true,
-            ..report("p", "2026-03-02", -2000, "DINER")
-        };
-        let withdrawn = report("w", "2026-03-02", -100, "HOLD");
-        db.take_in(&user, delivery(PLAID, vec![pending, withdrawn]))
-            .await
-            .unwrap();
-        let id = all(&db, &user)
-            .await
-            .iter()
-            .find(|t| t.pending)
-            .unwrap()
-            .id
-            .clone();
-        let edits = Edits {
-            note: Some("with Sam".into()),
-            exempt: true,
-            ..Default::default()
-        };
-        db.edit_transaction(&user, &id, &edits).await.unwrap();
+        // Plaid can't always say which pending one it was.
+        for replaces in [Some("p".to_string()), None] {
+            let (db, user) = setup().await;
+            let pending = NewReport {
+                pending: true,
+                ..report("p", "2026-03-02", -2000, "DINER")
+            };
+            let withdrawn = report("w", "2026-03-02", -100, "HOLD");
+            db.take_in(&user, delivery(PLAID, vec![pending, withdrawn]))
+                .await
+                .unwrap();
+            let id = all(&db, &user)
+                .await
+                .iter()
+                .find(|t| t.pending)
+                .unwrap()
+                .id
+                .clone();
+            let edits = Edits {
+                note: Some("with Sam".into()),
+                exempt: true,
+                ..Default::default()
+            };
+            db.edit_transaction(&user, &id, &edits).await.unwrap();
 
-        // It posts with the tip.
-        let posted = NewReport {
-            replaces: Some("p".into()),
-            ..report("q", "2026-03-03", -2400, "DINER")
-        };
-        let done = db
-            .take_in(
-                &user,
-                Delivery {
-                    removed: vec!["p".into(), "w".into()],
-                    ..delivery(PLAID, vec![posted])
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!((done.added, done.updated), (0, 1));
-        let list = all(&db, &user).await;
-        assert_eq!(list.len(), 1, "the withdrawn one is gone");
-        assert_eq!((list[0].amount_cents, list[0].pending), (-2400, false));
-        assert_eq!(list[0].date, "2026-03-02", "when it was still pending");
-        assert_eq!(list[0].note.as_deref(), Some("with Sam"));
-        assert!(list[0].edits.exempt);
+            // It posts with the tip.
+            let posted = NewReport {
+                replaces,
+                ..report("q", "2026-03-03", -2400, "DINER")
+            };
+            let done = db
+                .take_in(
+                    &user,
+                    Delivery {
+                        removed: vec!["p".into(), "w".into()],
+                        ..delivery(PLAID, vec![posted])
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!((done.added, done.updated), (0, 1));
+            let list = all(&db, &user).await;
+            assert_eq!(list.len(), 1, "the withdrawn one is gone");
+            assert_eq!((list[0].amount_cents, list[0].pending), (-2400, false));
+            assert_eq!(list[0].date, "2026-03-02", "when it was still pending");
+            assert_eq!(list[0].note.as_deref(), Some("with Sam"));
+            assert!(list[0].edits.exempt);
+        }
     }
 
     /// Two purchases of one amount, so only the text can tell which is which.

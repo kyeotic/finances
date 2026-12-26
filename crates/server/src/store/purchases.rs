@@ -329,15 +329,15 @@ mod tests {
     #[tokio::test]
     async fn a_note_moves_when_its_transaction_changes() {
         let (db, user) = setup().await;
-        let row = |id, date, cents| report(id, date, cents, SHOP);
-        let mut held = row("held", "2026-03-02", -1_000);
+        // Its text changes too, so nothing says that they are one.
+        let mut held = report("held", "2026-03-02", -1_000, "Amazon hold");
         held.pending = true;
         db.take_in(&user, delivery(PLAID, vec![held]))
             .await
             .unwrap();
         email(&db, &user, "1", bought("A", "02", 1_000, "Office")).await;
         assert_eq!(notes(&db, &user).await, expect(&[("02", "Office")]));
-        let mut posted = delivery(PLAID, vec![row("posted", "2026-03-04", -1_000)]);
+        let mut posted = delivery(PLAID, vec![report("posted", "2026-03-04", -1_000, SHOP)]);
         posted.removed = vec!["held".into()];
         db.take_in(&user, posted).await.unwrap();
         assert_eq!(notes(&db, &user).await, expect(&[("04", "Office")]));

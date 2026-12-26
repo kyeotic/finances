@@ -30,7 +30,6 @@ pub fn pair(new: &[Entry], old: &[Entry]) -> Vec<Option<usize>> {
     for (o, e) in old.iter().enumerate() {
         by_amount.entry(e.amount_cents).or_default().push(o);
     }
-    // (days apart, new, old, whether the text is the same)
     let mut near = vec![];
     for (n, e) in new.iter().enumerate() {
         for &o in by_amount.get(&e.amount_cents).into_iter().flatten() {
@@ -41,12 +40,40 @@ pub fn pair(new: &[Entry], old: &[Entry]) -> Vec<Option<usize>> {
             }
         }
     }
-    near.sort_unstable();
+    assign(near, new.len())
+}
 
-    let mut found = vec![None; new.len()];
+/// For each of `new`, which of `withdrawn` it is: pending transactions that the same source took back at
+/// the same time. For when the source doesn't say that one replaces the other.
+///
+/// The text must be the same and the dates close. The amount may have grown by up to half, as a tip does,
+/// if the two are each other's only candidate. Equal amounts go first, nearest date first.
+pub fn settled(new: &[Entry], withdrawn: &[Entry]) -> Vec<Option<usize>> {
+    let mut near = vec![];
+    for (n, e) in new.iter().enumerate() {
+        for (o, w) in withdrawn.iter().enumerate() {
+            let apart = (w.day - e.day).abs();
+            let (now, was) = (e.amount_cents.abs(), w.amount_cents.abs());
+            if apart <= WINDOW_DAYS
+                && e.amount_cents.signum() == w.amount_cents.signum()
+                && (was..=was + was / 2).contains(&now)
+                && e.texts.iter().any(|t| w.texts.contains(t))
+            {
+                near.push((apart, n, o, now == was));
+            }
+        }
+    }
+    assign(near, new.len())
+}
+
+/// Pick from candidates: (days apart, new, old, whether it's a clear match). The clear ones go first,
+/// nearest date first. The others only count without a rival.
+fn assign(mut near: Vec<(i64, usize, usize, bool)>, new: usize) -> Vec<Option<usize>> {
+    near.sort_unstable();
+    let mut found = vec![None; new];
     let mut used = HashSet::new();
-    for &(_, n, o, same_text) in &near {
-        if same_text && found[n].is_none() && !used.contains(&o) {
+    for &(_, n, o, clear) in &near {
+        if clear && found[n].is_none() && !used.contains(&o) {
             found[n] = Some(o);
             used.insert(o);
         }
@@ -107,5 +134,27 @@ mod tests {
         assert_eq!(pair(&[e(10, 999, "SHOP")], &old), [None], "a refund");
         assert_eq!(pair(&[e(15, -999, "SHOP")], &old), [Some(0)]);
         assert_eq!(pair(&[e(16, -999, "SHOP")], &old), [None]);
+    }
+
+    #[test]
+    fn a_settled_charge_may_have_a_tip() {
+        let was = [e(10, -2000, "DINER")];
+        for (cents, found) in [
+            (-1999, None),
+            (-2000, Some(0)),
+            (-3000, Some(0)),
+            (-3001, None),
+            (2400, None),
+        ] {
+            assert_eq!(settled(&[e(12, cents, "Diner")], &was), [found], "{cents}");
+        }
+        assert_eq!(settled(&[e(16, -2400, "DINER")], &was), [None], "too late");
+        assert_eq!(settled(&[e(10, -2000, "HOTEL")], &was), [None]);
+
+        // The equal amount is clear, which leaves the tip a single candidate.
+        let was = [e(10, -2000, "DINER"), e(11, -2100, "DINER")];
+        let now = [e(12, -2400, "DINER"), e(12, -2100, "DINER")];
+        assert_eq!(settled(&now, &was), [Some(0), Some(1)]);
+        assert_eq!(settled(&now[..1], &was), [None], "it could be either");
     }
 }
