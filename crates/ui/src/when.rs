@@ -121,6 +121,23 @@ fn hour_and_minute(at: &Date) -> String {
     format!("{hour}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
 }
 
+/// A UTC time as `today, 7:41 PM` where the browser is, and without the time if it's longer ago than
+/// yesterday.
+pub fn lately(time: &str) -> String {
+    let at = Date::new(&time.into());
+    let (year, month, day) = ymd(&at);
+    let date = format!("{year}-{:02}-{day:02}", month + 1);
+    match relative(&date) {
+        Some(day) => format!("{}, {}", day.to_lowercase(), hour_and_minute(&at)),
+        None => short(&date),
+    }
+}
+
+/// How long ago a UTC time was.
+pub fn hours_since(time: &str) -> f64 {
+    (Date::now() - Date::new(&time.into()).get_time()) / 3_600_000.0
+}
+
 /// A UTC time as `Mar 2, 2026, 7:41 PM` where the browser is.
 pub fn moment(time: &str) -> String {
     let at = Date::new(&time.into());

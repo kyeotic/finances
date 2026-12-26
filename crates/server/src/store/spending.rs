@@ -1,0 +1,313 @@
+//! What's in the accounts, and how much of it is safe to spend (docs/safe-to-spend.md).
+
+use super::{Database, Res, StoreError};
+use finances_api::ledger::AccountKind;
+use finances_api::spending::{AccountBalance, EnvelopeBalance, SafeToSpend};
+use finances_sql::{Sql, Stmt, params};
+
+/// What the bank says about an account.
+pub struct Balance {
+    /// `account_sources.external_key`.
+    pub account_key: String,
+    pub kind: AccountKind,
+    pub cents: Option<i64>,
+}
+
+/// What an account `a` is. The user's word wins, except that a card is always one.
+pub(super) const KIND: &str = "\
+    CASE WHEN EXISTS (SELECT 1 FROM account_sources k WHERE k.account_id = a.id AND k.kind = 'card') THEN 'card' \
+    ELSE COALESCE(a.user_kind, (SELECT k.kind FROM account_sources k WHERE k.account_id = a.id AND k.kind IS NOT NULL \
+      ORDER BY k.id DESC LIMIT 1), 'checking') END";
+
+pub(super) fn kind(name: &str) -> AccountKind {
+    match name {
+        "card" => AccountKind::Card,
+        "savings" => AccountKind::Savings,
+        _ => AccountKind::Checking,
+    }
+}
+
+fn kind_name(kind: AccountKind) -> &'static str {
+    match kind {
+        AccountKind::Checking => "checking",
+        AccountKind::Savings => "savings",
+        AccountKind::Card => "card",
+    }
+}
+
+impl Database {
+    pub async fn set_account_kind(
+        &self,
+        user_id: &str,
+        account_id: &str,
+        to: AccountKind,
+    ) -> Res<()> {
+        if to == AccountKind::Card {
+            return Err(StoreError::Invalid(
+                "an account is either checking or savings".into(),
+            ));
+        }
+        let changed = self
+            .exec(vec![Stmt::new(
+                "UPDATE accounts SET user_kind = ? WHERE id = ? AND user_id = ?",
+                params![kind_name(to), account_id, user_id],
+            )])
+            .await?;
+        if changed == [0] {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn save_needs_login(
+        &self,
+        user_id: &str,
+        item_id: &str,
+        needs_login: bool,
+    ) -> Res<()> {
+        self.exec(vec![Stmt::new(
+            "UPDATE plaid_items SET needs_login = ? WHERE id = ? AND user_id = ?",
+            params![needs_login, item_id, user_id],
+        )])
+        .await?;
+        Ok(())
+    }
+
+    /// Save the balances of all of a Plaid item's accounts, and when the bank gave them.
+    pub async fn save_balances(
+        &self,
+        user_id: &str,
+        item_id: &str,
+        updated: Option<&str>,
+        balances: &[Balance],
+    ) -> Res<()> {
+        let mut stmts = vec![
+            Stmt::new(
+                "UPDATE plaid_items SET last_successful_update = ? WHERE id = ? AND user_id = ?",
+                params![updated, item_id, user_id],
+            ),
+            // One that the bank no longer lists would look as new as the others.
+            Stmt::new(
+                "UPDATE account_sources SET balance_cents = NULL WHERE item_id = ? AND user_id = ?",
+                params![item_id, user_id],
+            ),
+        ];
+        stmts.extend(balances.iter().map(|b| {
+            Stmt::new(
+                "UPDATE account_sources SET kind = ?, item_id = ?, balance_cents = ? \
+                 WHERE user_id = ? AND source = 'plaid' AND external_key = ?",
+                params![kind_name(b.kind), item_id, b.cents, user_id, &b.account_key],
+            )
+        }));
+        self.exec(stmts).await?;
+        Ok(())
+    }
+
+    pub async fn safe_to_spend(&self, user_id: &str, sandbox: bool, day: &str) -> Res<SafeToSpend> {
+        let (mut envelopes, mut envelopes_unset) = (vec![], 0);
+        for e in self.envelopes(user_id, day).await?.envelopes {
+            match e.balance_cents {
+                _ if e.archived => {}
+                Some(cents) => envelopes.push(EnvelopeBalance {
+                    id: e.id,
+                    name: e.name,
+                    cents,
+                }),
+                None => envelopes_unset += 1,
+            }
+        }
+        let checking: Vec<AccountBalance> = self
+            .db
+            .query(Stmt::new(
+                format!(
+                    "SELECT a.id, a.name, a.institution, a.mask, s.balance_cents, \
+                       COALESCE(i.last_successful_update, i.created_at), COALESCE(i.needs_login, 0) \
+                     FROM accounts a \
+                     LEFT JOIN account_sources s ON s.id = (SELECT b.id FROM account_sources b \
+                       WHERE b.account_id = a.id AND b.balance_cents IS NOT NULL ORDER BY b.id DESC LIMIT 1) \
+                     LEFT JOIN plaid_items i ON i.id = s.item_id \
+                     WHERE a.user_id = ? AND a.sandbox <= ? AND {KIND} = 'checking' ORDER BY a.institution, a.name, a.id"
+                ),
+                params![user_id, sandbox],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok(AccountBalance {
+                    id: r.str(0)?,
+                    name: r.str(1)?,
+                    institution: r.opt_str(2)?,
+                    mask: r.opt_str(3)?,
+                    cents: r.opt_i64(4)?,
+                    as_of: r.opt_str(5)?,
+                    needs_login: r.bool(6)?,
+                })
+            })
+            .collect::<Res<_>>()?;
+        let there = checking.iter().filter_map(|a| a.cents).reduce(|a, b| a + b);
+        // What an overspent envelope lacks has left the account already: below zero, it would come back.
+        let set_aside: i64 = envelopes.iter().map(|e| e.cents.max(0)).sum();
+        Ok(SafeToSpend {
+            cents: there.map(|there| there - set_aside),
+            checking,
+            envelopes,
+            envelopes_unset,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::NewItem;
+    use super::super::ledger::{BEACON, Delivery, PLAID, SourceAccount};
+    use super::*;
+    use finances_api::envelopes::EnvelopeSettings;
+    use finances_api::ledger::AssignAccount;
+    use finances_crypto::Sealed;
+
+    const DAY: &str = "2026-03-10";
+
+    /// Add an account that a source tells about.
+    async fn add(db: &Database, user: &str, source: &'static str, account: &str) {
+        let delivery = Delivery {
+            source,
+            sandbox: false,
+            accounts: vec![SourceAccount {
+                external_key: account.into(),
+                name: account.into(),
+                institution: None,
+                kind: None,
+                mask: None,
+            }],
+            reports: vec![],
+            removed: vec![],
+            cursor: None,
+        };
+        db.take_in(user, delivery).await.unwrap();
+        let waiting = db.unassigned_accounts(user, false).await.unwrap();
+        let assign = AssignAccount {
+            id: waiting[0].id.clone(),
+            account_id: None,
+        };
+        db.assign_accounts(user, &[assign]).await.unwrap();
+    }
+
+    /// A user with a linked bank that has a checking account, a card and a savings account.
+    async fn setup() -> (Database, String, String) {
+        let db = Database::in_memory().await;
+        let user = db.local_user().await.unwrap();
+        db.save_plaid_item(NewItem {
+            user_id: &user,
+            environment: "production",
+            item_id: "item-1",
+            institution_id: None,
+            institution_name: Some("Bank"),
+            access_token: Sealed {
+                ct: String::new(),
+                key_id: String::new(),
+            },
+        })
+        .await
+        .unwrap();
+        let item = db.plaid_items(&user, "production").await.unwrap()[0]
+            .id
+            .clone();
+        for account in ["Checking", "Card", "Savings"] {
+            add(&db, &user, PLAID, account).await;
+        }
+        (db, user, item)
+    }
+
+    async fn bank_says(db: &Database, user: &str, item: &str, checking: i64) {
+        let balances = [
+            ("Checking", AccountKind::Checking, Some(checking)),
+            ("Card", AccountKind::Card, None),
+            ("Savings", AccountKind::Savings, Some(900_000)),
+        ]
+        .map(|(key, kind, cents)| Balance {
+            account_key: key.into(),
+            kind,
+            cents,
+        });
+        db.save_balances(user, item, Some("2026-03-10T15:00:00Z"), &balances)
+            .await
+            .unwrap();
+    }
+
+    async fn safe(db: &Database, user: &str) -> Option<i64> {
+        db.safe_to_spend(user, false, DAY).await.unwrap().cents
+    }
+
+    #[tokio::test]
+    async fn envelopes_are_set_aside_unless_overspent_or_archived() {
+        let (db, user, item) = setup().await;
+        bank_says(&db, &user, &item, 100_000).await;
+        for (name, balance_cents, archived) in [
+            ("Rent", 70_000, false),
+            ("Eating out", -2_000, false),
+            ("Old goal", 5_000, true),
+        ] {
+            let made = db.create_envelope(&user, name, "2026-03-01").await.unwrap();
+            let settings = EnvelopeSettings {
+                name: name.into(),
+                group: None,
+                archived,
+                categories: vec![],
+                merchants: vec![],
+                target: None,
+                funding: None,
+                balance_cents: Some(balance_cents),
+                day: "2026-03-01".into(),
+            };
+            db.set_envelope(&user, &made.id, &settings).await.unwrap();
+        }
+        assert_eq!(safe(&db, &user).await, Some(30_000));
+        bank_says(&db, &user, &item, 60_000).await;
+        assert_eq!(safe(&db, &user).await, Some(-10_000));
+    }
+
+    #[tokio::test]
+    async fn only_the_users_checking_counts() {
+        let (db, user, item) = setup().await;
+        assert_eq!(safe(&db, &user).await, None, "no balance yet");
+        bank_says(&db, &user, &item, 100_000).await;
+        // It isn't linked, so it has no balance.
+        add(&db, &user, BEACON, "Brokerage").await;
+        assert_eq!(safe(&db, &user).await, Some(100_000));
+
+        let kinds = async || -> Vec<_> {
+            let all = db.accounts(&user, false).await.unwrap();
+            all.into_iter().map(|a| (a.name, a.kind)).collect()
+        };
+        use AccountKind::{Card, Checking, Savings};
+        let expect = |brokerage, savings| {
+            [
+                ("Brokerage", brokerage),
+                ("Card", Card),
+                ("Checking", Checking),
+                ("Savings", savings),
+            ]
+            .map(|(name, kind)| (name.to_string(), kind))
+        };
+        assert_eq!(kinds().await, expect(Checking, Savings));
+
+        let all = db.accounts(&user, false).await.unwrap();
+        let set = async |user: &str, i: usize, to| db.set_account_kind(user, &all[i].id, to).await;
+        set(&user, 0, Savings).await.unwrap();
+        set(&user, 3, Checking).await.unwrap();
+        bank_says(&db, &user, &item, 100_000).await;
+        assert_eq!(
+            kinds().await,
+            expect(Savings, Checking),
+            "the bank's word loses"
+        );
+        assert_eq!(safe(&db, &user).await, Some(1_000_000));
+
+        assert!(set(&user, 0, Card).await.is_err());
+        db.upsert_oidc_user("a", None, None).await.unwrap();
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(set(&other, 0, Checking).await.is_err(), "not theirs");
+        let theirs = db.safe_to_spend(&other, false, DAY).await.unwrap();
+        assert!(theirs.checking.is_empty() && theirs.cents.is_none());
+    }
+}

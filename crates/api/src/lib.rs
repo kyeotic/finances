@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub mod envelopes;
 pub mod ledger;
 pub mod plaid;
+pub mod spending;
 pub mod webhooks;
 
 /// The body of every error response.

@@ -60,8 +60,8 @@ Chosen while building it:
 
 - An overspent envelope is below zero and red, as he confirmed. Other balances are in ink, not green:
   green is for money that comes in.
-- He settled that KyFy's rule wins over Beacon's bucket, and that Free-to-Spend waits until there are bank
-  balances. So the page can't say yet when envelopes promise more than there is.
+- He settled that KyFy's rule wins over Beacon's bucket. What is in no envelope is
+  [safe to spend](safe-to-spend.md), on a page of its own.
 - Beacon's envelopes say "Not set" until he gives them a balance or imports it.
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
 - An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.

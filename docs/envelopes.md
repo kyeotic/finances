@@ -30,8 +30,8 @@ Merchants and categories have no say in transfers because purchases on a card co
 made, so paying the card's bill would count them twice.
 
 An envelope can have several categories and merchants. Each of those has one envelope at most, and a change
-holds from the day it's made. Beacon's Free-to-Spend is
-the money that is in no envelope. It's a row in `envelopes`, so that a transaction can be put there, but it
+holds from the day it's made. Beacon's Free-to-Spend is the money that is in no envelope, which KyFy calls
+[safe to spend](safe-to-spend.md). It's a row in `envelopes`, so that a transaction can be put there, but it
 has no balance and isn't on `/envelopes`.
 
 ## Groups

@@ -12,11 +12,13 @@ use axum::response::{IntoResponse, Json};
 use axum::routing::{get, post, put};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use finances_api::envelopes::FundNow;
 use finances_api::ledger::{
-    Account, AssignAccount, Duplicate, Edits, Imported, ImportedLogos, Label, LabelKind, LabelName,
-    LabelRef, Logo, LookUpLogo, MAX_LOGO, MerchantCategories, MerchantDefault, MoneyFlow, Pair,
-    Report, Transaction, Transactions, UnassignedAccount,
+    Account, AccountSettings, AssignAccount, Duplicate, Edits, Imported, ImportedLogos, Label,
+    LabelKind, LabelName, LabelRef, Logo, LookUpLogo, MAX_LOGO, MerchantCategories,
+    MerchantDefault, MoneyFlow, Pair, Report, Transaction, Transactions, UnassignedAccount,
 };
+use finances_api::spending::SafeToSpend;
 
 /// Beacon's exports have about 110 bytes per transaction.
 const MAX_IMPORT: usize = 20 << 20;
@@ -29,8 +31,10 @@ type Answer<T> = Result<Json<T>, Failed>;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/accounts", get(accounts))
+        .route("/accounts/{id}", put(set_account))
         .route("/accounts/unassigned", get(unassigned))
         .route("/accounts/assign", post(assign))
+        .route("/safe-to-spend", get(safe_to_spend))
         .route(
             "/import/beacon",
             post(import_beacon).layer(DefaultBodyLimit::max(MAX_IMPORT)),
@@ -74,6 +78,27 @@ fn sandbox(s: &AppState) -> bool {
 
 async fn accounts(State(s): State<AppState>, Sess(me): Sess) -> Answer<Vec<Account>> {
     Ok(Json(s.db.accounts(&me.uid, sandbox(&s)).await?))
+}
+
+async fn set_account(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Path(id): Path<String>,
+    Json(settings): Json<AccountSettings>,
+) -> Answer<()> {
+    Ok(Json(
+        s.db.set_account_kind(&me.uid, &id, settings.kind).await?,
+    ))
+}
+
+async fn safe_to_spend(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Query(q): Query<FundNow>,
+) -> Answer<SafeToSpend> {
+    Ok(Json(
+        s.db.safe_to_spend(&me.uid, sandbox(&s), &q.day).await?,
+    ))
 }
 
 async fn unassigned(State(s): State<AppState>, Sess(me): Sess) -> Answer<Vec<UnassignedAccount>> {

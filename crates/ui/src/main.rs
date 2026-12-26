@@ -6,6 +6,7 @@ mod labels;
 mod ledger;
 mod logo;
 mod reports;
+mod spending;
 mod transactions;
 mod webhooks;
 mod when;
@@ -26,7 +27,7 @@ fn App() -> impl IntoView {
     view! {
         <Router>
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
-                <Route path=path!("/") view=Home />
+                <Route path=path!("/") view=spending::SpendingPage />
                 <Route path=path!("/accounts") view=accounts::Accounts />
                 <Route path=path!("/transactions") view=transactions::TransactionsPage />
                 <Route path=path!("/reports") view=reports::ReportsPage />
@@ -38,44 +39,29 @@ fn App() -> impl IntoView {
     }
 }
 
-#[component]
-fn Home() -> impl IntoView {
-    view! {
-        <main class="home">
-            <h1 class="brand">"KyFy"</h1>
-            <Links />
-        </main>
-    }
-}
-
+/// The router marks the current page's link with `aria-current`.
 #[component]
 pub fn Nav() -> impl IntoView {
     // On a phone the links scroll sideways, and the current one may be out of sight.
     Effect::new(|| {
-        if let Ok(Some(current)) = document().query_selector(".top [aria-current=page]") {
+        if let Ok(Some(current)) = document().query_selector(".top nav [aria-current=page]") {
             current.scroll_into_view_with_bool(false);
         }
     });
     view! {
         <header class="top">
-            <a class="brand" href="/">"KyFy"</a>
-            <Links />
+            <A href="/" exact=true attr:class="brand">
+                "KyFy"
+            </A>
+            <nav>
+                <A href="/transactions">"Transactions"</A>
+                <A href="/reports">"Reports"</A>
+                <A href="/envelopes">"Envelopes"</A>
+                <A href="/categories">"Categories"</A>
+                <A href="/merchants">"Merchants"</A>
+                <A href="/accounts">"Accounts"</A>
+            </nav>
         </header>
-    }
-}
-
-/// The router marks the current page's link with `aria-current`.
-#[component]
-fn Links() -> impl IntoView {
-    view! {
-        <nav>
-            <A href="/transactions">"Transactions"</A>
-            <A href="/reports">"Reports"</A>
-            <A href="/envelopes">"Envelopes"</A>
-            <A href="/categories">"Categories"</A>
-            <A href="/merchants">"Merchants"</A>
-            <A href="/accounts">"Accounts"</A>
-        </nav>
     }
 }
 

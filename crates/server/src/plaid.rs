@@ -10,10 +10,10 @@
 
 use crate::auth;
 use crate::store::ledger::{Delivery, Named, NamedCategory, NewReport, PLAID, SourceAccount};
-use crate::store::{Database, NewItem, OpenLink, SyncItem};
+use crate::store::{Balance, Database, NewItem, OpenLink, SyncItem};
 use anyhow::{Context, Result, anyhow};
 use clap::Args;
-use finances_api::ledger::Imported;
+use finances_api::ledger::{AccountKind, Imported};
 use finances_crypto::{Key, Keyring};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::Deserialize;
@@ -160,6 +160,69 @@ struct PlaidAccount {
     subtype: Option<String>,
 }
 
+/// An answer to `/item/get`.
+#[derive(Deserialize)]
+struct ItemAnswer {
+    item: ItemState,
+    status: Option<ItemStatus>,
+}
+
+#[derive(Deserialize)]
+struct ItemState {
+    error: Option<PlaidError>,
+}
+
+#[derive(Deserialize)]
+struct ItemStatus {
+    transactions: Option<UpdateStatus>,
+}
+
+#[derive(Deserialize)]
+struct UpdateStatus {
+    last_successful_update: Option<String>,
+}
+
+/// An answer to `/accounts/get`.
+#[derive(Deserialize)]
+struct BalancesAnswer {
+    accounts: Vec<PlaidBalance>,
+}
+
+#[derive(Deserialize)]
+struct PlaidBalance {
+    account_id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    subtype: Option<String>,
+    balances: Amounts,
+}
+
+#[derive(Deserialize)]
+struct Amounts {
+    available: Option<f64>,
+    current: Option<f64>,
+}
+
+fn balance(a: PlaidBalance) -> Balance {
+    let kind = match (a.kind.as_str(), a.subtype.as_deref()) {
+        ("depository", Some("savings" | "money market" | "cd" | "hsa")) => AccountKind::Savings,
+        ("depository", _) => AccountKind::Checking,
+        ("credit", _) => AccountKind::Card,
+        // An investment or a loan isn't there to spend either.
+        _ => AccountKind::Savings,
+    };
+    // `available` has pending transactions taken off, as the envelopes do. On a card it's the credit
+    // that is left, which isn't money.
+    let dollars = a.balances.available.or(a.balances.current);
+    Balance {
+        account_key: a.account_id,
+        kind,
+        cents: dollars
+            .filter(|_| a.kind == "depository")
+            .map(|d| (d * 100.0).round() as i64),
+    }
+}
+
 #[derive(Deserialize)]
 struct Removed {
     transaction_id: String,
@@ -237,6 +300,8 @@ fn report(payload: &Value) -> Result<NewReport> {
     })
 }
 
+const LOGIN_REQUIRED: &str = "ITEM_LOGIN_REQUIRED";
+
 #[derive(Deserialize)]
 struct PlaidError {
     error_code: String,
@@ -303,7 +368,7 @@ impl Plaid {
         }
         Err(match resp.json::<PlaidError>().await {
             // Plaid's own text is for developers.
-            Ok(e) if e.error_code == "ITEM_LOGIN_REQUIRED" => {
+            Ok(e) if e.error_code == LOGIN_REQUIRED => {
                 anyhow!("the bank wants you to log in again")
             }
             Ok(e) => anyhow!(
@@ -423,20 +488,27 @@ impl Plaid {
         let _one_at_a_time = self.syncing.lock().await;
         let mut all = Imported::default();
         for item in db.plaid_items_to_sync(user_id, self.environment).await? {
-            match self.sync_item(db, user_id, &item).await {
+            let synced = self.sync_item(db, user_id, &item).await;
+            let balances = self
+                .sync_balances(db, user_id, &item, synced.is_ok())
+                .await
+                .context("can't get its balances");
+            let failed = match synced {
                 Ok(one) => {
                     all.added += one.added;
                     all.matched += one.matched;
                     all.updated += one.updated;
                     all.needs_accounts |= one.needs_accounts;
                     all.preparing |= one.preparing;
+                    balances.err()
                 }
-                Err(e) => {
-                    let bank = item.institution.as_deref().unwrap_or("A bank");
-                    let failed = format!("{bank}: {e:#}");
-                    tracing::warn!(item_id = %item.item_id, error = %failed, "plaid sync");
-                    all.failed.push(failed);
-                }
+                Err(e) => Some(e),
+            };
+            if let Some(e) = failed {
+                let bank = item.institution.as_deref().unwrap_or("A bank");
+                let failed = format!("{bank}: {e:#}");
+                tracing::warn!(item_id = %item.item_id, error = %failed, "plaid sync");
+                all.failed.push(failed);
             }
         }
         Ok(all)
@@ -448,6 +520,37 @@ impl Plaid {
             .open(&item.access_token, token_aad(&item.item_id).as_bytes())
             .context("can't open its access token")?;
         String::from_utf8(token).context("its access token")
+    }
+
+    /// Save whether the bank wants a new login, and with `fetch` what's in its accounts. Both calls
+    /// are free, and give what Plaid last got from the bank: `/accounts/balance/get` asks the bank
+    /// itself, and costs money each time.
+    async fn sync_balances(
+        &self,
+        db: &Database,
+        user_id: &str,
+        item: &SyncItem,
+        fetch: bool,
+    ) -> Result<()> {
+        let request = json!({ "access_token": self.access_token(item)? });
+        let got: ItemAnswer = self.call("/item/get", request.clone()).await?;
+        let needs_login = got
+            .item
+            .error
+            .is_some_and(|e| e.error_code == LOGIN_REQUIRED);
+        db.save_needs_login(user_id, &item.id, needs_login).await?;
+        if needs_login || !fetch {
+            return Ok(());
+        }
+        let updated = got
+            .status
+            .and_then(|s| s.transactions)
+            .and_then(|t| t.last_successful_update);
+        let got: BalancesAnswer = self.call("/accounts/get", request).await?;
+        let balances: Vec<_> = got.accounts.into_iter().map(balance).collect();
+        db.save_balances(user_id, &item.id, updated.as_deref(), &balances)
+            .await?;
+        Ok(())
     }
 
     async fn sync_item(&self, db: &Database, user_id: &str, item: &SyncItem) -> Result<Imported> {
@@ -592,6 +695,19 @@ mod tests {
                     "transactions_update_status": "HISTORICAL_UPDATE_COMPLETE",
                 })
             }
+            "/item/get" if body["access_token"] == TOKEN => {
+                let error =
+                    json!({ "error_code": "ITEM_LOGIN_REQUIRED", "error_message": "no good" });
+                json!({
+                    "item": { "item_id": "item-1", "error": if s.expired { error } else { Value::Null } },
+                    "status": { "transactions": { "last_successful_update": "2026-03-05T06:07:08Z" } },
+                })
+            }
+            "/accounts/get" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
+            "/accounts/get" if body["access_token"] == TOKEN => json!({ "accounts": [{
+                "account_id": "acc-1", "name": "Checking", "type": "depository", "subtype": "checking",
+                "balances": { "available": 1487.65, "current": 1500.0, "limit": null },
+            }] }),
             _ => return refuse("INVALID_PUBLIC_TOKEN"),
         };
         (StatusCode::OK, Json(answer))
@@ -734,6 +850,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(real.count, 0, "made-up banks don't show in production");
+
+        let safe = db.safe_to_spend(&user, true, "2026-03-06").await.unwrap();
+        assert_eq!(safe.cents, Some(148_765));
+        assert_eq!(
+            safe.checking[0].as_of.as_deref(),
+            Some("2026-03-05T06:07:08Z"),
+            "when the bank said it, not when we asked"
+        );
+        fake.lock().unwrap().expired = true;
+        plaid.sync(&db, &user).await.unwrap();
+        let safe = db.safe_to_spend(&user, true, "2026-03-06").await.unwrap();
+        assert!(safe.checking[0].needs_login);
+        assert_eq!(safe.cents, Some(148_765), "the last one it knows");
     }
 
     #[tokio::test]
@@ -760,6 +889,44 @@ mod tests {
         db.upsert_oidc_user("a", None, None).await.unwrap();
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
         assert!(plaid.start_link(&db, &other, Some(&item)).await.is_err());
+    }
+
+    #[test]
+    fn only_a_bank_account_has_a_balance() {
+        let read = |kind: &str, subtype: &str, available: Option<f64>, current: Option<f64>| {
+            let b = balance(PlaidBalance {
+                account_id: "a".into(),
+                kind: kind.into(),
+                subtype: Some(subtype.into()),
+                balances: Amounts { available, current },
+            });
+            (b.kind, b.cents)
+        };
+        use AccountKind::{Card, Checking, Savings};
+        for (got, expected) in [
+            (
+                read("depository", "checking", Some(90.29), Some(100.0)),
+                (Checking, Some(9_029)),
+            ),
+            (
+                read("depository", "cash management", None, Some(100.0)),
+                (Checking, Some(10_000)),
+            ),
+            (
+                read("depository", "savings", Some(5.0), Some(5.0)),
+                (Savings, Some(500)),
+            ),
+            (
+                read("credit", "credit card", Some(4_700.0), Some(300.0)),
+                (Card, None),
+            ),
+            (
+                read("investment", "brokerage", Some(1.0), Some(2.0)),
+                (Savings, None),
+            ),
+        ] {
+            assert_eq!(got, expected);
+        }
     }
 
     #[test]

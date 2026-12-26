@@ -5,10 +5,12 @@ mod envelopes;
 pub mod ledger;
 mod plaid;
 mod purchases;
+mod spending;
 mod webhooks;
 
 pub use plaid::{NewItem, OpenLink, SyncItem};
 pub use purchases::Purchase;
+pub use spending::Balance;
 pub use webhooks::WebhookRow;
 
 use crate::sqlexec::Db;
@@ -59,6 +61,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../../../migrations/0017_second_transaction.sql"),
     ),
     (18, include_str!("../../../migrations/0018_targets.sql")),
+    (19, include_str!("../../../migrations/0019_balances.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

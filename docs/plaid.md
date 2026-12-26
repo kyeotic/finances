@@ -45,6 +45,9 @@ Plaid needs a minute or so after linking to collect a bank's history, up to 24 m
 [`docs/transactions.md`](transactions.md) says how the transactions are stored. Those of made-up banks
 are marked, and don't show in production.
 
+A sync also saves the accounts' [balances](safe-to-spend.md#balances). **Refresh** on the first page is the
+same sync.
+
 ## Access tokens
 
 An access token reads a bank's data until it's revoked, but only together with our client id and

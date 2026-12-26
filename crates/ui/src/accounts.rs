@@ -5,7 +5,10 @@ use crate::buckets::ScriptSteps;
 use crate::logo::Logo;
 use crate::webhooks::Webhooks;
 use crate::{Nav, api, count, source_name, when};
-use finances_api::ledger::{Account, AssignAccount, Imported, ImportedLogos, UnassignedAccount};
+use finances_api::ledger::{
+    Account, AccountKind, AccountSettings, AssignAccount, Imported, ImportedLogos,
+    UnassignedAccount,
+};
 use finances_api::plaid::{LinkFinished, LinkStarted, LinkedItem};
 use leptos::prelude::*;
 
@@ -51,6 +54,16 @@ pub fn Accounts() -> impl IntoView {
     });
     let link_failed = move || link.value().get().and_then(Result::err);
 
+    let set_kind = Action::new_local(move |(id, kind): &(String, AccountKind)| {
+        let url = format!("/api/accounts/{id}");
+        let settings = AccountSettings { kind: *kind };
+        async move {
+            let done = api::put::<_, ()>(&url, &settings).await;
+            accounts.refetch();
+            done
+        }
+    });
+
     let last = StoredValue::new_local(None::<Import>);
     let import = Action::new_local(move |from: &Import| {
         let from = from.clone();
@@ -92,7 +105,7 @@ pub fn Accounts() -> impl IntoView {
                 Some(Ok(all)) if all.is_empty() => view! { <p class="empty">"No accounts yet."</p> }.into_any(),
                 Some(Ok(all)) => {
                     view! {
-                        <ul class="list">
+                        <ul class="list accounts">
                             {all
                                 .into_iter()
                                 .map(|a| {
@@ -103,6 +116,7 @@ pub fn Accounts() -> impl IntoView {
                                                 {full_name(&a.name, &a.institution, &a.mask)}
                                             </a>
                                             <small>{count(a.transactions)} " transactions"</small>
+                                            {kind(a.id, a.kind, set_kind)}
                                         </li>
                                     }
                                 })
@@ -112,6 +126,10 @@ pub fn Accounts() -> impl IntoView {
                         .into_any()
                 }
             }}
+            {move || set_kind.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            <p>
+                <small>"Only money in checking counts as safe to spend."</small>
+            </p>
             {move || {
                 import.pending().get().then(|| view! { <p>"Importing…"</p> }.into_any()).or_else(|| {
                     import
@@ -236,7 +254,7 @@ fn BeaconLogos() -> impl IntoView {
     }
 }
 
-fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) -> String {
+pub fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) -> String {
     let mut full = name.to_string();
     if let Some(mask) = mask {
         full.push_str(&format!(" {mask}"));
@@ -245,6 +263,36 @@ fn full_name(name: &str, institution: &Option<String>, mask: &Option<String>) ->
         full.push_str(&format!(", {institution}"));
     }
     full
+}
+
+/// Whether an account's money is there to spend. A card needs no answer.
+fn kind(
+    id: String,
+    kind: AccountKind,
+    set: Action<(String, AccountKind), Result<(), String>>,
+) -> AnyView {
+    if kind == AccountKind::Card {
+        return view! { <span class="kind">"Credit card"</span> }.into_any();
+    }
+    let savings = kind == AccountKind::Savings;
+    view! {
+        <select
+            class="kind"
+            aria-label="Checking or savings"
+            on:change=move |e| {
+                let to = if event_target_value(&e) == "savings" { AccountKind::Savings } else { AccountKind::Checking };
+                set.dispatch_local((id.clone(), to));
+            }
+        >
+            <option value="checking" selected=!savings>
+                "Checking"
+            </option>
+            <option value="savings" selected=savings>
+                "Savings"
+            </option>
+        </select>
+    }
+    .into_any()
 }
 
 fn row(item: LinkedItem, link: Action<Option<String>, Result<(), String>>) -> impl IntoView {

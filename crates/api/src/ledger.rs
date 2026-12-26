@@ -10,7 +10,24 @@ pub struct Account {
     pub institution: Option<String>,
     /// Its last digits.
     pub mask: Option<String>,
+    pub kind: AccountKind,
     pub transactions: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountKind {
+    /// Its money is there to spend. An account that nobody said anything about is one of these.
+    Checking,
+    Savings,
+    /// A credit card. Only the bank says so, not the user.
+    Card,
+}
+
+/// `PUT /api/accounts/{id}`: whether it's checking or savings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountSettings {
+    pub kind: AccountKind,
 }
 
 /// An account at a source that isn't matched to one of ours yet. `GET /api/accounts/unassigned`

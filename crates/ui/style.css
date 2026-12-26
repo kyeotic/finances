@@ -121,6 +121,11 @@ small {
   letter-spacing: -0.035em;
 }
 .brand:hover { text-decoration: none; }
+.top .brand {
+  padding: 3px 0 1px;
+  border-bottom: 3px solid transparent;
+}
+.top .brand[aria-current="page"] { border-color: var(--accent); }
 .brand::before {
   content: "";
   width: 1.2em;
@@ -156,22 +161,6 @@ nav a[aria-current="page"] {
   padding: 28px 24px 64px;
 }
 .narrow > * { max-width: 760px; }
-.home {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 20px;
-  min-height: 100dvh;
-  padding: 24px;
-}
-.home .brand {
-  gap: 14px;
-  font-size: 64px;
-}
-.home nav {
-  flex-wrap: wrap;
-  justify-content: center;
-}
 .head {
   display: flex;
   flex-wrap: wrap;
@@ -430,6 +419,70 @@ td.name > .logo {
   stroke-width: 1.6;
   stroke-linejoin: round;
 }
+
+/* ---- safe to spend ---- */
+
+.what { font-size: 18px; letter-spacing: -0.01em; }
+.safe {
+  margin: 2px 0 0;
+  font-size: 54px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.safe.out { color: var(--out); }
+.safe.unsure { color: var(--muted); }
+.as-of {
+  gap: 6px 12px;
+  margin: 6px 0 20px;
+  color: var(--muted);
+}
+.as-of button { height: 32px; padding: 0 12px; color: var(--ink); }
+.notice {
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+}
+.notice a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.parts { overflow: hidden; }
+.parts > * + * { border-top: 1px solid var(--line); }
+.parts summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.parts summary::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: var(--chevron) center / contain no-repeat;
+  transform: rotate(-90deg);
+}
+.parts [open] summary::before { transform: none; }
+.parts summary:focus-visible { outline-offset: -2px; }
+.parts .number {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.parts ul {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+.list.parts li {
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding: 3px 18px 3px 40px;
+  border: 0;
+  font-weight: 400;
+}
+.list.parts li > small { margin: 0; }
 
 /* ---- envelopes ---- */
 
@@ -1062,6 +1115,8 @@ td.name > div {
   text-align: right;
 }
 .banks li > button { flex: none; }
+.kind { flex: none; width: 120px; }
+span.kind { padding-left: 15px; font-weight: 400; }
 .list label {
   display: flex;
   flex: 1;
@@ -1114,7 +1169,7 @@ td.name > div {
     gap: 4px;
     padding: 14px 0 0;
   }
-  .top .brand { padding: 0 16px; }
+  .top .brand { align-self: flex-start; margin-left: 16px; }
   .top nav {
     padding: 0 16px;
     border-bottom: 1px solid var(--line);
@@ -1124,7 +1179,6 @@ td.name > div {
     scroll-margin-inline: 16px;
   }
   .page { padding: 20px 16px 48px; }
-  .home .brand { font-size: 48px; }
   h1 { font-size: 27px; }
   .summary { gap: 8px 24px; }
   .summary dd { font-size: 16px; }
@@ -1272,7 +1326,10 @@ td.name > div {
   .filters form.bar { flex: 1 1 100%; }
   .filters form.bar input { flex: 1 1 110px; min-width: 0; }
   .list label select { width: 100%; }
-  .banks li { flex-wrap: wrap; gap: 6px 12px; }
+  .banks li, .accounts li { flex-wrap: wrap; gap: 6px 12px; }
+  .accounts li > a { flex: 1; }
+  .kind { width: 132px; }
+  .accounts li > small { order: 1; }
   .banks li > span:not(.logo) { flex: 1; }
   .banks li > small { order: 1; flex: 1 0 100%; text-align: left; }
 }

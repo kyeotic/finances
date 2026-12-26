@@ -1,6 +1,7 @@
 //! The ledger: transactions, what each source reported about them, and the user's edits
 //! (docs/transactions.md).
 
+use super::spending::{KIND, kind};
 use super::{Database, NOW, Res, StoreError};
 use crate::logos::BeaconLogos;
 use crate::matching::{self, Entry};
@@ -815,9 +816,11 @@ impl Database {
     pub async fn accounts(&self, user_id: &str, sandbox: bool) -> Res<Vec<Account>> {
         self.db
             .query(Stmt::new(
-                "SELECT a.id, a.name, a.institution, a.mask, \
-                 (SELECT COUNT(*) FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.live = 1) \
-                 FROM accounts a WHERE a.user_id = ? AND a.sandbox <= ? ORDER BY a.institution, a.name, a.id",
+                format!(
+                    "SELECT a.id, a.name, a.institution, a.mask, \
+                     (SELECT COUNT(*) FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.live = 1), {KIND} \
+                     FROM accounts a WHERE a.user_id = ? AND a.sandbox <= ? ORDER BY a.institution, a.name, a.id"
+                ),
                 params![user_id, sandbox],
             ))
             .await?
@@ -828,6 +831,7 @@ impl Database {
                     name: r.str(1)?,
                     institution: r.opt_str(2)?,
                     mask: r.opt_str(3)?,
+                    kind: kind(&r.str(5)?),
                     transactions: r.u64(4)?,
                 })
             })
