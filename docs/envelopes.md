@@ -43,6 +43,9 @@ as an envelope has it. Upper and lower case don't matter, and a second envelope 
 first. An emoji before the name doesn't change the group's place in the list. The color, `group_color`, comes
 from Beacon, and an envelope that joins the group gets it too.
 
+`PUT /api/envelopes/names` renames groups and envelopes, all of them or none. An import of Beacon's buckets finds an
+envelope that was renamed, but gives it the name of Beacon's group again.
+
 ## The balance
 
 It's the sum of an envelope's entries and its transactions since `envelopes.since`, the day the user gave

@@ -139,6 +139,21 @@ pub struct EnvelopeSettings {
     pub day: String,
 }
 
+/// `PUT /api/envelopes/names` renames these envelopes and groups, all of them or none.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EnvelopeNames {
+    /// With their new names.
+    pub envelopes: Vec<LabelRef>,
+    pub groups: Vec<GroupName>,
+}
+
+/// A new name for a group, on all envelopes in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupName {
+    pub from: String,
+    pub to: String,
+}
+
 /// What an import of Beacon's buckets would do. `POST /api/import/beacon-buckets/plan` works it out from
 /// the file that `beacon-buckets.js` saves and changes nothing. `POST /api/import/beacon-buckets` does
 /// it, as the user corrected it.

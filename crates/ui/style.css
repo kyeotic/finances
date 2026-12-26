@@ -170,6 +170,11 @@ nav a[aria-current="page"] {
   gap: 16px 40px;
   margin-bottom: 20px;
 }
+.title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
 .summary {
   display: flex;
   flex-wrap: wrap;
@@ -525,6 +530,26 @@ td.name > .logo {
 }
 .envelopes .heading:hover th { background: color-mix(in oklab, var(--band) 92%, var(--ink)); }
 .folded tr:not(.heading) { display: none; }
+/* The page's edit mode: each name is a field, and the buttons stay in view below them. */
+.envelopes .name input { width: 100%; font-weight: 600; }
+.heading div {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 6px;
+}
+.heading input { flex: 0 1 320px; min-width: 0; margin-block: 4px; font-weight: 700; }
+.heading div button { width: auto; }
+.names {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
 .envelopes .folded:last-child .heading th {
   border-end-start-radius: 13px;
   border-end-end-radius: 13px;

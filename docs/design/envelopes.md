@@ -65,6 +65,21 @@ Chosen while building it:
 - Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
   apart. What a missing balance means is explained in the form.
 
+## Renaming
+
+kyeotic couldn't find how to change the name of an envelope or a group. He asked for one pencil at the top that puts
+the whole page in edit mode, instead of one on each group.
+
+Chosen while building it:
+
+- Every name becomes a field, and one Save changes them all or none. The rest of an envelope stays in its own
+  form, whose Edit button is gone in the meantime, as is the field for a new envelope.
+- Save and Cancel stay at the bottom of the screen, because the list is long on a phone.
+- A group keeps its color, and stays folded if it was. Its archived envelopes are renamed too.
+- Two groups can't get the same name, as they couldn't be told apart afterwards. The envelope's form is there to
+  move an envelope to another group.
+- The pencil is off while an envelope's form is open, as what was typed there would be lost.
+
 ## Balances
 
 - An overspent envelope is below zero and red, as he confirmed. Other balances are in ink, not green:

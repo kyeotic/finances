@@ -4,8 +4,9 @@ use crate::buckets::BeaconBuckets;
 use crate::ledger::{Choose, category_name};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
-    Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes, Frequency,
-    FundNow, Move, NewEnvelope, Payer, Repeat, Rule, Schedule, ScheduleSettings, Target,
+    Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames, EnvelopeSettings,
+    Envelopes, Frequency, FundNow, GroupName, Move, NewEnvelope, Payer, Repeat, Rule, Schedule,
+    ScheduleSettings, Target,
 };
 use finances_api::ledger::{Label, LabelRef};
 use leptos::ev::MouseEvent;
@@ -102,6 +103,48 @@ fn folded_groups() -> RwSignal<Folded> {
     folded
 }
 
+/// What has a name field while the page is in edit mode.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Named {
+    /// By its id.
+    Envelope(String),
+    /// By the name it has.
+    Group(String),
+}
+
+/// The names that were changed and not saved yet. `None`: the page isn't in edit mode.
+type NewNames = RwSignal<Option<HashMap<Named, String>>>;
+
+/// A group with archived envelopes has two of these, which change together.
+#[component]
+fn NameField(names: NewNames, of: Named, was: String) -> impl IntoView {
+    let label = format!("Name of {was}");
+    let (this, now) = (of.clone(), was.clone());
+    let value = move || {
+        let new = names.with(|names| names.as_ref()?.get(&this).cloned());
+        new.unwrap_or_else(|| now.clone())
+    };
+    view! {
+        <input
+            form="names"
+            aria-label=label
+            prop:value=value
+            on:input=move |e| {
+                let name = event_target_value(&e);
+                names
+                    .update(|names| {
+                        let Some(names) = names else { return };
+                        if name == was {
+                            names.remove(&of);
+                        } else {
+                            names.insert(of.clone(), name);
+                        }
+                    });
+            }
+        />
+    }
+}
+
 #[component]
 pub fn EnvelopesPage() -> impl IntoView {
     let list = LocalResource::new(|| async {
@@ -126,6 +169,32 @@ pub fn EnvelopesPage() -> impl IntoView {
         refresh();
         Ok::<_, String>(())
     });
+    let names = NewNames::new(None);
+    let renaming = Memo::new(move |_| names.with(Option::is_some));
+    let rename = Action::new_local(move |_: &()| async move {
+        let mut new = EnvelopeNames::default();
+        for (named, name) in names.get_untracked().into_iter().flatten() {
+            match named {
+                Named::Envelope(id) => new.envelopes.push(LabelRef { id, name }),
+                Named::Group(from) => new.groups.push(GroupName { from, to: name }),
+            }
+        }
+        if new != EnvelopeNames::default() {
+            api::put::<_, ()>("/api/envelopes/names", &new).await?;
+            // A folded group stays folded.
+            folded.update(|all| {
+                for (_, group) in all {
+                    let new = new.groups.iter().find(|g| group.as_ref() == Some(&g.from));
+                    if let Some(new) = new {
+                        *group = Some(new.to.trim().into());
+                    }
+                }
+            });
+            refresh();
+        }
+        names.set(None);
+        Ok::<_, String>(())
+    });
 
     view! {
         <Nav />
@@ -138,19 +207,43 @@ pub fn EnvelopesPage() -> impl IntoView {
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                     let merchants = merchants.get().and_then(Result::ok).unwrap_or_default();
                     let everything = StoredValue::new((all.clone(), categories, merchants));
+                    let any = !all.envelopes.is_empty();
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
                     let none = rest.is_empty();
                     let table = move |rows: Vec<Envelope>| {
-                        (!rows.is_empty()).then(|| view! { <Table rows everything open folded refresh /> })
+                        (!rows.is_empty()).then(|| view! { <Table rows everything open folded names renaming refresh /> })
                     };
                     view! {
                         <div class="head">
-                            <h1>"Envelopes"</h1>
+                            <div class="title">
+                                <h1>"Envelopes"</h1>
+                                {any
+                                    .then(|| {
+                                        view! {
+                                            // Not over an open form, which would be lost.
+                                            <button
+                                                class="icon"
+                                                title="Edit names"
+                                                aria-label="Edit names"
+                                                hidden=move || renaming.get()
+                                                disabled=move || open.get().is_some()
+                                                on:click=move |_| {
+                                                    rename.clear();
+                                                    names.set(Some(HashMap::new()));
+                                                }
+                                            >
+                                                <svg viewBox="0 0 20 20" aria-hidden="true">
+                                                    <path d="M4 16l.7-3.3L13.4 4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
+                                                </svg>
+                                            </button>
+                                        }
+                                    })}
+                            </div>
                             <dl class="summary">
                                 <div><dt>"In envelopes"</dt><dd class:out=held < 0>{money(held)}</dd></div>
                             </dl>
                         </div>
-                        <div class="bar filters">
+                        <div class="bar filters" hidden=move || renaming.get()>
                             <form
                                 class="bar"
                                 on:submit=move |e| {
@@ -174,6 +267,32 @@ pub fn EnvelopesPage() -> impl IntoView {
                                     </details>
                                 }
                             })}
+                        {move || {
+                            renaming
+                                .get()
+                                .then(|| {
+                                    view! {
+                                        <form
+                                            id="names"
+                                            class="bar names"
+                                            on:submit=move |e| {
+                                                e.prevent_default();
+                                                rename.dispatch_local(());
+                                            }
+                                        >
+                                            <button class="primary" disabled=move || rename.pending().get()>
+                                                "Save names"
+                                            </button>
+                                            <button type="button" class="quiet" on:click=move |_| names.set(None)>
+                                                "Cancel"
+                                            </button>
+                                            {move || {
+                                                rename.value().get().and_then(Result::err).map(|e| view! { <span role="alert">{e}</span> })
+                                            }}
+                                        </form>
+                                    }
+                                })
+                        }}
                     }
                         .into_any()
                 }
@@ -200,6 +319,8 @@ fn Table(
     everything: Everything,
     open: RwSignal<Option<String>>,
     folded: RwSignal<Folded>,
+    names: NewNames,
+    renaming: Memo<bool>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let row = move |e: Envelope| {
@@ -221,7 +342,14 @@ fn Table(
         view! {
             <tr>
                 <td class="name">
-                    <a href=format!("/?envelope={}", e.id)>{e.name}</a>
+                    {move || {
+                        let (id, name) = (id.get_value(), e.name.clone());
+                        if renaming.get() {
+                            view! { <NameField names was=name of=Named::Envelope(id) /> }.into_any()
+                        } else {
+                            view! { <a href=format!("/?envelope={id}")>{name}</a> }.into_any()
+                        }
+                    }}
                 </td>
                 <td class="holds">{labels.join(", ")}</td>
                 <td class="how">
@@ -238,6 +366,7 @@ fn Table(
                 <td class="tools">
                     <button
                         class="quiet"
+                        hidden=move || renaming.get()
                         aria-expanded=move || is_open().to_string()
                         on:click=move |_| open.set((!is_open()).then(|| id.get_value()))
                     >
@@ -265,7 +394,7 @@ fn Table(
     let groups = rows
         .chunk_by(|a, b| a.group == b.group)
         .map(|group| {
-            let name = group[0].group.clone().unwrap_or("No group".into());
+            let its = group[0].group.clone();
             let color = group[0]
                 .group_color
                 .clone()
@@ -294,9 +423,30 @@ fn Table(
                             view! {
                                 <tr class="heading" class:colored=color.is_some() style=color.clone()>
                                     <th colspan="5" scope="rowgroup">
-                                        <button aria-expanded=move || (!is_folded()).to_string() on:click=fold>
-                                            {name}
-                                        </button>
+                                        {move || {
+                                            let expanded = move || (!is_folded()).to_string();
+                                            match its.clone().filter(|_| renaming.get()) {
+                                                Some(was) => {
+                                                    let label = format!("Envelopes in {was}");
+                                                    view! {
+                                                        <div>
+                                                            <NameField names was=was.clone() of=Named::Group(was) />
+                                                            <button aria-label=label aria-expanded=expanded on:click=fold></button>
+                                                        </div>
+                                                    }
+                                                        .into_any()
+                                                }
+                                                None => {
+                                                    let name = its.clone().unwrap_or("No group".into());
+                                                    view! {
+                                                        <button aria-expanded=expanded on:click=fold>
+                                                            {name}
+                                                        </button>
+                                                    }
+                                                        .into_any()
+                                                }
+                                            }
+                                        }}
                                     </th>
                                 </tr>
                             }

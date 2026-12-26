@@ -7,7 +7,7 @@ use crate::buckets::{Bucket, is_color};
 use crate::funding;
 use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
-    BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding,
+    BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames,
     EnvelopeSettings, Envelopes, Frequency, Funding, Move, Payer, PlannedBucket, Repeat, Rule,
     Schedule, ScheduleSettings, Target,
 };
@@ -360,6 +360,26 @@ fn plain(name: &str) -> String {
     letters.flat_map(char::to_lowercase).collect()
 }
 
+/// Put new names in `all`, by the same keys. No two can have the same one.
+fn rename<'a>(
+    all: &mut HashMap<String, String>,
+    new: impl Iterator<Item = (String, &'a str)>,
+) -> Res<()> {
+    let invalid = |why: String| Err(StoreError::Invalid(why));
+    for (key, name) in new {
+        let name = name.trim();
+        if name.is_empty() {
+            return invalid("every envelope and group needs a name".into());
+        }
+        *all.get_mut(&key).ok_or(StoreError::NotFound)? = name.into();
+    }
+    let mut seen = HashSet::new();
+    match all.values().find(|n| !seen.insert(n.to_ascii_lowercase())) {
+        Some(name) => invalid(format!("there can't be two called {name}")),
+        None => Ok(()),
+    }
+}
+
 fn entry(
     user_id: &str,
     envelope: &str,
@@ -603,6 +623,55 @@ impl Database {
             merchants: self.assigned(user_id, "merchant").await?,
         };
         self.exec(now.change(user_id, envelope, settings, None))
+            .await?;
+        Ok(())
+    }
+
+    /// Rename envelopes and groups, all of them or none.
+    pub async fn rename_envelopes(&self, user_id: &str, new: &EnvelopeNames) -> Res<()> {
+        let _one_at_a_time = self.writing.lock().await;
+        let (mut names, mut groups) = (HashMap::new(), HashMap::new());
+        let mut grouped = vec![];
+        for r in self
+            .db
+            .query(Stmt::new(
+                "SELECT id, name, group_name FROM envelopes WHERE user_id = ?",
+                params![user_id],
+            ))
+            .await?
+        {
+            let id = r.str(0)?;
+            names.insert(id.clone(), r.str(1)?);
+            if let Some(group) = r.opt_str(2)? {
+                let key = group.to_ascii_lowercase();
+                groups.insert(key.clone(), group);
+                grouped.push((id, key));
+            }
+        }
+        let envelopes = new.envelopes.iter();
+        rename(
+            &mut names,
+            envelopes.clone().map(|e| (e.id.clone(), e.name.as_str())),
+        )?;
+        let changed = new.groups.iter();
+        rename(
+            &mut groups,
+            changed.map(|g| (g.from.to_ascii_lowercase(), g.to.as_str())),
+        )?;
+
+        let set = |column: &str, value: &str, id: &str| {
+            Stmt::new(
+                format!("UPDATE envelopes SET {column} = ? WHERE id = ? AND user_id = ?"),
+                params![value, id, user_id],
+            )
+        };
+        // Two may swap their names, which are unique at every step. So each is called by its id in between.
+        let aside = envelopes.clone().map(|e| set("name", &e.id, &e.id));
+        let envelopes = envelopes.map(|e| set("name", &names[&e.id], &e.id));
+        let grouped = grouped
+            .iter()
+            .map(|(id, key)| set("group_name", &groups[key], id));
+        self.exec(aside.chain(envelopes).chain(grouped).collect())
             .await?;
         Ok(())
     }
@@ -1226,6 +1295,7 @@ mod tests {
     use super::*;
     use crate::buckets;
     use crate::buckets::tests::{file, saved};
+    use finances_api::envelopes::GroupName;
     use finances_api::ledger::Edits;
     use serde_json::json;
 
@@ -1832,6 +1902,87 @@ mod tests {
             (None, "Books"),
         ];
         assert_eq!(all, expected);
+    }
+
+    #[tokio::test]
+    async fn envelopes_and_groups_are_renamed_together_or_not_at_all() {
+        let (db, user) = setup().await;
+        let day = "2026-03-01";
+        let mut ids = vec![];
+        for (name, group, archived) in [
+            ("Water", "Utilities", false),
+            ("Power", "Utilities", false),
+            ("Phone", "Utilities", true),
+            ("Cinema", "Fun", false),
+            ("Books", "", false),
+        ] {
+            let id = db.create_envelope(&user, name, day).await.unwrap().id;
+            let set = EnvelopeSettings {
+                group: Some(group.into()),
+                archived,
+                ..settings(name, day)
+            };
+            db.set_envelope(&user, &id, &set).await.unwrap();
+            ids.push(id);
+        }
+        let color = "UPDATE envelopes SET group_color = '#aabb01' WHERE group_name = 'Fun'";
+        db.exec(vec![Stmt::new(color, vec![])]).await.unwrap();
+        let names = |envelopes: &[(usize, &str)], groups: &[(&str, &str)]| EnvelopeNames {
+            envelopes: envelopes
+                .iter()
+                .map(|(i, name)| LabelRef {
+                    id: ids[*i].clone(),
+                    name: name.to_string(),
+                })
+                .collect(),
+            groups: groups
+                .iter()
+                .map(|(from, to)| GroupName {
+                    from: from.to_string(),
+                    to: to.to_string(),
+                })
+                .collect(),
+        };
+        let list = async || {
+            let all = db.envelopes(&user, day).await.unwrap().envelopes;
+            let one = |e: Envelope| (e.group.unwrap_or_default(), e.name, e.group_color.is_some());
+            all.into_iter().map(one).collect::<Vec<_>>()
+        };
+
+        let before = list().await;
+        for wrong in [
+            names(&[(0, "Rain")], &[("Fun", " ")]),
+            names(&[(0, "Rain"), (1, "books")], &[]),
+            names(&[(0, "Rain")], &[("Fun", "utilities")]),
+            names(&[(0, "Rain")], &[("Gone", "Here")]),
+        ] {
+            assert!(db.rename_envelopes(&user, &wrong).await.is_err());
+        }
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        for theirs in [names(&[(0, "x")], &[]), names(&[], &[("Fun", "x")])] {
+            assert!(db.rename_envelopes(&other, &theirs).await.is_err());
+        }
+        assert_eq!(list().await, before);
+
+        // Two swap their names, and so do the groups, one of which has an archived envelope.
+        let swap = names(
+            &[(0, "Power"), (1, " Water ")],
+            &[("Utilities", "Fun"), ("Fun", "Utilities")],
+        );
+        db.rename_envelopes(&user, &swap).await.unwrap();
+        let expected = [
+            ("Fun", "Phone", false),
+            ("Fun", "Power", false),
+            ("Fun", "Water", false),
+            ("Utilities", "Cinema", true),
+            ("", "Books", false),
+        ];
+        let expected = expected.map(|(group, name, color)| (group.into(), name.into(), color));
+        assert_eq!(list().await, expected);
+        let all = db.envelopes(&user, day).await.unwrap().envelopes;
+        let power = all.iter().find(|e| e.name == "Power").unwrap();
+        assert_eq!(power.id, ids[0]);
     }
 
     #[tokio::test]
