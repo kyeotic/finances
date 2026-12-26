@@ -60,6 +60,10 @@ A deposit is judged by the day it had when KyFy first saw it (`funding_deposits`
 [to an earlier one](transactions.md#days-and-times), and one that was too close to another funding would
 otherwise fund after all.
 
+A pending deposit may be gone when it settles, and come back as another transaction. A new deposit within
+8 days of the one that's gone takes its funding over and adds nothing. That's apart from
+`min_days_apart`, which can't be 8 days for weekly income: the next deposit comes after 7.
+
 The funding has that day as its date. It's stored, so that a new rule never changes an old one. If an import
 gives the payer's transactions to another merchant, the schedule follows, like a merchant's defaults.
 

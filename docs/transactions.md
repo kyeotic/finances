@@ -217,8 +217,8 @@ Then, for each report:
 1. An id the source has sent before updates that report.
 2. A posted transaction that Plaid says replaces a pending one joins it, so the edits stay. Plaid can't
    always say. Then it joins one that Plaid withdrew in the same fetch, with the same bank text, dated
-   within 5 days. The amount may have grown by up to half, as with a restaurant's tip, if each is the
-   other's only candidate.
+   within 8 days, as a long weekend can hold a charge up. The amount may have grown by up to half, as
+   with a restaurant's tip, if each is the other's only candidate.
 3. Otherwise it joins a transaction of the same account and amount, dated within 5 days, that this
    source hasn't reported (`crates/server/src/matching.rs`). The one with the same bank text wins,
    nearest date first. Plaid has two versions of that text, the bank's and its own (`name`), and either

@@ -3,13 +3,14 @@
 use super::ledger::{ENVELOPE, TRANSFER, id, label, need_day};
 use super::{Database, Res, StoreError};
 use crate::funding;
+use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes, Frequency,
     Funding, Move, Payer, Rule, Schedule, ScheduleSettings,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use time::Date;
 
 /// How many of a list's latest are shown.
@@ -65,6 +66,17 @@ impl Held {
                 .sum()
         })
     }
+}
+
+/// One time that a schedule funded.
+struct Funded {
+    id: String,
+    /// `None`: the user did it.
+    deposit: Option<String>,
+    day: i64,
+    undone: bool,
+    /// The source took the deposit back, as with a pending one that settles.
+    withdrawn: bool,
 }
 
 fn need_date(date: &str) -> Res<Date> {
@@ -599,13 +611,30 @@ impl Database {
             for r in self
                 .db
                 .query(Stmt::new(
-                    "SELECT transaction_id, date, undone FROM fundings WHERE schedule_id = ? AND user_id = ?",
+                    "SELECT f.id, f.transaction_id, f.date, f.undone, COALESCE(t.live = 0, 0) FROM fundings f \
+                     LEFT JOIN transactions t ON t.id = f.transaction_id WHERE f.schedule_id = ? AND f.user_id = ?",
                     params![&schedule, user_id],
                 ))
                 .await?
             {
-                fundings.push((r.opt_str(0)?, need_day(&r.str(1)?)?, r.bool(2)?));
+                fundings.push(Funded {
+                    id: r.str(0)?,
+                    deposit: r.opt_str(1)?,
+                    day: need_day(&r.str(2)?)?,
+                    undone: r.bool(3)?,
+                    withdrawn: r.bool(4)?,
+                });
             }
+            let seen = self
+                .db
+                .query(Stmt::new(
+                    "SELECT transaction_id FROM funding_deposits WHERE schedule_id = ? AND user_id = ?",
+                    params![&schedule, user_id],
+                ))
+                .await?
+                .iter()
+                .map(|r| Ok(r.str(0)?))
+                .collect::<Res<HashSet<_>>>()?;
             let deposits =
                 format!("{DEPOSITS} AND NOT {TRANSFER} AND m.id = ?2 AND t.amount_cents >= ?3");
             let of = params![user_id, s.str(2)?, s.i64(3)?, s.str(4)?, &schedule];
@@ -630,18 +659,41 @@ impl Database {
                 ))
                 .await?
             {
-                let (deposit, date) = (Some(r.str(0)?), r.str(1)?);
+                let (deposit, date) = (r.str(0)?, r.str(1)?);
                 let day = need_day(&date)?;
-                let done = fundings.iter().any(|(by, on, undone)| {
+                // A new one may be a pending one that settled. It takes the funding over, so that the
+                // next deposit can't.
+                if !seen.contains(&deposit)
+                    && let Some(f) = fundings
+                        .iter_mut()
+                        .filter(|f| f.withdrawn && (day - f.day).abs() <= PENDING_DAYS)
+                        .min_by_key(|f| (day - f.day).abs())
+                {
+                    self.exec(vec![Stmt::new(
+                        "UPDATE fundings SET transaction_id = ? WHERE id = ? AND user_id = ?",
+                        params![&deposit, &f.id, user_id],
+                    )])
+                    .await?;
+                    (f.deposit, f.withdrawn) = (Some(deposit), false);
+                    continue;
+                }
+                let done = fundings.iter().any(|f| {
                     // One the user took back stays so, with all that came that day. A few days later,
                     // it may be the right one, and the one taken back wasn't.
-                    let apart = if *undone { 1 } else { frequency.min_days_apart() };
-                    *by == deposit || (day - on).abs() < apart
+                    let apart = if f.undone { 1 } else { frequency.min_days_apart() };
+                    f.deposit.as_ref() == Some(&deposit) || (day - f.day).abs() < apart
                 });
                 if !done {
-                    self.fund_on(user_id, &schedule, frequency, &date, deposit.as_deref())
+                    let id = self
+                        .fund_on(user_id, &schedule, frequency, &date, Some(&deposit))
                         .await?;
-                    fundings.push((deposit, day, false));
+                    fundings.push(Funded {
+                        id,
+                        deposit: Some(deposit),
+                        day,
+                        undone: false,
+                        withdrawn: false,
+                    });
                 }
             }
         }
@@ -655,7 +707,7 @@ impl Database {
         frequency: Frequency,
         date: &str,
         deposit: Option<&str>,
-    ) -> Res<()> {
+    ) -> Res<String> {
         let on = need_date(date)?;
         let funding = id();
         let mut stmts = vec![Stmt::new(
@@ -681,7 +733,7 @@ impl Database {
             }
         }
         self.exec(stmts).await?;
-        Ok(())
+        Ok(funding)
     }
 
     /// Fund the envelopes of a schedule on `day`, without a deposit. One that comes within days
@@ -696,7 +748,8 @@ impl Database {
             .await?
             .ok_or(StoreError::NotFound)?;
         self.fund_on(user_id, schedule_id, frequency(&r.str(0)?), day, None)
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Take a funding back out of its envelopes.
@@ -961,6 +1014,52 @@ mod tests {
             let list = all(&db, &user).await;
             assert_eq!((list.len(), list[0].date.as_str()), (3, "2026-03-05"));
             assert_eq!(balance(&db, &user, "Fun").await, Some(before), "{case}");
+        }
+    }
+
+    /// The bank's text changes, so nothing links the two.
+    #[tokio::test]
+    async fn a_pending_deposit_that_settles_as_another_funds_once() {
+        let paid = |id: &str, day: &str, raw: &str| NewReport {
+            merchant: row(id, day, 1, "Acme", FREE_TO_SPEND).merchant,
+            ..report(id, &format!("2026-03-{day}"), 200_000, raw)
+        };
+        for (settled, dates) in [
+            ("10", vec!["2026-03-16", "2026-03-02"]),
+            ("11", vec!["2026-03-16", "2026-03-11", "2026-03-02"]),
+        ] {
+            let (db, user) = setup().await;
+            let old = row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND);
+            import(&db, &user, vec![old]).await;
+            income(&db, &user).await;
+            let same = paid("same", "02", "ACME SAME DAY");
+            let pending = NewReport {
+                pending: true,
+                ..paid("a", "02", "ACME PENDING")
+            };
+            db.take_in(&user, delivery(PLAID, vec![pending]))
+                .await
+                .unwrap();
+            db.take_in(&user, delivery(PLAID, vec![same]))
+                .await
+                .unwrap();
+            // It's gone for a while, and what was there already doesn't take its place.
+            let gone = Delivery {
+                removed: vec!["a".into()],
+                ..delivery(PLAID, vec![])
+            };
+            db.take_in(&user, gone).await.unwrap();
+            for next in [
+                paid("b", settled, "ACME PAYROLL"),
+                paid("c", "16", "ACME PAYROLL"),
+            ] {
+                db.take_in(&user, delivery(PLAID, vec![next]))
+                    .await
+                    .unwrap();
+            }
+            let fundings = db.schedules(&user).await.unwrap().remove(0).fundings;
+            let on: Vec<_> = fundings.iter().map(|f| f.date.as_str()).collect();
+            assert_eq!(on, dates, "settled on March {settled}");
         }
     }
 

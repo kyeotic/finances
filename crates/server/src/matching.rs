@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 /// How far apart two sources' dates for one transaction may be.
 pub const WINDOW_DAYS: i64 = 5;
+/// How long a pending transaction may take to settle, such as over a long weekend.
+pub const PENDING_DAYS: i64 = 8;
 
 /// What there is to compare, within one account.
 pub struct Entry {
@@ -54,7 +56,7 @@ pub fn settled(new: &[Entry], withdrawn: &[Entry]) -> Vec<Option<usize>> {
         for (o, w) in withdrawn.iter().enumerate() {
             let apart = (w.day - e.day).abs();
             let (now, was) = (e.amount_cents.abs(), w.amount_cents.abs());
-            if apart <= WINDOW_DAYS
+            if apart <= PENDING_DAYS
                 && e.amount_cents.signum() == w.amount_cents.signum()
                 && (was..=was + was / 2).contains(&now)
                 && e.texts.iter().any(|t| w.texts.contains(t))
@@ -148,7 +150,8 @@ mod tests {
         ] {
             assert_eq!(settled(&[e(12, cents, "Diner")], &was), [found], "{cents}");
         }
-        assert_eq!(settled(&[e(16, -2400, "DINER")], &was), [None], "too late");
+        assert_eq!(settled(&[e(18, -2400, "DINER")], &was), [Some(0)]);
+        assert_eq!(settled(&[e(19, -2400, "DINER")], &was), [None], "too late");
         assert_eq!(settled(&[e(10, -2000, "HOTEL")], &was), [None]);
 
         // The equal amount is clear, which leaves the tip a single candidate.
