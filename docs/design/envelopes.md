@@ -5,6 +5,18 @@ Part of KyFy's [design](../design.md). How they work is in [`docs/envelopes.md`]
 kyeotic asked for Beacon's buckets to be called envelopes and to be more than read-only: he wants to edit
 them, assign categories to them and set funding rules. They still match Beacon's buckets.
 
+## The top of the page
+
+kyeotic asked for the money in all envelopes right under the title, without a label, and for a button to edit and
+one to add on the far right. "Add" opens a dialog, with a choice of the group or a new one.
+
+Chosen while building it:
+
+- The dialog asks only for the name and the group. Then the new envelope's form opens and scrolls into view, for
+  its balance, target and funding: the group may be far down, and nothing would seem to have happened.
+- A group that is folded opens for it.
+- A name that is taken is refused, and the dialog says if the other one is archived.
+
 ## Funding
 
 What he doesn't like about Beacon is that it funds on set days, whether the paycheck came or not. He asked for:
@@ -59,8 +71,7 @@ Chosen while building it:
   there are no headings.
 - Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
   compete with the amounts. The color can't be changed in KyFy yet.
-- Every group starts open. The browser remembers which are folded, so another device doesn't know. A new envelope
-  opens "No group", because its form is there.
+- Every group starts open. The browser remembers which are folded, so another device doesn't know.
 - The arrow is the one of [safe to spend](safe-to-spend.md). A folded heading doesn't say what its envelopes hold.
 - Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
   apart. What a missing balance means is explained in the form.
@@ -73,7 +84,7 @@ the whole page in edit mode, instead of one on each group.
 Chosen while building it:
 
 - Every name becomes a field, and one Save changes them all or none. The rest of an envelope stays in its own
-  form, whose Edit button is gone in the meantime, as is the field for a new envelope.
+  form, whose Edit button is gone in the meantime, as is the one that adds an envelope.
 - Save and Cancel stay at the bottom of the screen, because the list is long on a phone.
 - A group keeps its color, and stays folded if it was. Its archived envelopes are renamed too.
 - Two groups can't get the same name, as they couldn't be told apart afterwards. The envelope's form is there to

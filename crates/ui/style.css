@@ -170,10 +170,18 @@ nav a[aria-current="page"] {
   gap: 16px 40px;
   margin-bottom: 20px;
 }
-.title {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+/* What is in all envelopes, under the title. */
+.held {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.actions .icon {
+  width: 38px;
+  height: 38px;
+  border-color: var(--line);
+  background: var(--surface);
 }
 .summary {
   display: flex;
@@ -568,6 +576,8 @@ td.name > .logo {
 .beacon li { margin-bottom: 6px; }
 .beacon .plan { margin-top: 12px; }
 .envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
+/* A new envelope's form scrolls into view, with its name and group above it. */
+.envelopes .editing { scroll-margin-top: 150px; }
 .envelopes .editing .edit + .move { margin-top: 18px; }
 .archived { margin-top: 28px; }
 .archived summary {
@@ -753,6 +763,12 @@ td.name > div {
   white-space: normal;
 }
 .sheet::backdrop { background: rgb(8 14 28 / 12%); }
+
+/* The dialog that adds an envelope. */
+.add-envelope { inset: 0; width: min(420px, 100vw - 16px); height: fit-content; margin: auto; }
+.add-envelope form { grid-template-columns: 1fr; padding: 18px; }
+.add-envelope strong { font-size: 18px; }
+.add-envelope form > p { margin: 0; }
 
 /* The category picker. Each folder's `--hue` colors it, there and in the table. */
 .pick { width: min(960px, 100vw - 16px); }

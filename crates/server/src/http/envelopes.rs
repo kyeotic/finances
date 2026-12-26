@@ -56,9 +56,9 @@ async fn create(
     Sess(me): Sess,
     Json(new): Json<NewEnvelope>,
 ) -> Answer<LabelRef> {
-    Ok(Json(
-        s.db.create_envelope(&me.uid, &new.name, &new.day).await?,
-    ))
+    let group = new.group.as_deref();
+    let made = s.db.create_envelope(&me.uid, &new.name, group, &new.day);
+    Ok(Json(made.await?))
 }
 
 async fn set(

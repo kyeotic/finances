@@ -248,7 +248,10 @@ mod tests {
             ("Eating out", -2_000, false),
             ("Old goal", 5_000, true),
         ] {
-            let made = db.create_envelope(&user, name, "2026-03-01").await.unwrap();
+            let made = db
+                .create_envelope(&user, name, None, "2026-03-01")
+                .await
+                .unwrap();
             let settings = EnvelopeSettings {
                 name: name.into(),
                 group: None,
@@ -269,7 +272,7 @@ mod tests {
 
     async fn envelope(db: &Database, user: &str, name: &str, cents: i64) -> String {
         let day = "2026-03-01";
-        let id = db.create_envelope(user, name, day).await.unwrap().id;
+        let id = db.create_envelope(user, name, None, day).await.unwrap().id;
         let settings = EnvelopeSettings {
             name: name.into(),
             group: None,

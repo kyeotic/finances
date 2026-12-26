@@ -570,24 +570,55 @@ impl Database {
         })
     }
 
-    /// Make an empty envelope. One that has this name already isn't touched.
-    pub async fn create_envelope(&self, user_id: &str, name: &str, day: &str) -> Res<LabelRef> {
+    /// Make an empty envelope. A group that doesn't exist yet is made with it.
+    pub async fn create_envelope(
+        &self,
+        user_id: &str,
+        name: &str,
+        group: Option<&str>,
+        day: &str,
+    ) -> Res<LabelRef> {
+        let _one_at_a_time = self.writing.lock().await;
         need_day(day)?;
-        let name = LabelName {
-            name: name.into(),
-            folder: None,
+        let name = name.trim();
+        if name.is_empty() {
+            return invalid("an envelope needs a name");
+        }
+        let find = |select: &str, name: &str| {
+            self.q1(Stmt::new(
+                format!("SELECT {select} = ? LIMIT 1"),
+                params![user_id, name],
+            ))
         };
-        let made = self
-            .create_label(user_id, LabelKind::Envelopes, &name)
-            .await?;
+        let same = "archived FROM envelopes WHERE user_id = ? AND name";
+        if let Some(r) = find(same, name).await? {
+            let archived = if r.bool(0)? {
+                ", which is archived"
+            } else {
+                ""
+            };
+            return invalid(&format!("there is already one called {name}{archived}"));
+        }
+        let mut group = group
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(String::from);
+        let mut color = None;
+        if let Some(name) = &group {
+            let same = "group_name, group_color FROM envelopes WHERE user_id = ? AND group_name";
+            // Written like the others in it, so that it stays one group.
+            if let Some(r) = find(same, name).await? {
+                (group, color) = (r.opt_str(0)?, r.opt_str(1)?);
+            }
+        }
+        let id = id();
         self.exec(vec![Stmt::new(
-            // One of Beacon's keeps waiting for its balance.
-            "UPDATE envelopes SET since = ? WHERE id = ? AND user_id = ? AND since IS NULL AND NOT EXISTS \
-             (SELECT 1 FROM aliases WHERE kind = 'envelope' AND target_id = envelopes.id)",
-            params![day, &made.id, user_id],
+            "INSERT INTO envelopes (id, user_id, name, since, group_name, group_color) VALUES (?, ?, ?, ?, ?, ?)",
+            params![&id, user_id, name, day, group, color],
         )])
         .await?;
-        Ok(made)
+        let name = name.into();
+        Ok(LabelRef { id, name })
     }
 
     pub async fn set_envelope(
@@ -1375,7 +1406,7 @@ mod tests {
             ("Insurance", 0, Some(every_six_months), Rule::ReadyBy),
         ] {
             let id = db
-                .create_envelope(&user, name, "2026-03-01")
+                .create_envelope(&user, name, None, "2026-03-01")
                 .await
                 .unwrap()
                 .id;
@@ -1446,7 +1477,11 @@ mod tests {
             db.take_in(&user, delivery(PLAID, vec![old])).await.unwrap();
             let schedule_id = income(&db, &user).await;
             let day = "2026-03-01";
-            let fun = db.create_envelope(&user, "Fun", day).await.unwrap().id;
+            let fun = db
+                .create_envelope(&user, "Fun", None, day)
+                .await
+                .unwrap()
+                .id;
             let rule = Rule::Fixed {
                 cents: 5_000,
                 stop_cents: None,
@@ -1607,7 +1642,11 @@ mod tests {
             ..settings("Food", day)
         };
         db.set_envelope(&user, &food, &set).await.unwrap();
-        let cafes = db.create_envelope(&user, "Cafes", day).await.unwrap().id;
+        let cafes = db
+            .create_envelope(&user, "Cafes", None, day)
+            .await
+            .unwrap()
+            .id;
         let set = EnvelopeSettings {
             categories: vec![coffee.clone()],
             ..settings("Cafes", day)
@@ -1718,7 +1757,7 @@ mod tests {
             ("Food", vec![coffee], vec![]),
             ("Treats", vec![], vec![cafe]),
         ] {
-            let id = db.create_envelope(&user, name, "2026-03-01").await;
+            let id = db.create_envelope(&user, name, None, "2026-03-01").await;
             let set = EnvelopeSettings {
                 categories,
                 merchants,
@@ -1777,7 +1816,9 @@ mod tests {
         };
         import(&db, &user, rows("2026-03-04")).await;
         let schedule = income(&db, &user).await;
-        let kept = db.create_envelope(&user, "Music costs", "2026-03-01").await;
+        let kept = db
+            .create_envelope(&user, "Music costs", None, "2026-03-01")
+            .await;
         let kept = kept.unwrap().id;
         let food = envelope(&db, &user, "Food").await.id;
         db.set_envelope(&user, &food, &settings("Groceries", "2026-03-01"))
@@ -1880,7 +1921,7 @@ mod tests {
             ("Vacation", vec!["Fun"]),
             ("Apples", vec!["Fun", ""]),
         ] {
-            let id = db.create_envelope(&user, name, day).await.unwrap().id;
+            let id = db.create_envelope(&user, name, None, day).await.unwrap().id;
             for group in groups {
                 let set = EnvelopeSettings {
                     group: Some(group.into()),
@@ -1916,7 +1957,7 @@ mod tests {
             ("Cinema", "Fun", false),
             ("Books", "", false),
         ] {
-            let id = db.create_envelope(&user, name, day).await.unwrap().id;
+            let id = db.create_envelope(&user, name, None, day).await.unwrap().id;
             let set = EnvelopeSettings {
                 group: Some(group.into()),
                 archived,
@@ -1964,6 +2005,18 @@ mod tests {
             assert!(db.rename_envelopes(&other, &theirs).await.is_err());
         }
         assert_eq!(list().await, before);
+
+        // A new one joins a group as that is written, and takes no other's name.
+        let add = async |name, group| db.create_envelope(&user, name, Some(group), day).await;
+        assert!(add("phone", "Fun").await.is_err(), "that's archived");
+        assert!(add(" ", "Fun").await.is_err());
+        assert_eq!(list().await, before);
+        let made = add(" Games ", " fun ").await.unwrap();
+        assert_eq!(made.name, "Games");
+        assert!(list().await.contains(&("Fun".into(), "Games".into(), true)));
+        assert_eq!(balance(&db, &user, "Games").await, Some(0));
+        let gone = "DELETE FROM envelopes WHERE name = 'Games'";
+        db.exec(vec![Stmt::new(gone, vec![])]).await.unwrap();
 
         // Two swap their names, and so do the groups, one of which has an archived envelope.
         let swap = names(
@@ -2020,7 +2073,11 @@ mod tests {
             day: day.into(),
         };
         assert!(db.set_schedule(&other, None, &new).await.is_err());
-        let mine = db.create_envelope(&other, "Mine", day).await.unwrap().id;
+        let mine = db
+            .create_envelope(&other, "Mine", None, day)
+            .await
+            .unwrap()
+            .id;
         let money = Move {
             from: food,
             to: mine.clone(),

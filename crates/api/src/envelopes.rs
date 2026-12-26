@@ -117,6 +117,8 @@ pub struct Envelopes {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewEnvelope {
     pub name: String,
+    /// One that doesn't exist yet is made.
+    pub group: Option<String>,
     /// The day it is for the user, here and below.
     pub day: String,
 }
