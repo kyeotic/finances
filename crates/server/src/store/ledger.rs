@@ -273,7 +273,8 @@ fn transaction(r: &Row) -> Res<Transaction> {
 
 /// Work out every transaction of the user from its reports. Plaid decides the facts, because it
 /// follows a transaction as it changes; Beacon decides the descriptions and labels, because the user
-/// corrected them there.
+/// corrected them there. The day is the earliest that any report gave, also a pending one that has
+/// posted since: that's when the user paid, and some banks only tell Plaid when it posted.
 fn resolve(user_id: &str) -> Vec<Stmt> {
     let report = "FROM transaction_reports r WHERE r.transaction_id = transactions.id AND r.removed_at IS NULL";
     let label = |kind: &str| {
@@ -310,7 +311,9 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
         follow("merchant_logos", "image, saved_at"),
         format!(
             "UPDATE transactions SET \
-             (date, time, posted_date, amount_cents, pending) = (SELECT r.date, r.time, r.posted_date, r.amount_cents, r.pending \
+             (date, time) = (SELECT r.date, r.time FROM transaction_reports r WHERE r.transaction_id = transactions.id \
+                ORDER BY r.date, r.time IS NULL, r.id DESC LIMIT 1), \
+             (posted_date, amount_cents, pending) = (SELECT r.posted_date, r.amount_cents, r.pending \
                 {report} ORDER BY r.source = 'plaid' DESC, r.id DESC LIMIT 1), \
              (description, note) = (SELECT r.description, r.note \
                 {report} ORDER BY r.source = 'beacon' DESC, r.id DESC LIMIT 1), \
@@ -1766,9 +1769,10 @@ pub(super) mod tests {
         assert_eq!(name(&new.category), Some("Coffee"));
         assert_eq!(new.bucket, None, "Plaid has no buckets");
         assert_eq!(list[0].plaid_category.as_deref(), Some("PLAID_OTHER"));
-        let both = &list[2];
-        assert_eq!(both.date, "2026-03-04", "Plaid's date");
-        assert_eq!(name(&both.bucket), Some("Fun"), "Beacon's bucket");
+        for t in &list[2..] {
+            assert_eq!(t.date, "2026-03-02", "not when Plaid says it posted");
+            assert_eq!(name(&t.bucket), Some("Fun"), "Beacon's bucket");
+        }
 
         let merchant = new.merchant.clone().unwrap().id;
         let filter = Filter {
@@ -2172,7 +2176,7 @@ pub(super) mod tests {
             ("03-01", "Treats"),
             ("03-02", "Late"),
             ("03-03", "Coffee"),
-            ("04-02", "Late"),
+            ("04-01", "Late"),
             ("04-20", "Late"),
         ];
         assert_eq!(filed(&db, &user).await, expect(&changed));
@@ -2272,6 +2276,7 @@ pub(super) mod tests {
         let list = all(&db, &user).await;
         assert_eq!(list.len(), 1, "the withdrawn one is gone");
         assert_eq!((list[0].amount_cents, list[0].pending), (-2400, false));
+        assert_eq!(list[0].date, "2026-03-02", "when it was still pending");
         assert_eq!(list[0].note.as_deref(), Some("with Sam"));
         assert!(list[0].edits.exempt);
     }

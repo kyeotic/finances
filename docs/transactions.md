@@ -15,16 +15,19 @@ Beacon Budget are the sources so far, and both may report the same purchase.
 | `not_duplicates` | look-alikes the user said are two transactions |
 | `purchases` | what a store charged at once, and the transaction that paid for it |
 
-Amounts are whole cents, and money out is negative. Plaid's sign is the other way round. The date is
-when a transaction was authorized, or when it posted if the source doesn't say; Beacon exports the
-same.
+Amounts are whole cents, and money out is negative. Plaid's sign is the other way round.
 
 ## Days and times
 
-A transaction's day is the date its source gave, and is never converted between time zones. Most have
-no time of day: Beacon exports none, and Plaid passes one on for some banks only. `time` holds it in
-UTC when it belongs to the date we use. A bank's midnight means it doesn't know, so it's dropped, and
-the hour a transaction posted isn't taken for the hour of the purchase.
+kyeotic asked for the day he used the card, not the day the bank settled it. So a transaction's day is the
+earliest that any of its reports gave, also a pending one that has posted since. Beacon exports that day.
+Plaid has it for some banks. For others, such as SoFi, a posted transaction only has the day it posted, so
+one that KyFy never saw pending is dated a few days late.
+
+The day is never converted between time zones. Most transactions have no time of day: Beacon exports
+none, and Plaid passes one on for some banks only. `time` holds it in UTC when it belongs to the date we
+use. A bank's midnight means it doesn't know, so it's dropped, and the hour a transaction posted isn't
+taken for the hour of the purchase.
 
 The page shows a time in the browser's time zone, and only if it falls on the transaction's day there.
 Without one, a row shows none.
@@ -192,9 +195,9 @@ recognizes its transactions.
 ## Sources never overwrite the user
 
 `take_in` in `crates/server/src/store/ledger.rs` stores what a source delivers. Then it works out each
-transaction again from its reports: Plaid decides the date, amount and whether it's pending, and
-Beacon decides the description, note, merchant, category and bucket. An edit in KyFy is stored
-apart from both and wins.
+transaction again from its reports: Plaid decides the amount and whether it's pending, and Beacon
+decides the description, note, merchant, category and bucket. The [earliest date](#days-and-times)
+counts, whoever gave it. An edit in KyFy is stored apart from both and wins.
 
 A source's name for a merchant, category or bucket is looked up in `aliases`. Renaming one in KyFy
 changes only our name, so the next import still finds it.
