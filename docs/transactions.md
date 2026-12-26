@@ -29,6 +29,11 @@ none, and Plaid passes one on for some banks only. `time` holds it in UTC when i
 use. A bank's midnight means it doesn't know, so it's dropped, and the hour a transaction posted isn't
 taken for the hour of the purchase.
 
+Chase's times are US Eastern, but Plaid passes them on as UTC, so KyFy converts them (`time_of_day` in
+`crates/server/src/plaid.rs`). Emails that confirmed orders showed it. Chase sends no time for the hours
+before 10:00 Eastern, so a purchase from about 9 PM to 7 AM Pacific has none. Another bank's times need such a
+check too.
+
 The page shows a time in the browser's time zone, and only if it falls on the transaction's day there.
 Without one, a row shows none.
 

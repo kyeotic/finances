@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
-use time::{OffsetDateTime, Time, UtcOffset};
+use time::{Date, Month, OffsetDateTime, Time, UtcOffset, Weekday};
 
 /// How long Plaid's page can be opened.
 const LINK_URL_SECS: i64 = 30 * 60;
@@ -267,18 +267,38 @@ struct PlaidCategory {
     detailed: String,
 }
 
+/// The bank whose times are US Eastern, though Plaid says they are UTC (docs/transactions.md, "Days and
+/// times").
+const EASTERN_BANK: &str = "Chase";
+
+/// US Eastern time's offset on a day. The hour of the night when it changes isn't told apart.
+fn eastern(day: Date) -> Option<UtcOffset> {
+    let sunday_after = |month, d| {
+        Some(
+            Date::from_calendar_date(day.year(), month, d)
+                .ok()?
+                .next_occurrence(Weekday::Sunday),
+        )
+    };
+    let summer = sunday_after(Month::March, 7)?..sunday_after(Month::October, 31)?;
+    UtcOffset::from_hms(if summer.contains(&day) { -4 } else { -5 }, 0, 0).ok()
+}
+
 /// A time from Plaid in UTC. It passes on what the bank sends, and some banks send midnight for "no
 /// time".
-fn time_of_day(at: &str) -> Option<String> {
-    let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+fn time_of_day(at: &str, bank: Option<&str>) -> Option<String> {
+    let mut at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
     if at.time() == Time::MIDNIGHT {
         return None;
+    }
+    if bank == Some(EASTERN_BANK) {
+        at = at.replace_offset(eastern(at.date())?);
     }
     let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
     at.to_offset(UtcOffset::UTC).format(format).ok()
 }
 
-fn report(payload: &Value) -> Result<NewReport> {
+fn report(payload: &Value, bank: Option<&str>) -> Result<NewReport> {
     let t = PlaidTransaction::deserialize(payload).context("unexpected transaction from Plaid")?;
     let merchant = t.merchant_name.filter(|m| !m.trim().is_empty());
     // The time that goes with the date we use: the hour it posted says nothing about the purchase.
@@ -292,7 +312,7 @@ fn report(payload: &Value) -> Result<NewReport> {
         replaces: t.pending_transaction_id,
         posted_date: (!t.pending).then(|| t.date.clone()),
         date: t.authorized_date.unwrap_or(t.date),
-        time: at.as_deref().and_then(time_of_day),
+        time: at.as_deref().and_then(|at| time_of_day(at, bank)),
         amount_cents: -(t.amount * 100.0).round() as i64,
         pending: t.pending,
         raw_description: t.original_description.unwrap_or_else(|| t.name.clone()),
@@ -714,7 +734,7 @@ impl Plaid {
                 }
             }
             for t in page.added.iter().chain(&page.modified) {
-                reports.push(report(t)?);
+                reports.push(report(t, item.institution.as_deref())?);
             }
             removed.extend(page.removed.into_iter().map(|r| r.transaction_id));
             cursor = page.next_cursor;
@@ -1129,7 +1149,7 @@ mod tests {
                 t["authorized_date"] = json!(authorized_date);
                 t["authorized_datetime"] = json!(authorized);
                 t["datetime"] = json!(posted);
-                report(&t).unwrap().time
+                report(&t, None).unwrap().time
             };
         let day = Some("2026-03-02");
         let evening = Some("2026-03-02T19:41:30-08:00");
@@ -1145,6 +1165,22 @@ mod tests {
         assert_eq!(time(day, Some("2026-03-02T00:00:00Z"), None), None);
         assert_eq!(time(day, Some("2026-03-02T00:00:00-08:00"), None), None);
         assert_eq!(time(day, None, None), None);
+    }
+
+    #[test]
+    fn chases_times_are_eastern_whatever_plaid_says() {
+        let chase = |at| time_of_day(at, Some("Chase"));
+        for (sent, utc) in [
+            // Around both changes of the clocks in 2026: March 8 and November 1.
+            ("2026-03-07T12:00:00Z", "2026-03-07T17:00:00Z"),
+            ("2026-03-08T12:00:00Z", "2026-03-08T16:00:00Z"),
+            ("2026-10-31T23:30:00Z", "2026-11-01T03:30:00Z"),
+            ("2026-11-01T12:00:00Z", "2026-11-01T17:00:00Z"),
+        ] {
+            assert_eq!(chase(sent).as_deref(), Some(utc), "{sent}");
+            assert_eq!(time_of_day(sent, Some("Other")).as_deref(), Some(sent));
+        }
+        assert_eq!(chase("2026-03-08T00:00:00Z"), None, "it doesn't know");
     }
 
     #[tokio::test]
