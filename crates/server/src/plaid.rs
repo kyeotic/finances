@@ -3,7 +3,8 @@
 //! It uses Hosted Link: the browser goes to a page on Plaid's site and comes back to `/accounts`, so
 //! the UI loads nothing from another origin. The server then asks Plaid for the session's result and
 //! exchanges its public token. Plaid's webhook would deliver it too, but Cloudflare Access is in the
-//! way. For the same reason the server fetches transactions every hour, instead of when Plaid has new ones.
+//! way. For the same reason the server fetches transactions every few minutes, instead of when Plaid has
+//! new ones.
 //!
 //! The access token never leaves the server, and the database only holds it sealed with
 //! `PLAID_TOKEN_KEY`.
@@ -33,8 +34,8 @@ const LINK_URL_SECS: i64 = 30 * 60;
 const PUBLIC_TOKEN_SECS: i64 = 30 * 60;
 /// The most history Plaid gives. It can't be raised once an item is linked.
 const HISTORY_DAYS: u32 = 730;
-/// Fetching is part of the monthly fee, and Plaid itself checks a bank one to four times a day.
-const FETCH_EVERY: Duration = Duration::from_secs(3600);
+/// Fetching is part of the monthly fee, and far below Plaid's limit of 15 requests a minute for each bank.
+const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// Plaid. Off unless `PLAID_ENV` is set.
 #[derive(Args, Clone)]
@@ -365,7 +366,7 @@ fn token_aad(item_id: &str) -> String {
     format!("plaid/access-token/v1/{item_id}")
 }
 
-/// Fetch for everyone, now and then every hour.
+/// Fetch for everyone, now and then every [`FETCH_EVERY`].
 pub fn spawn(plaid: Arc<Plaid>, db: Database) {
     tokio::spawn(async move {
         loop {
@@ -404,7 +405,8 @@ impl Plaid {
         Ok(Self {
             http: reqwest::Client::builder()
                 .default_headers(headers)
-                .timeout(Duration::from_secs(30))
+                // `/transactions/refresh` waits for the bank, now and then for over 30 seconds.
+                .timeout(Duration::from_secs(60))
                 .build()?,
             environment,
             base_url: base_url.into(),
@@ -624,6 +626,25 @@ impl Plaid {
         }
     }
 
+    /// Make Plaid check a bank now, then fetch. Plaid charges for this every time, so only do it when the
+    /// user asks. It also renews the balances that `/accounts/get` has.
+    pub async fn refresh(&self, db: &Database, user_id: &str, id: &str) -> Result<Imported> {
+        let item = self.item(db, user_id, id).await?;
+        let request = json!({ "access_token": self.access_token(&item)? });
+        self.call::<Value>("/transactions/refresh", request).await?;
+        let mut done = self.sync(db, user_id).await?;
+        // Plaid answers a few seconds before it has the new transactions, and doesn't say if there are
+        // any. The next fetch gets those that take longer.
+        for _ in 0..5 {
+            if done != Imported::default() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            done = self.sync(db, user_id).await?;
+        }
+        Ok(done)
+    }
+
     /// Fetch what changed at each of the user's banks since the last time. One that fails doesn't
     /// hold up the others.
     pub async fn sync(&self, db: &Database, user_id: &str) -> Result<Imported> {
@@ -786,6 +807,9 @@ mod tests {
         expired: bool,
         no_balances: bool,
         removed: bool,
+        refreshes: usize,
+        /// How many more syncs bring nothing before what a refresh found.
+        late: Option<usize>,
     }
     type Shared = Arc<Mutex<Fake>>;
 
@@ -841,14 +865,24 @@ mod tests {
                 s.removed = true;
                 json!({ "request_id": "r3" })
             }
+            "/transactions/refresh" if body["access_token"] == TOKEN => {
+                s.refreshes += 1;
+                s.late = Some(1);
+                json!({ "request_id": "r4" })
+            }
             "/transactions/sync" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
             // Two pages, then nothing new.
             "/transactions/sync" if body["access_token"] == TOKEN => {
                 let (added, next, more) = match body["cursor"].as_str().unwrap() {
                     "" => (vec![transaction("t1", 12.345, "2026-03-04")], "c1", true),
                     "c1" => (vec![transaction("t2", -1500.0, "2026-03-05")], "c2", false),
+                    "c2" if s.late == Some(0) => {
+                        (vec![transaction("t3", 7.0, "2026-03-06")], "c3", false)
+                    }
+                    "c3" => (vec![], "c3", false),
                     _ => (vec![], "c2", false),
                 };
+                s.late = s.late.map(|n| n.saturating_sub(1));
                 json!({
                     "accounts": [{ "account_id": "acc-1", "name": "Checking", "mask": "0000", "subtype": "checking" }],
                     "added": added, "modified": [], "removed": [], "next_cursor": next, "has_more": more,
@@ -1101,6 +1135,33 @@ mod tests {
         let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
         plaid.remove(&db, &user, &item.id).await.unwrap();
         assert!(db.plaid_items(&user, "sandbox").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn plaid_checks_a_bank_only_when_its_user_asks() {
+        let (fake, plaid, _, db, user) = setup("secret").await;
+        fake.lock().unwrap().done = true;
+        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid.collect_links(&db, &user).await.unwrap();
+        plaid.sync_everyone(&db).await;
+        assert_eq!(fake.lock().unwrap().refreshes, 0, "each one costs money");
+
+        let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
+        db.upsert_oidc_user("a", None, None).await.unwrap();
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(plaid.refresh(&db, &other, &item.id).await.is_err());
+        assert_eq!(fake.lock().unwrap().refreshes, 0, "not theirs");
+
+        let waiting = db.unassigned_accounts(&user, true).await.unwrap();
+        let assign = AssignAccount {
+            id: waiting[0].id.clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+        plaid.sync(&db, &user).await.unwrap();
+        let done = plaid.refresh(&db, &user, &item.id).await.unwrap();
+        assert_eq!(done.added, 1, "it waits for what Plaid finds");
+        assert_eq!(fake.lock().unwrap().refreshes, 1);
     }
 
     #[test]

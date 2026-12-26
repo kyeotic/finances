@@ -103,7 +103,7 @@ gives the payer's transactions to another merchant, the schedule follows, like a
 The user can also fund without a deposit, and one that comes a few days later then doesn't. A funding
 that is undone keeps its row, so that its deposit doesn't fund again, nor another of the same day.
 
-A deposit funds as soon as KyFy has it. That's within an hour of Plaid seeing it
+A deposit funds as soon as KyFy has it. That's within minutes of Plaid seeing it
 ([`plaid.md`](plaid.md#fetching-transactions)).
 
 ## The target

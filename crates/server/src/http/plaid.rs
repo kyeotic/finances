@@ -17,6 +17,7 @@ pub fn routes() -> Router<AppState> {
         .route("/items", get(items))
         .route("/items/{id}", delete(remove))
         .route("/items/{id}/link", post(start_again))
+        .route("/items/{id}/refresh", post(refresh))
         .route("/link", post(start))
         .route("/link/finish", post(finish))
         .route("/sync", post(sync))
@@ -99,11 +100,26 @@ async fn finish(
 }
 
 async fn sync(State(s): State<AppState>, Sess(session): Sess) -> Result<Json<Imported>, Failed> {
-    let done = configured(&s)?
-        .sync(&s.db, &session.uid)
-        .await
-        .map_err(plaid_failed)?;
+    let done = configured(&s)?.sync(&s.db, &session.uid).await;
+    fetched(s, session.uid, done)
+}
+
+async fn refresh(
+    State(s): State<AppState>,
+    Sess(session): Sess,
+    Path(id): Path<String>,
+) -> Result<Json<Imported>, Failed> {
+    let done = configured(&s)?.refresh(&s.db, &session.uid, &id).await;
+    fetched(s, session.uid, done)
+}
+
+fn fetched(
+    s: AppState,
+    user_id: String,
+    done: anyhow::Result<Imported>,
+) -> Result<Json<Imported>, Failed> {
+    let done = done.map_err(plaid_failed)?;
     // Its logos are kept here too, but nobody has to wait for them.
-    tokio::spawn(logos::save_missing(s.db, session.uid));
+    tokio::spawn(logos::save_missing(s.db, user_id));
     Ok(Json(done))
 }

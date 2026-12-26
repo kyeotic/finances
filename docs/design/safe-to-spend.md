@@ -19,5 +19,7 @@ Chosen while building it:
   bank wants a new login.
 - A checking account without a balance is "Unknown" and left out, and the page says so. It also says how many
   envelopes have no balance, because the number is then too high.
+- It has no refresh button. kyeotic had it removed once KyFy fetched by itself. The paid one is beside each
+  bank on `/accounts`, where he asked for a big warning.
 - The choice of checking or savings is beside each account on `/accounts`. A card has its
   [envelope](envelopes.md#credit-cards) there.

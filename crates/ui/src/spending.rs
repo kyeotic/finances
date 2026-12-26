@@ -2,7 +2,6 @@
 
 use crate::accounts::full_name;
 use crate::{Nav, api, money, when};
-use finances_api::ledger::Imported;
 use finances_api::spending::{AccountBalance, SafeToSpend};
 use leptos::prelude::*;
 
@@ -24,11 +23,6 @@ pub fn SpendingPage() -> impl IntoView {
     let safe = LocalResource::new(|| async {
         api::get::<SafeToSpend>(&format!("/api/safe-to-spend?day={}", when::today())).await
     });
-    let refresh = Action::new_local(move |_: &()| async move {
-        let done = api::post::<_, Imported>("/api/plaid/sync", &()).await;
-        safe.refetch();
-        done
-    });
     view! {
         <Nav />
         <main class="page narrow">
@@ -48,18 +42,7 @@ pub fn SpendingPage() -> impl IntoView {
                         >
                             {safe.cents.map_or("Not known yet".into(), money)}
                         </p>
-                        <div class="bar as-of">
-                            {as_of.map(|at| view! { <span>"Balance from " {at}</span> })}
-                            <button
-                                disabled=move || refresh.pending().get()
-                                on:click=move |_| {
-                                    refresh.dispatch_local(());
-                                }
-                            >
-                                {move || if refresh.pending().get() { "Refreshing…" } else { "Refresh" }}
-                            </button>
-                        </div>
-                        {move || refresh.value().get().map(outcome)}
+                        {as_of.map(|at| view! { <p class="as-of">"Balance from " {at}</p> })}
                         <Notices safe=safe.clone() />
                         <Parts safe />
                     }
@@ -67,29 +50,6 @@ pub fn SpendingPage() -> impl IntoView {
                 }
             }}
         </main>
-    }
-}
-
-/// What went wrong with a refresh, if anything.
-fn outcome(done: Result<Imported, String>) -> impl IntoView {
-    let (failed, needs_accounts) = match done {
-        Ok(done) => (
-            [done.failed, done.balances_failed].concat(),
-            done.needs_accounts,
-        ),
-        Err(e) => (vec![e], false),
-    };
-    view! {
-        {failed.into_iter().map(|e| view! { <p role="alert">{e}</p> }).collect_view()}
-        {needs_accounts
-            .then(|| {
-                view! {
-                    <p class="notice">
-                        "A bank has an account that's new here. Say which one it is under " <a href="/accounts">"Accounts"</a>
-                        "."
-                    </p>
-                }
-            })}
     }
 }
 

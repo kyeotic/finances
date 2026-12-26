@@ -45,14 +45,19 @@ Its balances are forgotten, so they no longer count as safe to spend.
 ## Fetching transactions
 
 The server asks Plaid for what changed at each bank since the last time (`/transactions/sync`), when it
-starts and then every hour, for every user. **Get new transactions** on `/accounts` (`POST
+starts and then every 5 minutes, for every user. **Get new transactions** on `/accounts` (`POST
 /api/plaid/sync`) does it right away. `/accounts` shows when each bank was last fetched, when Plaid itself
 last heard from it, and why a fetch failed. A fetch whose [balances](safe-to-spend.md#balances) fail still
 counts, as the transactions are in.
 
 Fetching is part of the monthly fee. It only collects what Plaid has: Plaid checks a bank by itself, usually
-one to four times a day. Making it check now (`/transactions/refresh`) or asking for a real-time balance
-(`/accounts/balance/get`) costs money every time, so the server never does either.
+one to four times a day. Each fetch makes three requests for a bank, and Plaid allows
+[15 a minute](https://plaid.com/docs/errors/rate-limit-exceeded/) of the scarcest.
+
+**Hard refresh** next to a bank (`POST /api/plaid/items/{id}/refresh`) makes Plaid check it now
+(`/transactions/refresh`) and then fetches. Plaid charges for that every time, so the page warns first and the
+server never does it by itself. It also renews the saved balances, so there's no need to pay for
+`/accounts/balance/get` as well.
 
 The first time, the user chooses which account each of the bank's accounts is, and nothing is stored before
 that. That choice can't be undone, so take a `just prod-backup` before linking a bank whose accounts are
@@ -62,8 +67,7 @@ Plaid needs a minute or so after linking to collect a bank's history, up to 24 m
 [`docs/transactions.md`](transactions.md) says how the transactions are stored. Those of made-up banks
 are marked, and don't show in production.
 
-A sync also saves the accounts' [balances](safe-to-spend.md#balances). **Refresh** on the first page is the
-same sync.
+A sync also saves the accounts' [balances](safe-to-spend.md#balances).
 
 ## Access tokens
 

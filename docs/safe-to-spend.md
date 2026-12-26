@@ -24,7 +24,7 @@ Each sync also saves what Plaid has for the bank's accounts, after its transacti
   bank wants a new login. The time of the sync isn't the balance's age. Plaid hears from a bank about once a
   day, so syncing more often doesn't make it newer.
 - `/accounts/get` has the balances. `/accounts/balance/get` would ask the bank itself, but each call costs
-  money.
+  money. So does a [hard refresh](plaid.md#fetching-transactions), which renews these too.
 
 `available` counts, or `current` if the bank gives no other. `available` normally has pending charges taken
 off, as the envelopes do. The balances of cards, loans and investments aren't kept.

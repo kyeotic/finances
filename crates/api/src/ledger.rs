@@ -58,7 +58,7 @@ pub struct AssignAccount {
 }
 
 /// What an import did: `POST /api/import/beacon` (the CSV file as the body) and `POST
-/// /api/plaid/sync`.
+/// /api/plaid/sync`, and `POST /api/plaid/items/{id}/refresh`, which costs money.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Imported {
     /// Transactions we didn't have.

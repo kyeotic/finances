@@ -434,11 +434,9 @@ td.name > .logo {
 .safe.out { color: var(--out); }
 .safe.unsure { color: var(--muted); }
 .as-of {
-  gap: 6px 12px;
   margin: 6px 0 20px;
   color: var(--muted);
 }
-.as-of button { height: 32px; padding: 0 12px; color: var(--ink); }
 .notice {
   padding: 10px 14px;
   border: 1px solid var(--accent);
@@ -1114,11 +1112,15 @@ td.name > div {
   font-weight: 400;
   text-align: right;
 }
+.banks li { flex-wrap: wrap; }
 .banks li > button { flex: none; }
 .kind { flex: none; width: 190px; }
 .banks li > div { flex: 1; }
 .banks li small { display: block; font-weight: 400; }
 .banks li > .quiet { margin: 0 -14px 0 -8px; }
+.banks .notice { flex: 1 0 100%; font-weight: 400; }
+.banks .notice strong { font-size: 20px; }
+.banks .notice p { margin: 4px 0 12px; }
 .list label {
   display: flex;
   flex: 1;
@@ -1332,7 +1334,8 @@ td.name > div {
   .accounts li > a { flex: 1; }
   .kind { width: 160px; }
   .accounts li > small { order: 1; }
-  .banks li { flex-wrap: wrap; gap: 8px 12px; }
+  .banks li { gap: 8px; }
+  .banks li > button { padding: 0 10px; }
   .banks li > div { flex: 1 0 calc(100% - 48px); }
   .banks li > .quiet { margin: 0; }
 }

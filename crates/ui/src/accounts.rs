@@ -33,6 +33,8 @@ async fn load() -> Result<(Option<String>, Vec<LinkedItem>), String> {
 #[derive(Clone)]
 enum Import {
     Plaid,
+    /// Has Plaid check the bank with this id first, which costs money.
+    HardRefresh(String),
     Beacon(web_sys::File),
 }
 
@@ -85,10 +87,17 @@ pub fn Accounts() -> impl IntoView {
     let last = StoredValue::new_local(None::<Import>);
     let import = Action::new_local(move |from: &Import| {
         let from = from.clone();
-        last.set_value(Some(from.clone()));
+        last.set_value(Some(match &from {
+            // Repeating it would cost a second fee, and Plaid has checked the bank by then.
+            Import::HardRefresh(_) => Import::Plaid,
+            other => other.clone(),
+        }));
         async move {
             let done = match from {
                 Import::Plaid => api::post::<_, Imported>("/api/plaid/sync", &()).await,
+                Import::HardRefresh(id) => {
+                    api::post(&format!("/api/plaid/items/{id}/refresh"), &()).await
+                }
                 Import::Beacon(file) => api::post_file("/api/import/beacon", file).await,
             };
             accounts.refetch();
@@ -211,7 +220,7 @@ pub fn Accounts() -> impl IntoView {
                             view! { <p class="empty">"No bank linked yet."</p> }.into_any()
                         } else {
                             view! {
-                                <ul class="list banks">{items.into_iter().map(|item| row(item, link, remove)).collect_view()}</ul>
+                                <ul class="list banks">{items.into_iter().map(|item| row(item, link, remove, import)).collect_view()}</ul>
                                 <button
                                     class="primary"
                                     disabled=move || import.pending().get()
@@ -395,7 +404,9 @@ fn row(
     item: LinkedItem,
     link: Action<Option<String>, Result<(), String>>,
     remove: Action<String, Result<(), String>>,
+    import: Action<Import, Result<Imported, String>>,
 ) -> impl IntoView {
+    let asking = RwSignal::new(false);
     let fetched = match &item.fetched_at {
         Some(at) => format!("Last fetched {}", when::lately(at)),
         None => "Not fetched yet".into(),
@@ -414,6 +425,8 @@ fn row(
          Linking it again later adds the fee again."
     );
     let id = item.id.clone();
+    let refresh_id = item.id.clone();
+    let pay = format!("Pay to refresh {bank}");
     view! {
         <li>
             <Logo name=bank.clone() logo=None />
@@ -421,6 +434,9 @@ fn row(
                 {bank} <small>{fetched} {checked}</small>
                 {problem.map(|p| view! { <small role="alert">{p}</small> })}
             </div>
+            <button disabled=move || import.pending().get() on:click=move |_| asking.update(|a| *a = !*a)>
+                "Hard refresh"
+            </button>
             <button
                 disabled=move || link.pending().get()
                 on:click=move |_| {
@@ -440,6 +456,27 @@ fn row(
             >
                 "Remove"
             </button>
+            <section class="notice" hidden=move || !asking.get()>
+                <strong>"This costs money every time"</strong>
+                <p>
+                    "Plaid charges a fee for each hard refresh, on top of the monthly one, even if there's nothing new. \
+                    It makes Plaid check the bank now for transactions and balances. KyFy already gets what Plaid has \
+                    every 5 minutes, for free."
+                </p>
+                <div class="bar">
+                    <button
+                        class="primary"
+                        disabled=move || import.pending().get()
+                        on:click=move |_| {
+                            asking.set(false);
+                            import.dispatch_local(Import::HardRefresh(refresh_id.clone()));
+                        }
+                    >
+                        {pay}
+                    </button>
+                    <button on:click=move |_| asking.set(false)>"Cancel"</button>
+                </div>
+            </section>
         </li>
     }
 }
