@@ -128,3 +128,11 @@ pub fn moment(time: &str) -> String {
     let day = short(&format!("{year}-{:02}-{day:02}", month + 1));
     format!("{day}, {}", hour_and_minute(&at))
 }
+
+/// The day of a file's time where the browser is, and how many minutes its clock was behind UTC.
+pub fn saved(ms: f64) -> (String, i64) {
+    let at = Date::new(&ms.into());
+    let (year, month, day) = ymd(&at);
+    let day = format!("{year}-{:02}-{day:02}", month + 1);
+    (day, at.get_timezone_offset() as i64)
+}

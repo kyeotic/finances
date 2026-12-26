@@ -1,10 +1,11 @@
 //! `/envelopes`: what's in each envelope, how it's filled, and the income that does it.
 
+use crate::buckets::BeaconBuckets;
 use crate::ledger::{Choose, category_name};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes, Frequency,
-    FundNow, Move, NewEnvelope, Payer, Rule, Schedule, ScheduleSettings,
+    FundNow, Move, NewEnvelope, Payer, Repeat, Rule, Schedule, ScheduleSettings, Target,
 };
 use finances_api::ledger::{Label, LabelRef};
 use leptos::prelude::*;
@@ -19,13 +20,28 @@ fn frequency_name(f: Frequency) -> &'static str {
     }
 }
 
-const REPEATS: [(&str, &str); 5] = [
-    ("1", "Every month"),
-    ("3", "Every 3 months"),
-    ("6", "Every 6 months"),
-    ("12", "Every year"),
-    ("24", "Every 2 years"),
+const REPEATS: [Repeat; 8] = [
+    Repeat::Weeks(1),
+    Repeat::Weeks(2),
+    Repeat::Months(1),
+    Repeat::Months(2),
+    Repeat::Months(3),
+    Repeat::Months(6),
+    Repeat::Months(12),
+    Repeat::Months(24),
 ];
+
+fn repeat_name(repeat: Repeat) -> String {
+    let (n, unit) = match repeat {
+        Repeat::Weeks(n) => (n, "week"),
+        Repeat::Months(n) if n % 12 == 0 => (n / 12, "year"),
+        Repeat::Months(n) => (n, "month"),
+    };
+    match n {
+        1 => format!("Every {unit}"),
+        _ => format!("Every {n} {unit}s"),
+    }
+}
 
 /// `$1,234.5` as 123450.
 fn cents(text: &str) -> Result<i64, String> {
@@ -53,31 +69,18 @@ fn typed(cents: i64) -> String {
 }
 
 /// What an envelope's rule does, in a few words.
-fn rule_text(rule: &Rule) -> String {
-    match rule {
-        Rule::Fixed { cents, stop_cents } => {
-            let stop = stop_cents.map(|s| format!(", up to {}", money(s)));
-            format!("{} each time{}", money(*cents), stop.unwrap_or_default())
-        }
-        Rule::ReadyBy {
-            cents,
-            due,
-            repeat_months,
-        } => {
-            let repeat = repeat_months.map(|m| {
-                let known = REPEATS.iter().find(|(n, _)| *n == m.to_string());
-                let text = known.map_or(format!("every {m} months"), |(_, t)| t.to_lowercase());
-                format!(", then {text}")
-            });
-            format!(
-                "{} by {}{}",
-                money(*cents),
-                when::short(due),
-                repeat.unwrap_or_default()
-            )
-        }
-    }
+pub fn rule_name(rule: &Rule) -> String {
+    let (what, stop) = match rule {
+        Rule::Fixed { cents, stop_cents } => (format!("{} each time", money(*cents)), stop_cents),
+        Rule::ReadyBy => ("Reaches the target".into(), &None),
+        Rule::CatchUp { stop_cents } => ("Flexible catch-up".into(), stop_cents),
+    };
+    let stop = stop.map(|s| format!(", up to {}", money(s)));
+    what + &stop.unwrap_or_default()
 }
+
+/// The page's envelopes and schedules, all categories and all merchants.
+type Everything = StoredValue<(Envelopes, Vec<Label>, Vec<Label>)>;
 
 #[component]
 pub fn EnvelopesPage() -> impl IntoView {
@@ -85,6 +88,7 @@ pub fn EnvelopesPage() -> impl IntoView {
         api::get::<Envelopes>(&format!("/api/envelopes?day={}", when::today())).await
     });
     let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
+    let merchants = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/merchants"));
     let refresh = move || list.refetch();
     let open = RwSignal::new(None::<String>);
     let name = RwSignal::new(String::new());
@@ -116,7 +120,8 @@ pub fn EnvelopesPage() -> impl IntoView {
                         }
                     }
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
-                    let everything = StoredValue::new((all.clone(), categories));
+                    let merchants = merchants.get().and_then(Result::ok).unwrap_or_default();
+                    let everything = StoredValue::new((all.clone(), categories, merchants));
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
                     let none = rest.is_empty();
                     let table = move |rows: Vec<Envelope>| {
@@ -158,6 +163,7 @@ pub fn EnvelopesPage() -> impl IntoView {
                         .into_any()
                 }
             }}
+            <BeaconBuckets list refresh />
         </main>
     }
 }
@@ -165,24 +171,34 @@ pub fn EnvelopesPage() -> impl IntoView {
 #[component]
 fn Table(
     rows: Vec<Envelope>,
-    /// All envelopes and schedules, and all categories.
-    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    everything: Everything,
     open: RwSignal<Option<String>>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let row = move |e: Envelope| {
         let id = StoredValue::new(e.id.clone());
         let is_open = move || open.get() == Some(id.get_value());
-        let categories: Vec<_> = e.categories.iter().map(|c| c.name.clone()).collect();
+        let labels = e.merchants.iter().chain(&e.categories);
+        let labels: Vec<_> = labels.map(|l| l.name.clone()).collect();
+        let balance = e.balance_cents;
+        let target = e.target.as_ref().map(|t| {
+            let due = e.next_due.as_deref();
+            let due = due.map(|due| format!(" by {}", when::short(due)));
+            let part = balance.unwrap_or(0).clamp(0, t.cents) * 100 / t.cents.max(1);
+            view! {
+                <small>{format!("of {}{}", money(t.cents), due.unwrap_or_default())}</small>
+                <span class="fill" style=format!("--part: {part}%")></span>
+            }
+        });
         let form = e.clone();
         view! {
             <tr>
                 <td class="name">
                     <a href=format!("/transactions?envelope={}", e.id)>{e.name}</a>
                 </td>
-                <td class="holds">{categories.join(", ")}</td>
+                <td class="holds">{labels.join(", ")}</td>
                 <td class="how">
-                    {e.funding.map(|f| rule_text(&f.rule))}
+                    {e.funding.map(|f| rule_name(&f.rule))}
                     {(e.next_cents > 0).then(|| view! { <small>{format!("+{} next", money(e.next_cents))}</small> })}
                 </td>
                 <td class="number">
@@ -190,6 +206,7 @@ fn Table(
                         Some(b) => view! { <span class="amount" class:out=b < 0>{money(b)}</span> }.into_any(),
                         None => view! { <small>"Not set"</small> }.into_any(),
                     }}
+                    {target}
                 </td>
                 <td class="tools">
                     <button
@@ -222,12 +239,16 @@ fn Table(
         .chunk_by(|a, b| a.group == b.group)
         .map(|group| {
             let name = group[0].group.clone().unwrap_or("No group".into());
+            let color = group[0]
+                .group_color
+                .clone()
+                .map(|c| format!("--group: {c}"));
             view! {
                 <tbody>
                     {grouped
                         .then(|| {
                             view! {
-                                <tr class="heading">
+                                <tr class="heading" class:colored=color.is_some() style=color.clone()>
                                     <th colspan="5" scope="rowgroup">{name}</th>
                                 </tr>
                             }
@@ -242,7 +263,7 @@ fn Table(
             <thead>
                 <tr>
                     <th>"Name"</th>
-                    <th>"Categories"</th>
+                    <th>"Spending"</th>
                     <th>"Funding"</th>
                     <th class="number">"Balance"</th>
                     <th class="tools"></th>
@@ -256,7 +277,7 @@ fn Table(
 #[component]
 fn EditEnvelope(
     e: Envelope,
-    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    everything: Everything,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
     close: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -265,60 +286,53 @@ fn EditEnvelope(
     let group = RwSignal::new(e.group.clone().unwrap_or_default());
     let had = e.balance_cents;
     let balance = RwSignal::new(had.map(typed).unwrap_or_default());
-    let chosen = RwSignal::new(
-        e.categories
-            .iter()
-            .map(|c| c.id.clone())
-            .collect::<Vec<_>>(),
-    );
+    let ids = |labels: &[LabelRef]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+    let categories = RwSignal::new(ids(&e.categories));
+    let merchants = RwSignal::new(ids(&e.merchants));
+    let target = e.target.clone();
+    let due = target.as_ref().and_then(|t| t.due.clone());
+    let due = RwSignal::new(due.unwrap_or_default());
+    let repeat = RwSignal::new(target.as_ref().and_then(|t| t.repeat));
+    let target = RwSignal::new(target.map(|t| typed(t.cents)).unwrap_or_default());
 
-    let schedules = everything.with_value(|(all, _)| all.schedules.clone());
+    let schedules = everything.with_value(|(all, ..)| all.schedules.clone());
     let first = schedules.first().map(|s| s.id.clone()).unwrap_or_default();
     let schedule = RwSignal::new(e.funding.as_ref().map_or(first, |f| f.schedule_id.clone()));
-    let (mut was, mut amount, mut stop, mut due, mut repeat) =
-        ("", None, None, String::new(), String::new());
-    match e.funding.map(|f| f.rule) {
-        None => {}
-        Some(Rule::Fixed { cents, stop_cents }) => {
-            (was, amount, stop) = ("fixed", Some(cents), stop_cents);
-        }
-        Some(Rule::ReadyBy {
-            cents,
-            due: date,
-            repeat_months,
-        }) => {
-            (was, amount, due) = ("by", Some(cents), date);
-            repeat = repeat_months.map(|m| m.to_string()).unwrap_or_default();
-        }
-    }
+    let (was, amount, stop) = match e.funding.map(|f| f.rule) {
+        None => ("", None, None),
+        Some(Rule::Fixed { cents, stop_cents }) => ("fixed", Some(cents), stop_cents),
+        Some(Rule::ReadyBy) => ("ready_by", None, None),
+        Some(Rule::CatchUp { stop_cents }) => ("catch_up", None, stop_cents),
+    };
     let kind = RwSignal::new(was.to_string());
     let amount = RwSignal::new(amount.map(typed).unwrap_or_default());
     let stop = RwSignal::new(stop.map(typed).unwrap_or_default());
-    let due = RwSignal::new(due);
-    let repeat = RwSignal::new(repeat);
 
     let save = Action::new_local(move |archived: &bool| {
         let archived = *archived;
         async move {
+            // An empty field is no amount.
+            let maybe = |field: RwSignal<String>| match field.get_untracked().trim() {
+                "" => Ok(None),
+                text => cents(text).map(Some),
+            };
+            let target = maybe(target)?.map(|cents| {
+                let due = Some(due.get_untracked()).filter(|due| !due.is_empty());
+                Target {
+                    cents,
+                    repeat: repeat.get_untracked().filter(|_| due.is_some()),
+                    due,
+                }
+            });
             let rule = match kind.get_untracked().as_str() {
                 "fixed" => Some(Rule::Fixed {
                     cents: cents(&amount.get_untracked())?,
-                    stop_cents: match stop.get_untracked().trim() {
-                        "" => None,
-                        text => Some(cents(text)?),
-                    },
+                    stop_cents: maybe(stop)?,
                 }),
-                "by" => {
-                    let due = due.get_untracked();
-                    if due.is_empty() {
-                        return Err("choose the day it has to be ready by".to_string());
-                    }
-                    Some(Rule::ReadyBy {
-                        cents: cents(&amount.get_untracked())?,
-                        due,
-                        repeat_months: repeat.get_untracked().parse().ok(),
-                    })
-                }
+                "ready_by" => Some(Rule::ReadyBy),
+                "catch_up" => Some(Rule::CatchUp {
+                    stop_cents: maybe(stop)?,
+                }),
                 _ => None,
             };
             let balance = balance.get_untracked();
@@ -330,7 +344,9 @@ fn EditEnvelope(
                 name: name.get_untracked(),
                 group: Some(group.get_untracked()),
                 archived,
-                categories: chosen.get_untracked(),
+                categories: categories.get_untracked(),
+                merchants: merchants.get_untracked(),
+                target,
                 funding: rule.map(|rule| EnvelopeFunding {
                     schedule_id: schedule.get_untracked(),
                     rule,
@@ -346,56 +362,28 @@ fn EditEnvelope(
         }
     });
 
-    // A category in another envelope says so, as it leaves that one.
-    let options = StoredValue::new(everything.with_value(|(all, categories)| {
-        let option = |c: &Label| {
-            let its =
-                |e: &&Envelope| e.id != id.get_value() && e.categories.iter().any(|l| l.id == c.id);
-            let from = all.envelopes.iter().find(its);
-            let from = from.map(|e| format!(" (now in {})", e.name));
-            (c.id.clone(), category_name(c), from.unwrap_or_default())
+    // One in another envelope says so, as it leaves that one.
+    let options =
+        |labels: &[Label], its: fn(&Envelope) -> &[LabelRef], name: fn(&Label) -> String| {
+            everything.with_value(|(all, ..)| {
+                let others = all.envelopes.iter().filter(|e| e.id != id.get_value());
+                let from: HashMap<_, _> = others
+                    .flat_map(|e| its(e).iter().map(|l| (l.id.as_str(), &e.name)))
+                    .collect();
+                let option = |l: &Label| {
+                    let from = from.get(l.id.as_str());
+                    let from = from.map(|name| format!(" (now in {name})"));
+                    (l.id.clone(), name(l), from.unwrap_or_default())
+                };
+                labels.iter().map(option).collect::<Vec<_>>()
+            })
         };
-        categories.iter().map(option).collect::<Vec<_>>()
-    }));
-    let picked = move || {
-        let (mine, others): (Vec<_>, Vec<_>) = options
-            .get_value()
-            .into_iter()
-            .partition(|(id, ..)| chosen.with(|all| all.contains(id)));
-        let others = others
-            .into_iter()
-            .map(|(id, name, from)| (id, name + &from));
-        view! {
-            {mine
-                .into_iter()
-                .map(|(id, name, _)| {
-                    let label = format!("Remove {name}");
-                    view! {
-                        <button
-                            type="button"
-                            class="chip"
-                            aria-label=label
-                            on:click=move |_| chosen.update(|all| all.retain(|c| *c != id))
-                        >
-                            {name}
-                            " ×"
-                        </button>
-                    }
-                })
-                .collect_view()}
-            <select
-                aria-label="Add a category"
-                on:change=move |ev| {
-                    chosen.update(|all| all.push(event_target_value(&ev)));
-                    // The next one is added the same way.
-                    event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
-                }
-            >
-                <option value="">"Add a category"</option>
-                {others.map(|(id, name)| view! { <option value=id>{name}</option> }).collect_view()}
-            </select>
-        }
-    };
+    let (all_categories, all_merchants) = everything.with_value(|(_, categories, merchants)| {
+        (
+            options(categories, |e| &e.categories, category_name),
+            options(merchants, |e| &e.merchants, |l| l.name.clone()),
+        )
+    });
     let text = |label: &'static str, value: RwSignal<String>, placeholder: &'static str| {
         view! { <label>{label} <input inputmode="decimal" placeholder=placeholder bind:value=value /></label> }
     };
@@ -420,37 +408,28 @@ fn EditEnvelope(
                 </select>
             </label>
         };
-        Some(if kind == "fixed" {
-            view! {
-                {pick}
-                {text("Add each time ($)", amount, "0.00")}
-                {text("Stop at a balance of ($)", stop, "No limit")}
+        let explain = match kind.as_str() {
+            "fixed" => "Adds the same each time, whatever is in it.",
+            "ready_by" => {
+                "Spreads what's missing over the deposits before the target's day, and stops there."
             }
-            .into_any()
-        } else {
-            view! {
-                {pick}
-                {text("Have ready ($)", amount, "0.00")}
-                <label>"By" <input type="date" bind:value=due /></label>
-                <label>
-                    "Then again"
-                    <select on:change=move |ev| repeat.set(event_target_value(&ev))>
-                        <option value="">"Never"</option>
-                        {REPEATS
-                            .into_iter()
-                            .map(|(months, name)| {
-                                let selected = months == repeat.get_untracked();
-                                view! { <option value=months selected=selected>{name}</option> }
-                            })
-                            .collect_view()}
-                    </select>
-                </label>
+            _ => {
+                "Adds the same each time, and more if spending or a missed deposit put it behind. It goes on past the target."
             }
-            .into_any()
+        };
+        Some(view! {
+            {pick}
+            {(kind == "fixed").then(|| text("Add each time ($)", amount, "0.00"))}
+            {(kind != "ready_by").then(|| text("Stop at a balance of ($)", stop, "No limit"))}
+            <small class="wide">{explain}</small>
         })
     };
+    // One that isn't in the list, such as every 5 months, stays possible.
+    let own = repeat.get_untracked().filter(|r| !REPEATS.contains(r));
+    let repeats: Vec<_> = REPEATS.into_iter().chain(own).collect();
+    let again = StoredValue::new(repeats.clone());
     let archived = e.archived;
-    let mut groups: Vec<_> = everything.with_value(|(all, _)| {
+    let mut groups: Vec<_> = everything.with_value(|(all, ..)| {
         all.envelopes
             .iter()
             .filter_map(|e| e.group.clone())
@@ -470,7 +449,7 @@ fn EditEnvelope(
                 .then(|| {
                     view! {
                         <p class="wide">
-                            "Beacon doesn't export what's in an envelope. Give it a balance, and KyFy funds it and counts its transactions from the next day on."
+                            "Give it a balance, and KyFy funds it and counts its transactions from the next day on."
                         </p>
                     }
                 })}
@@ -480,15 +459,43 @@ fn EditEnvelope(
                 {groups.into_iter().map(|g| view! { <option value=g></option> }).collect_view()}
             </datalist>
             {text("Balance ($)", balance, "Not set")}
+            {text("Target ($)", target, "None")}
+            <label>"Needed by" <input type="date" bind:value=due /></label>
+            <label>
+                "Then again"
+                <select on:change=move |ev| {
+                    let i = event_target_value(&ev).parse::<usize>().ok();
+                    repeat.set(i.and_then(|i| again.with_value(|all| all.get(i).copied())));
+                }>
+                    <option value="">"Never"</option>
+                    {repeats
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, r)| {
+                            let selected = Some(r) == repeat.get_untracked();
+                            view! { <option value=i.to_string() selected=selected>{repeat_name(r)}</option> }
+                        })
+                        .collect_view()}
+                </select>
+            </label>
             <div class="wide">
                 <span>"Categories"</span>
-                <div class="bar">{picked}</div>
-                <small>"Transactions in these categories go here, from today on."</small>
+                <Pick options=all_categories chosen=categories label="Add a category" />
+            </div>
+            <div class="wide">
+                <span>"Merchants"</span>
+                <Pick options=all_merchants chosen=merchants label="Add a merchant" />
+                <small>"Transactions in these categories and from these merchants go here, from today on. A merchant wins over a category."</small>
             </div>
             <label>
                 "Funding"
                 <select disabled=no_schedule on:change=move |ev| kind.set(event_target_value(&ev))>
-                    {[("", "None"), ("fixed", "A fixed amount"), ("by", "Ready by a date")]
+                    {[
+                        ("", "None"),
+                        ("ready_by", "Reach the target"),
+                        ("catch_up", "Flexible catch-up"),
+                        ("fixed", "A fixed amount"),
+                    ]
                         .into_iter()
                         .map(|(value, name)| view! { <option value=value selected=value == was>{name}</option> })
                         .collect_view()}
@@ -517,13 +524,64 @@ fn EditEnvelope(
     }
 }
 
+/// Several of a list: each chosen one is a chip, and the others are in a `<select>`.
+#[component]
+fn Pick(
+    /// Id, name, and what else to say while it isn't chosen.
+    options: Vec<(String, String, String)>,
+    chosen: RwSignal<Vec<String>>,
+    label: &'static str,
+) -> impl IntoView {
+    let options = StoredValue::new(options);
+    let picked = move || {
+        let (mine, others): (Vec<_>, Vec<_>) = options
+            .get_value()
+            .into_iter()
+            .partition(|(id, ..)| chosen.with(|all| all.contains(id)));
+        let others = others
+            .into_iter()
+            .map(|(id, name, from)| (id, name + &from));
+        view! {
+            {mine
+                .into_iter()
+                .map(|(id, name, _)| {
+                    let label = format!("Remove {name}");
+                    view! {
+                        <button
+                            type="button"
+                            class="chip"
+                            aria-label=label
+                            on:click=move |_| chosen.update(|all| all.retain(|c| *c != id))
+                        >
+                            {name}
+                            " ×"
+                        </button>
+                    }
+                })
+                .collect_view()}
+            <select
+                aria-label=label
+                on:change=move |ev| {
+                    chosen.update(|all| all.push(event_target_value(&ev)));
+                    // The next one is added the same way.
+                    event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
+                }
+            >
+                <option value="">{label}</option>
+                {others.map(|(id, name)| view! { <option value=id>{name}</option> }).collect_view()}
+            </select>
+        }
+    };
+    view! { <div class="bar">{picked}</div> }
+}
+
 #[component]
 fn MoveMoney(
     from: StoredValue<String>,
-    everything: StoredValue<(Envelopes, Vec<Label>)>,
+    everything: Everything,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let others: Vec<_> = everything.with_value(|(all, _)| {
+    let others: Vec<_> = everything.with_value(|(all, ..)| {
         let others = all
             .envelopes
             .iter()

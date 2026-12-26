@@ -438,6 +438,21 @@ td.name > .logo {
 .envelopes .holds, .envelopes .how { color: var(--muted); }
 .envelopes .how small { display: block; white-space: nowrap; }
 .envelopes .heading + tr td { border-top-color: transparent; }
+.envelopes .number small { display: block; color: var(--muted); white-space: nowrap; }
+.envelopes .colored th { box-shadow: inset 4px 0 var(--group); }
+/* How much of the target is there. */
+.fill {
+  display: block;
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) 0 / var(--part) 100% no-repeat var(--band);
+}
+.plan .fills select { width: 100%; }
+.plan .problem { color: var(--ink); }
+.plan .how small { white-space: normal; }
+.beacon li { margin-bottom: 6px; }
+.beacon .plan { margin-top: 12px; }
 .envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
 .envelopes .editing .edit + .move { margin-top: 18px; }
 .archived { margin-top: 28px; }

@@ -1,6 +1,7 @@
 //! `/accounts`: the linked bank logins, linking another, importing transactions, and webhooks. Plaid's page
 //! returns here.
 
+use crate::buckets::ScriptSteps;
 use crate::logo::Logo;
 use crate::webhooks::Webhooks;
 use crate::{Nav, api, count, source_name, when};
@@ -196,7 +197,6 @@ const SAVE_LOGOS: &str = include_str!("beacon-logos.js");
 /// Imports merchants' logos from Beacon.
 #[component]
 fn BeaconLogos() -> impl IntoView {
-    let copied = RwSignal::new(false);
     let import = Action::new_local(|file: &web_sys::File| {
         let file = file.clone();
         async move { api::post_file::<ImportedLogos>("/api/import/beacon-logos", file).await }
@@ -204,22 +204,7 @@ fn BeaconLogos() -> impl IntoView {
     view! {
         <h3>"Merchants' logos"</h3>
         <p>"Beacon's export has no logos, but a script can save them from its web app:"</p>
-        <ol>
-            <li>
-                "Copy the script. "
-                <button on:click=move |_| {
-                    let _ = window().navigator().clipboard().write_text(SAVE_LOGOS);
-                    copied.set(true);
-                }>{move || if copied.get() { "Copied" } else { "Copy script" }}</button>
-            </li>
-            <li>
-                "Open "
-                <a href="https://app.dasbudget.com" target="_blank" rel="noreferrer">
-                    "Beacon's web app"
-                </a> ", log in and wait for your transactions."
-            </li>
-            <li>"Press F12, choose Console, paste the script and press Enter. It saves beacon-logos.json."</li>
-        </ol>
+        <ScriptSteps script=SAVE_LOGOS wait_for="transactions" saves="beacon-logos.json" />
         <label class="file">
             "Import beacon-logos.json "
             <input

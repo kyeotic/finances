@@ -1,6 +1,7 @@
 mod amazon;
 mod auth;
 mod beacon;
+mod buckets;
 mod claude;
 mod funding;
 mod http;

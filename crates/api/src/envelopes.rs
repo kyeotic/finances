@@ -43,20 +43,35 @@ impl Frequency {
     }
 }
 
+/// When a day comes again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repeat {
+    Weeks(u32),
+    Months(u32),
+}
+
+/// What an envelope should hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Target {
+    pub cents: i64,
+    /// `YYYY-MM-DD`, the day it's needed.
+    pub due: Option<String>,
+    /// `None`: `due` is once.
+    pub repeat: Option<Repeat>,
+}
+
 /// What a funding adds to an envelope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
     /// The same each time, up to a balance of `stop_cents`.
     Fixed { cents: i64, stop_cents: Option<i64> },
-    /// A share of what's missing, so that the envelope has `cents` by `due`.
-    ReadyBy {
-        cents: i64,
-        /// `YYYY-MM-DD`.
-        due: String,
-        /// `due` comes again every so many months. `None`: it's once.
-        repeat_months: Option<u32>,
-    },
+    /// A share of what's missing, so that the envelope reaches its target by the day it's due.
+    ReadyBy,
+    /// The same each time, or what `ReadyBy` adds if that's more. It doesn't stop at the target, only
+    /// at a balance of `stop_cents`. The target has to repeat.
+    CatchUp { stop_cents: Option<i64> },
 }
 
 /// How an envelope is funded.
@@ -72,11 +87,18 @@ pub struct Envelope {
     pub name: String,
     /// The heading it's under.
     pub group: Option<String>,
+    /// `#rrggbb`, the same for the whole group.
+    pub group_color: Option<String>,
     pub archived: bool,
     /// `None` until the user gives it one: until then it isn't funded, and counts nothing.
     pub balance_cents: Option<i64>,
     /// Their transactions go here.
     pub categories: Vec<LabelRef>,
+    /// Theirs too, whatever the category.
+    pub merchants: Vec<LabelRef>,
+    pub target: Option<Target>,
+    /// The target's day, or if that's over the next time it's due.
+    pub next_due: Option<String>,
     pub funding: Option<EnvelopeFunding>,
     /// What the next funding adds, if nothing changes before.
     pub next_cents: i64,
@@ -108,10 +130,42 @@ pub struct EnvelopeSettings {
     pub archived: bool,
     /// Ids. A category moves here from the envelope it had, for transactions from `day` on.
     pub categories: Vec<String>,
+    /// The same for merchants.
+    pub merchants: Vec<String>,
+    pub target: Option<Target>,
     pub funding: Option<EnvelopeFunding>,
     /// Make the balance this. `None` leaves it alone.
     pub balance_cents: Option<i64>,
     pub day: String,
+}
+
+/// What an import of Beacon's buckets would do. `POST /api/import/beacon-buckets/plan` works it out from
+/// the file that `beacon-buckets.js` saves and changes nothing. `POST /api/import/beacon-buckets` does
+/// it, as the user corrected it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BucketPlan {
+    /// When the file was saved. The balances are as of the end of this day.
+    pub day: String,
+    pub buckets: Vec<PlannedBucket>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedBucket {
+    /// Beacon's.
+    pub name: String,
+    /// The envelope to fill in. `None`: a new one with this name.
+    pub envelope_id: Option<String>,
+    pub group: Option<String>,
+    pub group_color: Option<String>,
+    /// It's a vault: its money is in savings. It gets no balance, target or funding.
+    pub archived: bool,
+    pub balance_cents: Option<i64>,
+    pub target: Option<Target>,
+    pub funding: Option<EnvelopeFunding>,
+    pub categories: Vec<LabelRef>,
+    pub merchants: Vec<LabelRef>,
+    /// What can't be brought over, for the user.
+    pub problems: Vec<String>,
 }
 
 /// `POST /api/envelopes/move` moves money from one envelope to another.

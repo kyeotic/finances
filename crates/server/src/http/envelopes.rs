@@ -1,14 +1,19 @@
 //! Envelopes, and the schedules that fund them.
 
 use super::{AppState, Failed, Sess};
+use crate::buckets;
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post, put};
 use finances_api::envelopes::{
-    Entry, EnvelopeSettings, Envelopes, FundNow, Move, NewEnvelope, Payer, ScheduleSettings,
+    BucketPlan, Entry, EnvelopeSettings, Envelopes, FundNow, Move, NewEnvelope, Payer,
+    ScheduleSettings,
 };
 use finances_api::ledger::LabelRef;
+use serde::Deserialize;
 
 type Answer<T> = Result<Json<T>, Failed>;
 
@@ -23,6 +28,8 @@ pub fn routes() -> Router<AppState> {
         .route("/funding/{id}", put(set_schedule).delete(delete_schedule))
         .route("/funding/{id}/fund", post(fund_now))
         .route("/fundings/{id}/undo", post(undo))
+        .route("/import/beacon-buckets/plan", post(plan_buckets))
+        .route("/import/beacon-buckets", post(import_buckets))
 }
 
 async fn envelopes(
@@ -110,4 +117,37 @@ async fn fund_now(
 
 async fn undo(State(s): State<AppState>, Sess(me): Sess, Path(id): Path<String>) -> Answer<()> {
     Ok(Json(s.db.undo_funding(&me.uid, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct SavedBuckets {
+    /// The income that funds them all.
+    schedule: String,
+    /// When the file was saved.
+    day: String,
+    /// How many minutes the user's clock is behind UTC.
+    behind: i64,
+}
+
+async fn plan_buckets(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Query(q): Query<SavedBuckets>,
+    file: Bytes,
+) -> Answer<BucketPlan> {
+    let frequency = s.db.frequency_of(&me.uid, &q.schedule).await?;
+    let buckets = buckets::read(&file, frequency, q.behind)
+        .map_err(|e| Failed(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(
+        s.db.plan_buckets(&me.uid, &q.schedule, &q.day, buckets)
+            .await?,
+    ))
+}
+
+async fn import_buckets(
+    State(s): State<AppState>,
+    Sess(me): Sess,
+    Json(plan): Json<BucketPlan>,
+) -> Answer<()> {
+    Ok(Json(s.db.import_buckets(&me.uid, &plan).await?))
 }

@@ -26,8 +26,20 @@ Chosen while building it:
   too, so a smallest amount is filled in: half of the payer's usual deposit.
 - "Next expected around" is all that the page says about the calendar, because nothing happens on that day.
 - Each income says what its next deposit adds. There is no sum of these, as they come on different days.
-- There are two kinds of rules, a fixed amount and ready by a date. Beacon's third, Flexible Catch-Up, is
-  left out. He was asked whether he uses it, and didn't say.
+- The three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
+  it. The form says in a sentence what the chosen one does.
+
+## Targets and spending
+
+kyeotic asked for the target amounts, spending types and spending categories that Beacon has, and that an
+envelope can have several categories that map to it on their own.
+
+Chosen while building it:
+
+- The target is under the balance, with a thin bar for how much of it is there. The bar is marigold, because
+  green and red are for money that comes and goes. Being behind isn't marked.
+- An envelope can have categories and merchants at once. In Beacon it's one or the other. A merchant wins, as
+  it says more about a transaction.
 
 ## Groups
 
@@ -39,6 +51,8 @@ Chosen while building it:
 - One types a group's name in the envelope's form, which suggests the ones there are. There is no page for groups.
 - Groups are in alphabetical order. Envelopes without one are last, under "No group". Without any group,
   there are no headings.
+- Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
+  compete with the amounts. The color can't be changed in KyFy yet.
 - Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
   apart. What a missing balance means is explained in the form.
 
@@ -48,7 +62,16 @@ Chosen while building it:
   green is for money that comes in.
 - He settled that KyFy's rule wins over Beacon's bucket, and that Free-to-Spend waits until there are bank
   balances. So the page can't say yet when envelopes promise more than there is.
-- Beacon's envelopes say "Not set" until he gives them a balance. Bringing balances and rules over from
-  Beacon is to be a second feature.
+- Beacon's envelopes say "Not set" until he gives them a balance or imports it.
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
 - An archived envelope is folded away at the bottom of the page, and isn't offered for transactions.
+
+## Bringing buckets over from Beacon
+
+He asked whether a script could collect his buckets, instead of a screenshot of each. He agreed that vaults
+arrive archived, that a credit card's bucket comes with its balance, and that partial spending stays behind.
+He has one income, so all envelopes get the same.
+
+- It's folded away at the bottom of the page, because it's rarely needed.
+- A table shows what goes where before anything changes. Each row has the envelope it fills, to correct, and
+  says what can't be brought over.

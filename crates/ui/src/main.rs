@@ -1,5 +1,6 @@
 mod accounts;
 mod api;
+mod buckets;
 mod envelopes;
 mod labels;
 mod ledger;

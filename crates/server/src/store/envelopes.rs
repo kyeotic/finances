@@ -1,12 +1,14 @@
 //! Envelopes: what's in them, and the income that funds them (docs/envelopes.md).
 
-use super::ledger::{ENVELOPE, TRANSFER, id, label, need_day};
+use super::ledger::{BEACON, ENVELOPE, TRANSFER, id, label, need_day};
 use super::{Database, Res, StoreError};
+use crate::buckets::{Bucket, is_color};
 use crate::funding;
 use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
-    Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes, Frequency,
-    Funding, Move, Payer, Rule, Schedule, ScheduleSettings,
+    BucketPlan, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeSettings, Envelopes,
+    Frequency, Funding, Move, Payer, PlannedBucket, Repeat, Rule, Schedule, ScheduleSettings,
+    Target,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
@@ -31,8 +33,10 @@ struct Held {
     id: String,
     name: String,
     group: Option<String>,
+    color: Option<String>,
     archived: bool,
     since: Option<String>,
+    target: Option<Target>,
     funding: Option<EnvelopeFunding>,
     /// Days and cents.
     entries: Vec<(String, i64)>,
@@ -57,7 +61,8 @@ impl Held {
         if self.archived || self.since.is_none() {
             return 0;
         }
-        funding::amount(rule, frequency, on, balance, |after, until| {
+        let target = self.target.as_ref();
+        funding::amount(rule, target, frequency, on, balance, |after, until| {
             let (after, until) = (after.to_string(), until.to_string());
             self.transactions
                 .iter()
@@ -65,6 +70,185 @@ impl Held {
                 .map(|(_, cents)| -cents)
                 .sum()
         })
+    }
+}
+
+impl Held {
+    /// One that is about to be made.
+    fn new(name: &str) -> Self {
+        Self {
+            id: id(),
+            name: name.into(),
+            group: None,
+            color: None,
+            archived: false,
+            since: None,
+            target: None,
+            funding: None,
+            entries: vec![],
+            transactions: vec![],
+        }
+    }
+}
+
+/// Labels of one kind, and what Beacon calls them.
+struct Beacons {
+    labels: Vec<LabelRef>,
+    /// Beacon's name and a label's id.
+    keys: Vec<(String, String)>,
+}
+
+impl Beacons {
+    /// The one label with this name in Beacon or in KyFy, that isn't `taken`. A `similar` one differs
+    /// in emoji and punctuation, and only counts without another that has the name itself.
+    fn find(&self, name: &str, similar: bool, taken: &HashSet<String>) -> Option<&LabelRef> {
+        let name = name.trim();
+        let one = |same: &dyn Fn(&str) -> bool| {
+            let by_key = self.keys.iter().filter(|(key, _)| same(key));
+            let ids: HashSet<&str> = by_key.map(|(_, id)| id.as_str()).collect();
+            let mut found = self.labels.iter().filter(|l| {
+                (same(&l.name) || ids.contains(l.id.as_str())) && !taken.contains(&l.id)
+            });
+            found.next().filter(|_| found.next().is_none())
+        };
+        let exact = one(&|other| other.trim().to_lowercase() == name.to_lowercase());
+        let wanted = plain(name);
+        exact.or_else(|| {
+            (similar && !wanted.is_empty())
+                .then(|| one(&|other| plain(other) == wanted))
+                .flatten()
+        })
+    }
+}
+
+/// The envelopes before a change, and where categories and merchants go.
+struct Now<'a> {
+    held: &'a [Held],
+    categories: HashMap<String, String>,
+    merchants: HashMap<String, String>,
+}
+
+impl Now<'_> {
+    /// Give the envelope `e` these settings, except for its name. The balance is as it is now, and
+    /// categories and merchants go here from `settings.day` on. With `next`, the day after that one, the
+    /// balance is as of the end of `settings.day`, and they go here from `next` on.
+    fn change(
+        &self,
+        user_id: &str,
+        e: &Held,
+        settings: &EnvelopeSettings,
+        next: Option<&str>,
+    ) -> Vec<Stmt> {
+        let day = settings.day.as_str();
+        let from = next.unwrap_or(day);
+        let group = settings.group.as_deref().map(str::trim);
+        let group = group.filter(|g| !g.is_empty());
+        // Written like the others in it, so that it stays one group.
+        let same = group.and_then(|group| {
+            let same = |other: &&Held| {
+                let name = other.group.as_deref();
+                name.is_some_and(|name| name.eq_ignore_ascii_case(group))
+            };
+            let others = self.held.iter().filter(|other| other.id != e.id);
+            others.clone().find(same)
+        });
+        let color = match (same, group) {
+            (Some(other), _) => other.color.as_deref(),
+            (None, Some(group)) if e.group.as_deref() == Some(group) => e.color.as_deref(),
+            _ => None,
+        };
+        let group = same.and_then(|other| other.group.as_deref()).or(group);
+
+        let target = settings.target.as_ref();
+        let (weeks, months) = match target.and_then(|t| t.repeat) {
+            Some(Repeat::Weeks(n)) => (Some(n), None),
+            Some(Repeat::Months(n)) => (None, Some(n)),
+            None => (None, None),
+        };
+        let funding = settings.funding.as_ref();
+        let (rule, amount, stop) = match funding.map(|f| &f.rule) {
+            None => (None, None, None),
+            Some(Rule::Fixed { cents, stop_cents }) => (Some("fixed"), Some(*cents), *stop_cents),
+            Some(Rule::ReadyBy) => (Some("ready_by"), None, None),
+            Some(Rule::CatchUp { stop_cents }) => (Some("catch_up"), None, *stop_cents),
+        };
+        let mut stmts = vec![Stmt::new(
+            "UPDATE envelopes SET group_name = ?, group_color = ?, archived = ?, target_cents = ?, due = ?, \
+               repeat_weeks = ?, repeat_months = ?, schedule_id = ?, rule = ?, amount_cents = ?, stop_cents = ? \
+             WHERE id = ? AND user_id = ?",
+            params![
+                group,
+                color,
+                settings.archived,
+                target.map(|t| t.cents),
+                target.and_then(|t| t.due.as_ref()),
+                weeks,
+                months,
+                funding.map(|f| &f.schedule_id),
+                rule,
+                amount,
+                stop,
+                &e.id,
+                user_id
+            ],
+        )];
+        if let Some(balance) = settings.balance_cents {
+            let mut add = |kind, cents| {
+                stmts.push(entry(user_id, &e.id, day, kind, cents, None, None));
+            };
+            if e.since.is_none() {
+                add("start", balance);
+                stmts.push(Stmt::new(
+                    "UPDATE envelopes SET since = ? WHERE id = ? AND user_id = ?",
+                    params![day, &e.id, user_id],
+                ));
+            } else {
+                let change = balance - e.balance(next.map(|_| day));
+                if change != 0 {
+                    add("correction", change);
+                }
+            }
+        }
+
+        for (table, label, wanted, now) in [
+            (
+                "categories",
+                "category",
+                &settings.categories,
+                &self.categories,
+            ),
+            (
+                "merchants",
+                "merchant",
+                &settings.merchants,
+                &self.merchants,
+            ),
+        ] {
+            let mut assign = |id: &str, envelope: Option<&str>| {
+                stmts.push(Stmt::new(
+                    format!("DELETE FROM {label}_envelopes WHERE {label}_id = ? AND user_id = ? AND since >= ?"),
+                    params![id, user_id, from],
+                ));
+                stmts.push(Stmt::new(
+                    format!(
+                        "INSERT INTO {label}_envelopes (user_id, {label}_id, since, envelope_id) \
+                         SELECT user_id, id, ?, ? FROM {table} WHERE id = ? AND user_id = ?"
+                    ),
+                    params![from, envelope, id, user_id],
+                ));
+            };
+            for id in wanted {
+                if now.get(id) != Some(&e.id) {
+                    assign(id, Some(&e.id));
+                }
+            }
+            for (id, envelope) in now {
+                if *envelope == e.id && !wanted.contains(id) {
+                    assign(id, None);
+                }
+            }
+        }
+        stmts
     }
 }
 
@@ -103,23 +287,75 @@ fn frequency(name: &str) -> Frequency {
         .unwrap_or(Frequency::Monthly)
 }
 
-/// An envelope's funding, from its columns from `i` on.
-fn rule(r: &Row, i: usize) -> Res<Option<EnvelopeFunding>> {
-    let (Some(schedule_id), Some(cents)) = (r.opt_str(i)?, r.opt_i64(i + 1)?) else {
+/// The columns of an envelope that [`target`] and [`rule`] read.
+const RULE: &str =
+    "target_cents, due, repeat_weeks, repeat_months, schedule_id, rule, amount_cents, stop_cents";
+
+/// An envelope's target, from its [`RULE`] columns from `i` on.
+fn target(r: &Row, i: usize) -> Res<Option<Target>> {
+    let Some(cents) = r.opt_i64(i)? else {
         return Ok(None);
     };
-    let rule = match r.opt_str(i + 3)? {
-        None => Rule::Fixed {
-            cents,
-            stop_cents: r.opt_i64(i + 2)?,
-        },
-        Some(due) => Rule::ReadyBy {
-            cents,
-            due,
-            repeat_months: r.opt_i64(i + 4)?.and_then(|m| u32::try_from(m).ok()),
+    let every = |i| Ok::<_, StoreError>(r.opt_i64(i)?.and_then(|n| u32::try_from(n).ok()));
+    let weeks = every(i + 2)?.map(Repeat::Weeks);
+    Ok(Some(Target {
+        cents,
+        due: r.opt_str(i + 1)?,
+        repeat: weeks.or(every(i + 3)?.map(Repeat::Months)),
+    }))
+}
+
+/// An envelope's funding, from its [`RULE`] columns from `i` on.
+fn rule(r: &Row, i: usize) -> Res<Option<EnvelopeFunding>> {
+    let (Some(schedule_id), Some(rule)) = (r.opt_str(i + 4)?, r.opt_str(i + 5)?) else {
+        return Ok(None);
+    };
+    let stop_cents = r.opt_i64(i + 7)?;
+    let rule = match rule.as_str() {
+        "ready_by" => Rule::ReadyBy,
+        "catch_up" => Rule::CatchUp { stop_cents },
+        _ => Rule::Fixed {
+            cents: r.i64(i + 6)?,
+            stop_cents,
         },
     };
     Ok(Some(EnvelopeFunding { schedule_id, rule }))
+}
+
+/// Whether a target and a rule make sense, and the rule fits the target.
+fn check(target: Option<&Target>, rule: Option<&Rule>) -> Res<()> {
+    let (cents, stop) = match rule {
+        Some(Rule::Fixed { cents, stop_cents }) => (Some(*cents), *stop_cents),
+        Some(Rule::CatchUp { stop_cents }) => (None, *stop_cents),
+        Some(Rule::ReadyBy) | None => (None, None),
+    };
+    let amounts = [cents, stop, target.map(|t| t.cents)];
+    if amounts.into_iter().flatten().any(|cents| cents <= 0) {
+        return invalid("an amount has to be more than zero");
+    }
+    let due = target.and_then(|t| t.due.as_deref());
+    due.map(need_day).transpose()?;
+    let repeat = target.and_then(|t| t.repeat);
+    if let Some(Repeat::Weeks(n) | Repeat::Months(n)) = repeat
+        && !(1..=120).contains(&n)
+    {
+        return invalid("it can repeat every 1 to 120 weeks or months");
+    }
+    match rule {
+        Some(Rule::ReadyBy | Rule::CatchUp { .. }) if due.is_none() => {
+            invalid("this funding needs a target and the day it's due")
+        }
+        Some(Rule::CatchUp { .. }) if repeat.is_none() => {
+            invalid("flexible catch-up needs a target that comes again")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A name without case, emoji and punctuation, to compare and sort by.
+fn plain(name: &str) -> String {
+    let letters = name.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
 }
 
 fn entry(
@@ -171,12 +407,15 @@ impl Database {
                 ))
                 .await?,
         )?;
-        self.db
+        let mut held = self
+            .db
             .query(Stmt::new(
-                "SELECT id, name, archived, since, schedule_id, amount_cents, stop_cents, due, repeat_months, group_name \
-                 FROM envelopes WHERE user_id = ?1 AND id NOT IN (SELECT target_id FROM aliases \
-                   WHERE user_id = ?1 AND source = 'beacon' AND kind = 'envelope' AND external_key = ?2) \
-                 ORDER BY group_name IS NULL, group_name, name",
+                format!(
+                    "SELECT id, name, archived, since, group_name, group_color, {RULE} \
+                     FROM envelopes WHERE user_id = ?1 AND id NOT IN (SELECT target_id FROM aliases \
+                       WHERE user_id = ?1 AND source = 'beacon' AND kind = 'envelope' AND external_key = ?2) \
+                     ORDER BY name"
+                ),
                 params![user_id, FREE_TO_SPEND],
             ))
             .await?
@@ -187,14 +426,70 @@ impl Database {
                     name: r.str(1)?,
                     archived: r.bool(2)?,
                     since: r.opt_str(3)?,
-                    funding: rule(r, 4)?,
-                    group: r.opt_str(9)?,
+                    group: r.opt_str(4)?,
+                    color: r.opt_str(5)?,
+                    target: target(r, 6)?,
+                    funding: rule(r, 6)?,
                     entries: entries.remove(&id).unwrap_or_default(),
                     transactions: transactions.remove(&id).unwrap_or_default(),
                     id,
                 })
             })
+            .collect::<Res<Vec<_>>>()?;
+        // An emoji before a group's name doesn't change its place.
+        held.sort_by_cached_key(|e| {
+            let group = e.group.as_deref();
+            (group.is_none(), group.map(plain), e.group.clone())
+        });
+        Ok(held)
+    }
+
+    /// The envelope that each `label`, category or merchant, has now, by the label's id.
+    async fn assigned(&self, user_id: &str, label: &str) -> Res<HashMap<String, String>> {
+        self.db
+            .query(Stmt::new(
+                format!(
+                    "SELECT a.{label}_id, a.envelope_id FROM {label}_envelopes a \
+                     WHERE a.user_id = ? AND a.envelope_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {label}_envelopes n \
+                       WHERE n.{label}_id = a.{label}_id AND n.since > a.since)"
+                ),
+                params![user_id],
+            ))
+            .await?
+            .iter()
+            .map(|r| Ok((r.str(0)?, r.str(1)?)))
             .collect()
+    }
+
+    /// The categories or merchants of each envelope, by its id.
+    async fn assigned_labels(
+        &self,
+        user_id: &str,
+        kind: LabelKind,
+    ) -> Res<HashMap<String, Vec<LabelRef>>> {
+        let (table, label) = match kind {
+            LabelKind::Merchants => ("merchants", "merchant"),
+            _ => ("categories", "category"),
+        };
+        let mut assigned = self.assigned(user_id, label).await?;
+        let mut all = HashMap::<String, Vec<LabelRef>>::new();
+        for r in self
+            .db
+            .query(Stmt::new(
+                format!("SELECT id, name FROM {table} WHERE user_id = ? ORDER BY name"),
+                params![user_id],
+            ))
+            .await?
+        {
+            let label = LabelRef {
+                id: r.str(0)?,
+                name: r.str(1)?,
+            };
+            if let Some(envelope) = assigned.remove(&label.id) {
+                all.entry(envelope).or_default().push(label);
+            }
+        }
+        Ok(all)
     }
 
     pub async fn envelopes(&self, user_id: &str, day: &str) -> Res<Envelopes> {
@@ -209,22 +504,8 @@ impl Database {
                 (s.id.as_str(), (s.frequency, next))
             })
             .collect();
-        let mut categories = HashMap::<String, Vec<LabelRef>>::new();
-        for r in self
-            .db
-            .query(Stmt::new(
-                "SELECT ce.envelope_id, c.id, c.name FROM category_envelopes ce JOIN categories c ON c.id = ce.category_id \
-                 WHERE ce.user_id = ? AND ce.envelope_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM category_envelopes n \
-                   WHERE n.category_id = ce.category_id AND n.since > ce.since) ORDER BY c.name",
-                params![user_id],
-            ))
-            .await?
-        {
-            categories
-                .entry(r.str(0)?)
-                .or_default()
-                .extend(label(&r, 1)?);
-        }
+        let mut categories = self.assigned_labels(user_id, LabelKind::Categories).await?;
+        let mut merchants = self.assigned_labels(user_id, LabelKind::Merchants).await?;
         let envelopes = self
             .held(user_id)
             .await?
@@ -239,10 +520,17 @@ impl Database {
                 Envelope {
                     balance_cents: e.since.map(|_| balance),
                     categories: categories.remove(&e.id).unwrap_or_default(),
+                    merchants: merchants.remove(&e.id).unwrap_or_default(),
                     id: e.id,
                     name: e.name,
                     group: e.group,
+                    group_color: e.color,
                     archived: e.archived,
+                    next_due: e.target.as_ref().and_then(|t| {
+                        let due = funding::parse(t.due.as_deref()?)?;
+                        Some(funding::due_from(due, t.repeat, today)?.to_string())
+                    }),
+                    target: e.target,
                     funding: e.funding,
                     next_cents,
                 }
@@ -289,35 +577,10 @@ impl Database {
             .find(|e| e.id == envelope_id)
             .ok_or(StoreError::NotFound)?;
 
-        let (mut amount, mut stop, mut due, mut repeat) = (None, None, None, None);
-        match settings.funding.as_ref().map(|f| &f.rule) {
-            None => {}
-            Some(Rule::Fixed { cents, stop_cents }) => {
-                (amount, stop) = (Some(*cents), *stop_cents);
-            }
-            Some(Rule::ReadyBy {
-                cents,
-                due: date,
-                repeat_months,
-            }) => {
-                need_day(date)?;
-                (amount, due, repeat) = (Some(*cents), Some(date), *repeat_months);
-            }
-        }
-        if amount.is_some_and(|a| a <= 0) || stop.is_some_and(|s| s <= 0) {
-            return invalid("an amount has to be more than zero");
-        }
-        if repeat.is_some_and(|m| !(1..=120).contains(&m)) {
-            return invalid("it can repeat every 1 to 120 months");
-        }
-        let schedule = settings.funding.as_ref().map(|f| &f.schedule_id);
-        if let Some(schedule) = schedule {
-            self.q1(Stmt::new(
-                "SELECT 1 FROM funding_schedules WHERE id = ? AND user_id = ? AND deleted = 0",
-                params![schedule, user_id],
-            ))
-            .await?
-            .ok_or(StoreError::NotFound)?;
+        let funding = settings.funding.as_ref();
+        check(settings.target.as_ref(), funding.map(|f| &f.rule))?;
+        if let Some(f) = funding {
+            self.frequency_of(user_id, &f.schedule_id).await?;
         }
         let name = LabelName {
             name: settings.name.clone(),
@@ -326,95 +589,209 @@ impl Database {
         self.rename_label(user_id, LabelKind::Envelopes, envelope_id, &name)
             .await?;
 
-        let group = settings.group.as_deref().map(str::trim);
-        let group = group.filter(|g| !g.is_empty()).map(|group| {
-            // Written like the others in it, so that it stays one group.
-            let others = held.iter().filter(|e| e.id != envelope_id);
-            others
-                .filter_map(|e| e.group.as_deref())
-                .find(|g| g.eq_ignore_ascii_case(group))
-                .unwrap_or(group)
-        });
-        let mut stmts = vec![Stmt::new(
-            "UPDATE envelopes SET group_name = ?, archived = ?, schedule_id = ?, amount_cents = ?, stop_cents = ?, due = ?, repeat_months = ? \
-             WHERE id = ? AND user_id = ?",
-            params![
-                group,
-                settings.archived,
-                schedule,
-                amount,
-                stop,
-                due,
-                repeat,
-                envelope_id,
-                user_id
-            ],
-        )];
-        if let Some(balance) = settings.balance_cents {
-            if envelope.since.is_none() {
-                stmts.push(Stmt::new(
-                    "UPDATE envelopes SET since = ? WHERE id = ? AND user_id = ?",
-                    params![day, envelope_id, user_id],
-                ));
-                stmts.push(entry(
-                    user_id,
-                    envelope_id,
-                    day,
-                    "start",
-                    balance,
-                    None,
-                    None,
-                ));
-            } else {
-                let change = balance - envelope.balance(None);
-                if change != 0 {
-                    stmts.push(entry(
-                        user_id,
-                        envelope_id,
-                        day,
-                        "correction",
-                        change,
-                        None,
-                        None,
-                    ));
+        let now = Now {
+            held: &held,
+            categories: self.assigned(user_id, "category").await?,
+            merchants: self.assigned(user_id, "merchant").await?,
+        };
+        self.exec(now.change(user_id, envelope, settings, None))
+            .await?;
+        Ok(())
+    }
+
+    /// How often a schedule of the user's is expected.
+    pub async fn frequency_of(&self, user_id: &str, schedule_id: &str) -> Res<Frequency> {
+        let r = self
+            .q1(Stmt::new(
+                "SELECT frequency FROM funding_schedules WHERE id = ? AND user_id = ? AND deleted = 0",
+                params![schedule_id, user_id],
+            ))
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        Ok(frequency(&r.str(0)?))
+    }
+
+    // ---- Beacon's buckets -------------------------------------------------------------------
+
+    /// What importing these buckets would do. All are funded by the one schedule.
+    pub async fn plan_buckets(
+        &self,
+        user_id: &str,
+        schedule_id: &str,
+        day: &str,
+        buckets: Vec<Bucket>,
+    ) -> Res<BucketPlan> {
+        need_day(day)?;
+        let held = self.held(user_id).await?;
+        let envelopes = held.iter().map(|e| (e.id.clone(), e.name.clone()));
+        let envelopes = self
+            .beacons(user_id, "envelope", envelopes.collect())
+            .await?;
+        let mut labels = vec![];
+        for (kind, label) in [
+            (LabelKind::Categories, "category"),
+            (LabelKind::Merchants, "merchant"),
+        ] {
+            let all = self.labels(user_id, kind, false).await?;
+            let all = all.into_iter().map(|l| (l.id, l.name)).collect();
+            labels.push(self.beacons(user_id, label, all).await?);
+        }
+        // Those with the same name first, so that a similar one can't take their envelope.
+        let mut found: Vec<Option<String>> = vec![None; buckets.len()];
+        let mut taken = HashSet::new();
+        for similar in [false, true] {
+            for (b, found) in buckets.iter().zip(&mut found) {
+                if found.is_none() {
+                    let its = envelopes.find(&b.name, similar, &taken);
+                    taken.extend(its.map(|e| e.id.clone()));
+                    *found = its.map(|e| e.id.clone());
                 }
             }
         }
+        let buckets = buckets.into_iter().zip(found).map(|(b, envelope_id)| {
+            let mut problems = b.problems;
+            let mut known = |names: Vec<String>, all: &Beacons| {
+                let mut known = vec![];
+                for name in names {
+                    match all.find(&name, true, &HashSet::new()) {
+                        Some(label) => known.push(label.clone()),
+                        None => problems.push(format!(
+                            "{:?} isn't in KyFy, or it's there twice, so it's left out.",
+                            name.trim()
+                        )),
+                    }
+                }
+                known
+            };
+            PlannedBucket {
+                categories: known(b.categories, &labels[0]),
+                merchants: known(b.merchants, &labels[1]),
+                problems,
+                name: b.name,
+                envelope_id,
+                group: b.group,
+                group_color: b.color,
+                archived: b.vault,
+                balance_cents: (!b.vault).then_some(b.balance_cents),
+                target: b.target,
+                funding: b.rule.map(|rule| EnvelopeFunding {
+                    schedule_id: schedule_id.into(),
+                    rule,
+                }),
+            }
+        });
+        Ok(BucketPlan {
+            day: day.into(),
+            buckets: buckets.collect(),
+        })
+    }
 
-        // Where each category's transactions go now.
-        let now: HashMap<String, String> = self
+    /// `all` labels of one kind, with what Beacon calls them.
+    async fn beacons(&self, user_id: &str, kind: &str, all: Vec<(String, String)>) -> Res<Beacons> {
+        let keys = self
             .db
             .query(Stmt::new(
-                "SELECT ce.category_id, ce.envelope_id FROM category_envelopes ce \
-                 WHERE ce.user_id = ? AND ce.envelope_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM category_envelopes n \
-                   WHERE n.category_id = ce.category_id AND n.since > ce.since)",
-                params![user_id],
+                "SELECT external_key, target_id FROM aliases WHERE user_id = ? AND source = ? AND kind = ?",
+                params![user_id, BEACON, kind],
             ))
             .await?
             .iter()
-            .map(|r| Ok((r.str(0)?, r.str(1)?)))
+            .map(|r| {
+                let key = r.str(0)?;
+                // A category's has its folder first, which a bucket doesn't say.
+                let name = key.rsplit(" › ").next().unwrap_or(&key).to_string();
+                Ok((name, r.str(1)?))
+            })
             .collect::<Res<_>>()?;
-        let mut assign = |category: &str, envelope: Option<&str>| {
-            stmts.push(Stmt::new(
-                "DELETE FROM category_envelopes WHERE category_id = ? AND user_id = ? AND since >= ?",
-                params![category, user_id, day],
-            ));
-            stmts.push(Stmt::new(
-                "INSERT INTO category_envelopes (user_id, category_id, since, envelope_id) \
-                 SELECT user_id, id, ?, ? FROM categories WHERE id = ? AND user_id = ?",
-                params![day, envelope, category, user_id],
-            ));
+        let labels = all.into_iter().map(|(id, name)| LabelRef { id, name });
+        Ok(Beacons {
+            labels: labels.collect(),
+            keys,
+        })
+    }
+
+    /// Fill in envelopes from Beacon's buckets, all or none. What an envelope has and its bucket
+    /// doesn't is kept.
+    pub async fn import_buckets(&self, user_id: &str, plan: &BucketPlan) -> Res<()> {
+        let _one_at_a_time = self.writing.lock().await;
+        let next = need_date(&plan.day)?.next_day();
+        let next = next.map_or(plan.day.clone(), |next| next.to_string());
+        let held = self.held(user_id).await?;
+        let now = Now {
+            held: &held,
+            categories: self.assigned(user_id, "category").await?,
+            merchants: self.assigned(user_id, "merchant").await?,
         };
-        for category in &settings.categories {
-            if now.get(category).is_none_or(|e| e != envelope_id) {
-                assign(category, Some(envelope_id));
+        let mut filled = HashSet::new();
+        let mut names = HashSet::from([FREE_TO_SPEND.to_lowercase()]);
+        names.extend(held.iter().map(|e| e.name.to_lowercase()));
+        let (mut stmts, mut colors) = (vec![], vec![]);
+        for b in &plan.buckets {
+            check(b.target.as_ref(), b.funding.as_ref().map(|f| &f.rule))?;
+            if let Some(f) = &b.funding {
+                self.frequency_of(user_id, &f.schedule_id).await?;
+            }
+            let name = b.name.trim();
+            let new;
+            let envelope = match &b.envelope_id {
+                Some(id) => held
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .ok_or(StoreError::NotFound)?,
+                None => {
+                    if name.is_empty() {
+                        return invalid("an envelope needs a name");
+                    }
+                    if !names.insert(name.to_lowercase()) {
+                        return invalid(&format!("there is already one called {name}"));
+                    }
+                    new = Held::new(name);
+                    stmts.push(Stmt::new(
+                        "INSERT INTO envelopes (id, user_id, name) VALUES (?, ?, ?)",
+                        params![&new.id, user_id, name],
+                    ));
+                    &new
+                }
+            };
+            if !filled.insert(envelope.id.clone()) {
+                return invalid(&format!("two buckets can't both fill {}", envelope.name));
+            }
+            // So that Beacon's transactions find it, also under another name.
+            stmts.push(Stmt::new(
+                "INSERT INTO aliases (user_id, source, kind, external_key, target_id) \
+                 VALUES (?, ?, 'envelope', ?, ?) ON CONFLICT DO NOTHING",
+                params![user_id, BEACON, name, &envelope.id],
+            ));
+            let with = |labels: &[LabelRef], now: &HashMap<String, String>| {
+                let had = now.iter().filter(|(_, e)| **e == envelope.id);
+                let mut all: Vec<_> = had.map(|(label, _)| label.clone()).collect();
+                all.extend(labels.iter().map(|l| l.id.clone()));
+                all
+            };
+            // A balance that starts later than the file's can't be corrected as of its day.
+            let known = envelope.since.as_ref().is_some_and(|s| *s > plan.day);
+            let settings = EnvelopeSettings {
+                name: envelope.name.clone(),
+                group: b.group.clone().or(envelope.group.clone()),
+                archived: b.archived,
+                categories: with(&b.categories, &now.categories),
+                merchants: with(&b.merchants, &now.merchants),
+                target: b.target.clone().or(envelope.target.clone()),
+                funding: b.funding.clone().or(envelope.funding.clone()),
+                balance_cents: b.balance_cents.filter(|_| !known),
+                day: plan.day.clone(),
+            };
+            stmts.extend(now.change(user_id, envelope, &settings, Some(&next)));
+            if let (Some(group), Some(color)) = (&b.group, &b.group_color)
+                && is_color(color)
+            {
+                colors.push(Stmt::new(
+                    "UPDATE envelopes SET group_color = ? WHERE user_id = ? AND group_name = ?",
+                    params![color, user_id, group],
+                ));
             }
         }
-        for (category, envelope) in &now {
-            if envelope == envelope_id && !settings.categories.contains(category) {
-                assign(category, None);
-            }
-        }
+        stmts.extend(colors);
         self.exec(stmts).await?;
         Ok(())
     }
@@ -582,8 +959,7 @@ impl Database {
                     params![schedule_id, user_id],
                 ),
                 Stmt::new(
-                    "UPDATE envelopes SET schedule_id = NULL, amount_cents = NULL, stop_cents = NULL, due = NULL, \
-                     repeat_months = NULL WHERE schedule_id = ? AND user_id = ?",
+                    "UPDATE envelopes SET schedule_id = NULL, rule = NULL, amount_cents = NULL, stop_cents = NULL WHERE schedule_id = ? AND user_id = ?",
                     params![schedule_id, user_id],
                 ),
             ])
@@ -815,7 +1191,10 @@ mod tests {
     use super::super::ledger::tests::{all, beacon, delivery, name, report, setup};
     use super::super::ledger::{BEACON, Delivery, Filter, NewReport, PLAID};
     use super::*;
+    use crate::buckets;
+    use crate::buckets::tests::{file, saved};
     use finances_api::ledger::Edits;
+    use serde_json::json;
 
     async fn import(db: &Database, user: &str, rows: Vec<NewReport>) {
         db.take_in(user, delivery(BEACON, rows)).await.unwrap();
@@ -837,6 +1216,8 @@ mod tests {
             group: None,
             archived: false,
             categories: vec![],
+            merchants: vec![],
+            target: None,
             funding: None,
             balance_cents: None,
             day: day.into(),
@@ -873,24 +1254,22 @@ mod tests {
         let mut rows = vec![row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND)];
         import(&db, &user, rows.clone()).await;
         let schedule_id = income(&db, &user).await;
-        for (name, balance_cents, rule) in [
+        let every_six_months = Target {
+            cents: 30_000,
+            due: Some("2026-04-10".into()),
+            repeat: Some(Repeat::Months(6)),
+        };
+        for (name, balance_cents, target, rule) in [
             (
                 "Fun",
                 1_000,
+                None,
                 Rule::Fixed {
                     cents: 5_000,
                     stop_cents: Some(12_000),
                 },
             ),
-            (
-                "Insurance",
-                0,
-                Rule::ReadyBy {
-                    cents: 30_000,
-                    due: "2026-04-10".into(),
-                    repeat_months: Some(6),
-                },
-            ),
+            ("Insurance", 0, Some(every_six_months), Rule::ReadyBy),
         ] {
             let id = db
                 .create_envelope(&user, name, "2026-03-01")
@@ -899,6 +1278,7 @@ mod tests {
                 .id;
             let new = EnvelopeSettings {
                 balance_cents: Some(balance_cents),
+                target,
                 funding: Some(EnvelopeFunding {
                     schedule_id: schedule_id.clone(),
                     rule,
@@ -1189,6 +1569,169 @@ mod tests {
             (EntryKind::Start, 5_000),
         ];
         assert_eq!(kinds, expected);
+    }
+
+    #[tokio::test]
+    async fn a_merchants_envelope_wins_over_its_categorys() {
+        let (db, user) = setup().await;
+        let old = row("0", "2026-03-01", -100, "Cafe", FREE_TO_SPEND);
+        import(&db, &user, vec![old.clone()]).await;
+        let t = all(&db, &user).await.remove(0);
+        let (cafe, coffee) = (t.merchant.unwrap().id, t.category.unwrap().id);
+        let day = "2026-03-02";
+        let mut ids = vec![];
+        for (name, categories, merchants) in [
+            ("Food", vec![coffee], vec![]),
+            ("Treats", vec![], vec![cafe]),
+        ] {
+            let id = db.create_envelope(&user, name, "2026-03-01").await;
+            let set = EnvelopeSettings {
+                categories,
+                merchants,
+                ..settings(name, day)
+            };
+            ids.push(id.unwrap().id);
+            db.set_envelope(&user, ids.last().unwrap(), &set)
+                .await
+                .unwrap();
+        }
+        let new = vec![
+            old,
+            row("1", "2026-03-02", -450, "Cafe", FREE_TO_SPEND),
+            row("2", "2026-03-02", -300, "Kiosk", FREE_TO_SPEND),
+        ];
+        import(&db, &user, new.clone()).await;
+        assert_eq!(balance(&db, &user, "Treats").await, Some(-450));
+        assert_eq!(balance(&db, &user, "Food").await, Some(-300));
+        let treats = envelope(&db, &user, "Treats").await;
+        assert_eq!(treats.merchants[0].name, "Cafe");
+
+        // Beacon renames the merchant, and its envelope goes along.
+        let renamed = |r: &NewReport| {
+            let name = r
+                .merchant
+                .as_ref()
+                .unwrap()
+                .name
+                .replace("Cafe", "Cafe Uno");
+            beacon(r.clone(), &name, "Coffee", FREE_TO_SPEND)
+        };
+        import(&db, &user, new.iter().map(renamed).collect()).await;
+        assert_eq!(balance(&db, &user, "Treats").await, Some(-450));
+
+        // Without it, the category's is next.
+        db.set_envelope(&user, &ids[1], &settings("Treats", day))
+            .await
+            .unwrap();
+        assert_eq!(balance(&db, &user, "Treats").await, Some(0));
+        assert_eq!(balance(&db, &user, "Food").await, Some(-750));
+    }
+
+    #[tokio::test]
+    async fn beacons_buckets_fill_in_envelopes() {
+        let (db, user) = setup().await;
+        let pay = |id: &str, day: &str| {
+            let deposit = report(id, day, 200_000, "Acme");
+            beacon(deposit, "Acme", "Pay", FREE_TO_SPEND)
+        };
+        let rows = |day: &str| {
+            vec![
+                pay("old", "2026-02-20"),
+                row("1", day, -1_000, "Cafe", "Food"),
+                row("2", day, -2_000, "Garage", "Band"),
+            ]
+        };
+        import(&db, &user, rows("2026-03-04")).await;
+        let schedule = income(&db, &user).await;
+        let kept = db.create_envelope(&user, "Music costs", "2026-03-01").await;
+        let kept = kept.unwrap().id;
+        let food = envelope(&db, &user, "Food").await.id;
+        db.set_envelope(&user, &food, &settings("Groceries", "2026-03-01"))
+            .await
+            .unwrap();
+
+        let monthly = |more: serde_json::Value| {
+            let mut fields = json!({
+                "target_amount": "300", "current_amount": "120.50", "funding_schedule_id": "s",
+                "schedule": "FREQ=MONTHLY;BYMONTHDAY=20", "schedule_next_date": "2026-03-21T00:00:00Z",
+            });
+            let all = fields.as_object_mut().unwrap();
+            all.extend(more.as_object().unwrap().clone());
+            fields
+        };
+        let categories = json!({"categories": ["Coffee", "Tea"], "bucket_group_id": "g"});
+        let file = |food_has: &str| {
+            let mut food = monthly(categories.clone());
+            food["current_amount"] = food_has.into();
+            file(vec![
+                saved("Food", food),
+                saved("🎸 Band!", monthly(json!({"contribution": "reach"}))),
+                saved("Trip", monthly(json!({"merchants": ["Garage"]}))),
+                saved("Rainy day", monthly(json!({"kind": "vault"}))),
+            ])
+        };
+        let read = |file: &[u8]| buckets::read(file, Frequency::TwiceAMonth, 480).unwrap();
+        let day = "2026-03-04";
+        let plan = db
+            .plan_buckets(&user, &schedule, day, read(&file("120.50")))
+            .await
+            .unwrap();
+        let band = envelope(&db, &user, "Band").await.id;
+        let found: Vec<_> = plan.buckets.iter().map(|b| b.envelope_id.clone()).collect();
+        assert_eq!(found, [Some(food.clone()), Some(band), None, None]);
+        assert_eq!(plan.buckets[0].problems.len(), 1, "there is no Tea");
+
+        // All or none: two can't fill one.
+        let mut wrong = plan.clone();
+        wrong.buckets[2].envelope_id = Some(food.clone());
+        assert!(db.import_buckets(&user, &wrong).await.is_err());
+        assert_eq!(balance(&db, &user, "Groceries").await, None);
+
+        // The user says which one Trip is.
+        let mut plan = plan;
+        plan.buckets[2].envelope_id = Some(kept);
+        db.import_buckets(&user, &plan).await.unwrap();
+        let e = envelope(&db, &user, "Groceries").await;
+        assert_eq!((e.balance_cents, e.next_cents), (Some(12_050), 15_000));
+        assert_eq!(
+            (e.categories.len(), e.group.as_deref()),
+            (1, Some("🏡 Home"))
+        );
+        assert_eq!(e.group_color.as_deref(), Some("#aabb01"));
+        let e = envelope(&db, &user, "Music costs").await;
+        assert_eq!((e.balance_cents, e.merchants.len()), (Some(12_050), 1));
+        let vault = envelope(&db, &user, "Rainy day").await;
+        assert_eq!((vault.archived, vault.balance_cents), (true, None));
+        assert!(vault.funding.is_none());
+
+        // Income funds them all, and what was bought later comes out.
+        let mut later = rows("2026-03-04");
+        later.push(pay("3", "2026-03-05"));
+        later.push(row("4", "2026-03-06", -500, "Cafe", "Trip"));
+        later.push(row("5", "2026-03-06", -700, "Kiosk", "Trip"));
+        import(&db, &user, later).await;
+        // It's due March 20 and no other deposit is sure to come before, so this one brings all that's
+        // missing.
+        assert_eq!(balance(&db, &user, "Groceries").await, Some(28_800));
+        assert_eq!(balance(&db, &user, "Band").await, Some(30_000));
+
+        // A newer file corrects the balance as of its day, once.
+        for _ in 0..2 {
+            let buckets = read(&file("250"));
+            let plan = db.plan_buckets(&user, &schedule, "2026-03-05", buckets);
+            db.import_buckets(&user, &plan.await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(balance(&db, &user, "Groceries").await, Some(23_800));
+        }
+
+        db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        assert!(db.import_buckets(&other, &plan).await.is_err());
+        let theirs = db.plan_buckets(&other, &schedule, day, read(&file("1")));
+        let theirs = theirs.await.unwrap().buckets;
+        assert!(theirs.iter().all(|b| b.envelope_id.is_none()));
+        assert!(theirs.iter().all(|b| b.categories.is_empty()));
     }
 
     #[tokio::test]

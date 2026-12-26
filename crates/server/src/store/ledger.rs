@@ -166,18 +166,20 @@ macro_rules! transfer {
 }
 pub(super) const TRANSFER: &str = transfer!();
 
-/// The envelope of a transaction `t`: the user's choice for it alone, else its category's on its day,
-/// else Beacon's bucket. A category has no say in transfers: a card's purchases count, so its bill
-/// doesn't.
+/// The envelope of a transaction `t`: the user's choice for it alone, else its merchant's on its day,
+/// else its category's, else Beacon's bucket. Merchants and categories have no say in transfers: a
+/// card's purchases count, so its bill doesn't.
 macro_rules! envelope {
     () => {
         concat!(
             "COALESCE(t.user_envelope_id, CASE WHEN NOT ",
             transfer!(),
-            " THEN (SELECT ce.envelope_id FROM category_envelopes ce \
+            " THEN COALESCE((SELECT me.envelope_id FROM merchant_envelopes me \
+               WHERE me.merchant_id = COALESCE(t.user_merchant_id, t.merchant_id) AND me.since <= t.date \
+               ORDER BY me.since DESC LIMIT 1), (SELECT ce.envelope_id FROM category_envelopes ce \
                WHERE ce.category_id = ",
             category!(),
-            " AND ce.since <= t.date ORDER BY ce.since DESC LIMIT 1) END, t.envelope_id)"
+            " AND ce.since <= t.date ORDER BY ce.since DESC LIMIT 1)) END, t.envelope_id)"
         )
     };
 }
@@ -339,6 +341,7 @@ fn resolve(user_id: &str) -> Vec<Stmt> {
         format!("UPDATE transactions SET live = EXISTS (SELECT 1 {report}) WHERE user_id = ?1"),
         follow("merchant_defaults", "since, category_id"),
         follow("merchant_logos", "image, saved_at"),
+        follow("merchant_envelopes", "since, envelope_id"),
         // So that its deposits still fund the envelopes.
         format!(
             "UPDATE funding_schedules SET merchant_id = moved.now FROM ({}) moved \
