@@ -1,7 +1,7 @@
 # KyFy
 
 A self-hosted personal finance app: one Rust server binary that serves a JSON API and a Leptos UI,
-keeps its state in one SQLite file, and runs as a Docker Compose stack in the homelab behind a
+keeps its state in one encrypted SQLite file, and runs as a Docker Compose stack in the homelab behind a
 Cloudflare tunnel, at `https://finance.kye.dev`.
 
 KyFy is the product name, for anything people read. Identifiers (crates, binary, image, database,
@@ -54,7 +54,7 @@ before trying another branch with a migration: `just stop`, `just prod-sync`, `j
 | `crates/sql`, `crates/crypto` | a small SQL layer; authenticated encryption |
 | `migrations/` | SQLite migrations, applied at startup |
 | `infra/` | Terraform (Cloudflare tunnel and Access), the Compose stack, deploy scripts |
-| `deploy/` | the Dockerfile, and the config for Litestream (optional S3 replication, off by default) |
+| `deploy/` | the Dockerfile |
 | `scripts/` | local development, backups, the internal API client |
 
 ## Adding a feature
@@ -66,5 +66,5 @@ before trying another branch with a migration: `just stop`, `just prod-sync`, `j
 4. Call it from the UI with the helpers in `crates/ui/src/api.rs`, and add pages as routes in
    `crates/ui/src/main.rs`.
 
-A new variable or secret for the server also needs an entry in `infra/compose.yaml` and in the
+A new variable or secret for the server also needs an entry in `infra/compose.yaml` and in an
 allowlist in `infra/deploy`; see [`docs/deployment.md`](docs/deployment.md#secrets).

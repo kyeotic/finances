@@ -17,7 +17,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
+# SQLCipher: SQLite that encrypts its file. OpenSSL is built in, so the image needs nothing for it.
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher-vendored-openssl"] }
 axum = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

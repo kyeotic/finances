@@ -4,7 +4,7 @@ One Docker image holds KyFy's server binary and the built UI. It runs as a Compo
 homelab Docker host, public at `https://finance.kye.dev` through a Cloudflare tunnel:
 
 ```
-browser → Cloudflare Access (Auth0) → tunnel → finances:8080 (its own Auth0 login) → SQLite
+browser → Cloudflare Access (Auth0) → tunnel → finances:8080 (its own Auth0 login) → SQLite, encrypted
                                       LAN scripts → host port 8082 (internal API, TLS + key)
 SQLite → hourly snapshot → the homelab's restic run
 ```
@@ -23,7 +23,7 @@ gets nothing but the health checks and the [webhooks](#webhooks), which check a 
    `CLOUDFLARE_ACCOUNT_ID` in your shell, an AWS session for the Terraform state
    (`aws-login`), the registry password in `~/.registry-push`, and the Docker host in `~/.stack-sync.toml`.
 4. **Infrastructure.** `just infra-plan`, then `just infra-deploy`. It applies the Terraform and
-   writes the stack's env file, `infra/stack.env`.
+   writes the stack's settings and secrets, `infra/stack.env` and `infra/secrets.env`.
 5. **The Docker host** needs the external network `monitoring` (homelab's uptime-kuma stack creates
    it) and host port 8082 free.
 6. **Deploy.** `just deploy`.
@@ -40,35 +40,43 @@ secret in `.env`. `just redeploy` skips the image build.
 **Infrastructure changes are a step of their own, before the deploy.** `aws-login`, `just infra-plan`
 and `just infra-deploy` are needed only:
 
-- after a change to `infra/*.tf` or to a `TF_VAR_*` in `.env`, such as turning Litestream on or off
+- after a change to `infra/*.tf` or to a `TF_VAR_*` in `.env`
 - after changing the tunnel or the Access application in Cloudflare's dashboard
 
 `just deploy` doesn't notice that such a change is waiting. It asks for `aws-login` itself only when
-`infra/stack.env` is missing or lacks a Terraform output, as in a new checkout.
+`infra/stack.env` or `infra/secrets.env` is missing or lacks a Terraform output, as in a new checkout.
 
 ## Secrets
 
 ```
 Bitwarden ⇄ vault-sync ⇄ .env ─┐
-                               ├→ infra/deploy → infra/stack.env → stack-sync → /run/secrets in the containers
-Terraform outputs ─────────────┘
+                               ├→ infra/deploy ─→ infra/secrets.env → /etc/finances/secrets on the host → /run/secrets in the containers
+Terraform outputs ─────────────┘              └→ infra/stack.env → stack-sync → the stack's .env on the host (settings only)
 ```
 
 - **`.env`** (gitignored) is the admin file: the app's own secrets and the Terraform
   inputs. Bitwarden Secrets Manager holds the shared copy, and `.vault-sync.toml` maps
   the two.
-- **`infra/stack.env`** (gitignored) is what the stack gets. `infra/deploy` derives it from the
-  Terraform outputs and an allowlist of names from `.env`; never edit it by hand. A rebuild takes the
-  names from `.env` afresh and keeps the Terraform outputs the file already has, which only
-  `just infra-deploy` replaces.
-- **In the containers**, Compose turns the secrets into files in `/run/secrets`, which the server
+- **`infra/secrets.env`** (gitignored) holds the secrets the stack gets. `just deploy` writes each to a
+  file of its own in `/etc/finances/secrets` on the Docker host's own disk, readable only by the
+  containers' user (and root). They must never be under `/mnt/app_config`: another container mounts all
+  of it as root, Samba shares it and restic copies it.
+- **`infra/stack.env`** (gitignored) holds the settings, which aren't secret. stack-sync copies it into
+  the stack's directory, which is under `/mnt/app_config`. Its `SECRETS_VERSION` changes with any
+  secret, so that Compose recreates the containers.
+- **In the containers**, Compose mounts the secrets as files in `/run/secrets`, which the server
   reads at startup, so `docker inspect` doesn't show them.
+
+`infra/deploy` derives both files from the Terraform outputs and allowlists of names from `.env`; never
+edit them by hand. A rebuild takes the names from `.env` afresh and keeps the Terraform outputs the files
+already have, which only `just infra-deploy` replaces.
 
 `vault-sync sync` fetches `.env` (it replaces the local file), and `vault-sync push` uploads it after
 an edit (it replaces the whole Bitwarden secret, so sync first). Both use the token in `~/.bws`. If
-the secret is ever lost, `cp .env.example .env` and `just secrets .env` make a new one.
+the secret is ever lost, `cp .env.example .env` and `just secrets .env` make a new one, which
+can't open the database or its backups: see [Encryption](#encryption).
 
-**Adding a secret for the server:** add it to `.env` and push it, add a `secrets:` entry in
+**Adding a secret for the server:** add it to `.env` and push it, add it to `secrets:` in
 `infra/compose.yaml` (in the service and at the top level), and add its name to `from_env` in
 `infra/deploy`. The server sees it as an environment variable, `my_key` as `MY_KEY`.
 
@@ -91,6 +99,7 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_PATH` | `/data/finances.db` in the image | the SQLite file |
+| `DATABASE_ENCRYPTION_KEY` | required (oidc) | encrypts the SQLite file and every copy of it: see [Encryption](#encryption) |
 | `SNAPSHOT_DIR` | `/data/backup` in the image | where the snapshot for restic goes; empty: off |
 | `SNAPSHOT_INTERVAL_SECS` | `3600` | how often; the first is taken at startup |
 | `BIND` | `0.0.0.0:8080` | the public listener |
@@ -115,6 +124,7 @@ To rotate a generated secret:
 `cargo run -p finances-server -- secrets init --env-file .env --rotate NAME`, then `vault-sync push`,
 `just deploy-env` and `just redeploy`. Rotating `SESSION_KEY` logs everyone out.
 `PLAID_TOKEN_KEY` can't be rotated: the bank logins stored under it would have to be linked again, and the webhooks' secrets saved again.
+`DATABASE_ENCRYPTION_KEY` can't either: the database and its backups couldn't be opened any more.
 
 ## Claude
 
@@ -187,15 +197,14 @@ places that need it: its text in the UI and its handler in `crates/server/src/ht
 ## The stack
 
 `infra/compose.yaml`: `init-data` (makes the data directory writable by the image's user), `finances`
-and `tunnel` (and `litestream`, if it's on). `just redeploy` checks that the image and the network are there, then
-stack-sync copies the compose and env files to the host and restarts what changed.
+and `tunnel`. `just redeploy` checks that the image and the network are there and writes the secrets to
+the host. Then stack-sync copies the compose and env files there and restarts what changed.
 
-The admin `.env` never reaches the host. `infra/deploy` refuses to write `infra/stack.env` unless its
-allowlist matches the variables the compose file uses, so nothing gets there by accident. A setting
+The admin `.env` never reaches the host. `infra/deploy` refuses to write its two files unless its
+allowlists match the settings and secrets the compose file uses, so nothing gets there by accident. A setting
 that isn't secret goes straight in the compose file's `environment:`.
 
-`just deploy` rebuilds `infra/stack.env` when it's older than `.env`, the compose file or
-`infra/deploy`.
+`just deploy` rebuilds both when one is older than `.env`, the compose file or `infra/deploy`.
 
 Uptime Kuma can watch `http://finances:8080/readyz` over the `monitoring` network.
 
@@ -219,32 +228,33 @@ snapshot on the disk if it's still good. Then on the Docker host, in the stack's
 4. Copy the snapshot to `/mnt/app_config/finances/finances.db`.
 5. `docker compose up -d`
 
+The snapshot opens only with the `DATABASE_ENCRYPTION_KEY` it was made with. One from before the encryption works
+too: the server encrypts it at startup.
+
 **Before a risky change**, `just prod-backup NAME` keeps a copy in `/mnt/app_config/finances/named` and
 one in `target/local/backups`. Restore it like a snapshot.
 
-`just prod-sync` replaces the local development database with a copy of production's.
+`just prod-sync` replaces the local development database with a copy of production's. The copy is
+encrypted too, so the local `.env` needs production's `DATABASE_ENCRYPTION_KEY`.
 
-### Litestream
+## Encryption
 
-Off by default. For an app that can't afford to lose a day, it replicates the database to S3
-continuously: about a minute is lost at most, and any point in the last 30 days can be restored. It
-adds an S3 bucket, an IAM user and a sidecar container.
+SQLCipher encrypts the whole database file with `DATABASE_ENCRYPTION_KEY`: every table and index, and the WAL. The
+snapshots, restic's copies, the named backups and what `just prod-sync` fetches are encrypted with the
+same key. A database from before the key is encrypted the first time the server starts with one.
 
-**Turning it on:** set `TF_VAR_litestream=true` in `.env`, then `vault-sync push`,
-`just infra-deploy` and `just redeploy`. Its S3 keys are environment variables in the sidecar, so
-`docker inspect` shows them.
+**Don't lose `DATABASE_ENCRYPTION_KEY`.** Without it, the database and every backup are gone. It's in
+Bitwarden with the rest of `.env`.
 
-**Turning it off:**
+It protects the data from whatever can read the file but not the key: other containers, the Samba share,
+a copied backup, a removed data disk. It doesn't protect it from root on the Docker host, a container that
+controls Docker (Arcane), or someone who takes the whole server, since the key is on its system disk.
 
-1. On the host, in the stack's directory: `docker compose rm -sf litestream`. Compose leaves a
-   disabled service running otherwise.
-2. Decide about the bucket, since Terraform refuses to delete one that still holds data. Either empty
-   it, old versions included, or keep it by making Terraform forget it:
-   `terraform -chdir=infra state list | grep '^aws_s3_bucket' | xargs -d '\n' terraform -chdir=infra state rm`
-3. Remove the setting and run the same three commands.
+Other SQLite tools can't open the file. For a look at the local one, `finances copy --plain` makes a
+readable copy (delete it afterwards):
 
-**Restoring** works like the steps above, but instead of copying a snapshot in, run
-`docker compose run --rm --no-deps litestream restore -o /data/finances.db /data/finances.db`
-(add `-timestamp 2026-01-31T12:00:00Z` for a point in time).
+```sh
+(set -a; . ./.env; DATABASE_PATH=target/local/finances.db target/debug/finances copy --plain /tmp/look.db)
+```
 
-`just drill-litestream` tests it against a local folder. `just check` doesn't run it.
+Litestream can't replicate an encrypted database, so the hourly snapshot and restic are the only backup.

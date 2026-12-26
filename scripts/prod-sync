@@ -2,11 +2,10 @@
 # Bring the local database (target/local/finances.db, what `just dev` runs on) up to production:
 # replace it with a copy of production's current database.
 #
-# Over SSH to the Docker host (the stack-sync target in ~/.stack-sync.toml): the host's sqlite3
-# takes a consistent copy of the live file with `VACUUM INTO` (a read transaction, so it never
-# blocks the server), streams it back and deletes it. It runs read-only and as the
-# server's uid (65532), so any -shm file SQLite touches stays the server's. Nothing goes back.
-# The previous local database is kept as finances.db.bak.
+# Over SSH to the Docker host (the stack-sync target in ~/.stack-sync.toml): the running server
+# writes a consistent copy (`finances copy`, which never blocks it), which is streamed back and
+# deleted there. It stays encrypted, and the DATABASE_ENCRYPTION_KEY in .env has to open it here. Nothing goes
+# back. The previous local database is kept as finances.db.bak.
 #
 # Needs SSH to the host (the LAN). The copy holds production's data; it stays under target/
 # (gitignored).
@@ -14,8 +13,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${root}/target/local"
-live_db="/mnt/app_config/finances/finances.db"   # /data/finances.db in infra/compose.yaml
-uid=65532                                    # the image's nonroot user, owner of the file
+data="/mnt/app_config/finances"   # /data in the container (infra/compose.yaml)
 
 cfg="${HOME}/.stack-sync.toml"
 host="$(sed -nE 's/^host *= *"([^"]+)".*/\1/p' "${cfg}" 2>/dev/null | head -1)"
@@ -29,40 +27,34 @@ if "${root}/scripts/dev-here"; then
   exit 1
 fi
 
+# The key goes to `finances copy` alone, below.
+key="$(set +u; source "${root}/.env" 2>/dev/null; printf %s "${DATABASE_ENCRYPTION_KEY}")"
+[[ -n "${key}" ]] || { echo "no DATABASE_ENCRYPTION_KEY in ${root}/.env, which production's database needs" >&2; exit 1; }
+cargo build -q -p finances-server --manifest-path "${root}/Cargo.toml"
+
 mkdir -p "${dest}"
 tmp="${dest}/.sync.db"
-rm -f "${tmp}"
-# One session: copy into a temp dir on the host, stream it to stdout, always remove the temp dir.
+trap 'rm -f "${tmp}" "${dest}/.checked.db"' EXIT
+# One session: copy, stream it to stdout, always remove the copy.
 # shellcheck disable=SC2016  # expanded on the host
-ssh -o BatchMode=yes "${target}" bash -s -- "${live_db}" "${uid}" > "${tmp}" <<'REMOTE'
+ssh -o BatchMode=yes "${target}" bash -s -- "${data}" > "${tmp}" <<'REMOTE'
 set -euo pipefail
-db="$1" uid="$2"
-[[ -f "${db}" ]] || { echo "${db} is missing on the host" >&2; exit 1; }
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
-chown "${uid}:${uid}" "${work}"
-setpriv --reuid="${uid}" --regid="${uid}" --clear-groups \
-  sqlite3 -readonly -cmd '.timeout 10000' "${db}" "VACUUM INTO '${work}/copy.db'"
-cat "${work}/copy.db"
+copy=".prod-sync-$$.db"
+trap 'rm -f "$1/${copy}"' EXIT
+docker exec finances finances copy "/data/${copy}"
+cat "$1/${copy}"
 REMOTE
 
-# Check the copy before it replaces anything.
-check="$(python3 -I -c 'import sqlite3, sys; c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); print(c.execute("PRAGMA quick_check").fetchone()[0])' "${tmp}")" \
-  || { rm -f "${tmp}"; echo "the copy isn't a readable database" >&2; exit 1; }
-if [[ "${check}" != ok ]]; then
-  rm -f "${tmp}"
-  echo "the copy failed its integrity check: ${check}" >&2
-  exit 1
-fi
+# Copying it once more checks that it's whole and that the key opens it, before it replaces anything.
+rm -f "${dest}/.checked.db"
+DATABASE_PATH="${tmp}" DATABASE_ENCRYPTION_KEY="${key}" "${root}/target/debug/finances" copy "${dest}/.checked.db"
 
-# Replace the local database only once the copy succeeded. Keep the previous one (folding in
-# its WAL, so the backup is a single file).
+# The previous one moves with its WAL, which SQLite finds by name.
+rm -f "${dest}"/finances.db.bak{,-wal,-shm} "${dest}/finances.db-shm"
 if [[ -f "${dest}/finances.db" ]]; then
-  rm -f "${dest}/finances.db.bak"
-  python3 -I -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("VACUUM INTO ?", (sys.argv[2],))' \
-    "${dest}/finances.db" "${dest}/finances.db.bak"
+  mv "${dest}/finances.db" "${dest}/finances.db.bak"
+  [[ ! -f "${dest}/finances.db-wal" ]] || mv "${dest}/finances.db-wal" "${dest}/finances.db.bak-wal"
   echo "previous local database kept as ${dest}/finances.db.bak"
 fi
-rm -f "${dest}/finances.db" "${dest}/finances.db-wal" "${dest}/finances.db-shm"
-mv "${tmp}" "${dest}/finances.db"
-echo "${dest}/finances.db: copied from ${host}:${live_db} ($(du -h "${dest}/finances.db" | cut -f1))"
+mv "${dest}/.checked.db" "${dest}/finances.db"
+echo "${dest}/finances.db: copied from ${host} ($(du -h "${dest}/finances.db" | cut -f1))"

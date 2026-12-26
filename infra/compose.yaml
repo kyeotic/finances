@@ -1,13 +1,14 @@
 # The app's homelab stack, deployed from this repo: `just deploy` (stack-sync, SSH mode; the
 # connection is in ~/.stack-sync.toml). The env file is infra/stack.env, written by
-# infra/deploy (never the admin .env: stack-sync copies the whole file to the host).
+# infra/deploy. It has no secrets: stack-sync copies it into a folder other containers can read.
 #
 # Public at https://finance.kye.dev through the tunnel, behind Cloudflare Access (8080 has no host
 # port). Host port 8082 is the internal API: the same /api for scripts on the LAN
 # (`scripts/api prod`), only with `Authorization: Bearer $INTERNAL_API_KEY`, over TLS with a
 # pinned self-signed certificate from INTERNAL_TLS_KEY; never tunneled. Each app on the host needs
 # its own port.
-# Data: /mnt/app_config/finances on the Docker host (= /tank/apps/finances, backed up by restic).
+# Data: /mnt/app_config/finances on the Docker host (= /tank/apps/finances, backed up by restic). The
+# database in it is encrypted with DATABASE_ENCRYPTION_KEY.
 services:
   # The image runs as the distroless nonroot user; make the bind-mounted data dir its own.
   init-data:
@@ -37,17 +38,11 @@ services:
       ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:?err}
       ACCESS_AUD: ${ACCESS_AUD:?err}
       PLAID_ENV: production   # real banks; `just dev` uses the sandbox (docs/plaid.md)
-    # Secrets are files in /run/secrets, not env vars, so `docker inspect` never shows
-    # them; finances reads each into the env var of its name in upper case. Compose warns that uid
-    # and mode are Swarm-only, but it applies them to these copied-in secrets (checked).
-    secrets:
-      - { source: session_key, uid: "65532", mode: 0400 }
-      - { source: internal_api_key, uid: "65532", mode: 0400 }
-      - { source: internal_tls_key, uid: "65532", mode: 0400 }
-      - { source: plaid_client_id, uid: "65532", mode: 0400 }
-      - { source: plaid_secret, uid: "65532", mode: 0400 }
-      - { source: plaid_token_key, uid: "65532", mode: 0400 }
-      - { source: anthropic_api_key, uid: "65532", mode: 0400 }
+    # Files in /run/secrets, not env vars, so `docker inspect` never shows them; finances reads each
+    # into the env var of its name in upper case.
+    secrets: [session_key, internal_api_key, internal_tls_key, plaid_client_id, plaid_secret, plaid_token_key, database_encryption_key, anthropic_api_key]
+    labels:
+      kyfy.secrets: ${SECRETS_VERSION:?err}   # changes with any secret, so that Compose recreates the container
     networks:
       - default      # the tunnel reaches http://finances:8080 here
       # Uptime Kuma checks http://finances:8080/readyz, and Pigeon posts to /webhooks/… (no port, no
@@ -57,30 +52,6 @@ services:
       driver: json-file
       options: { max-size: "2m", max-file: "3" }
 
-  # Off by default: runs only with the `litestream` profile (docs/deployment.md, "Litestream").
-  litestream:
-    profiles: [litestream]
-    image: litestream/litestream:0.5.21
-    container_name: finances-litestream
-    restart: unless-stopped
-    user: "65532:65532"
-    command: replicate
-    depends_on:
-      init-data:
-        condition: service_completed_successfully
-    volumes:
-      - /mnt/app_config/finances:/data
-    configs:
-      - source: litestream
-        target: /etc/litestream.yml
-    environment:
-      LITESTREAM_BUCKET: ${LITESTREAM_BUCKET:-}
-      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID:-}
-      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY:-}
-    logging:
-      driver: json-file
-      options: { max-size: "1m", max-file: "3" }
-
   tunnel:
     image: cloudflare/cloudflared:latest
     container_name: finances-tunnel
@@ -88,43 +59,27 @@ services:
     command: tunnel run
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
-    secrets:
-      - { source: tunnel_token, uid: "65532", mode: 0400 }
+    secrets: [tunnel_token]
+    labels:
+      kyfy.secrets: ${SECRETS_VERSION:?err}
     logging:
       driver: json-file
       options: { max-size: "1m", max-file: "3" }
 
-# Each from the env file variable of the same name. Compose copies the value into the container
-# as a file, so it isn't in the container's environment or `docker inspect`.
+# On the Docker host's own disk, written by `infra/deploy push` (part of `just deploy`), each owned by
+# the images' user and readable by it alone. Never in /mnt/app_config: other containers mount that as
+# root, Samba shares it and restic copies it. Compose mounts these as they are.
 secrets:
-  session_key: { environment: SESSION_KEY }
-  internal_api_key: { environment: INTERNAL_API_KEY }
-  internal_tls_key: { environment: INTERNAL_TLS_KEY }
-  plaid_client_id: { environment: PLAID_CLIENT_ID }
-  plaid_secret: { environment: PLAID_SECRET }   # the secret of PLAID_ENV's environment
-  plaid_token_key: { environment: PLAID_TOKEN_KEY }
-  anthropic_api_key: { environment: ANTHROPIC_API_KEY }   # may be empty: then Claude is off
-  tunnel_token: { environment: TUNNEL_TOKEN }
+  session_key: { file: /etc/finances/secrets/session_key }
+  internal_api_key: { file: /etc/finances/secrets/internal_api_key }
+  internal_tls_key: { file: /etc/finances/secrets/internal_tls_key }
+  plaid_client_id: { file: /etc/finances/secrets/plaid_client_id }
+  plaid_secret: { file: /etc/finances/secrets/plaid_secret }   # the secret of PLAID_ENV's environment
+  plaid_token_key: { file: /etc/finances/secrets/plaid_token_key }
+  database_encryption_key: { file: /etc/finances/secrets/database_encryption_key }
+  anthropic_api_key: { file: /etc/finances/secrets/anthropic_api_key }   # may be empty: then Claude is off
+  tunnel_token: { file: /etc/finances/secrets/tunnel_token }
 
 networks:
   monitoring:
     external: true   # created by homelab's uptime-kuma stack; deploy that first
-
-# For the optional litestream service. Same content as deploy/litestream.yml (`just
-# drill-litestream` checks they match). stack-sync only
-# copies this file and the env file to the host, so the config is inlined. `$$` keeps Compose
-# from expanding the variable; Litestream expands it from its own environment.
-configs:
-  litestream:
-    content: |
-      dbs:
-        - path: /data/finances.db
-          replica:
-            type: s3
-            bucket: $${LITESTREAM_BUCKET}
-            path: finances
-            region: us-west-2
-            sync-interval: 1m
-      snapshot:
-        interval: 24h
-        retention: 720h

@@ -11,7 +11,8 @@
 #     with .env's INTERNAL_API_KEY; without one it's off.
 #   - Plaid is its sandbox, with .env's PLAID_SANDBOX_SECRET; without one it's off.
 #
-# Claude is on with .env's ANTHROPIC_API_KEY, as in production.
+# Claude is on with .env's ANTHROPIC_API_KEY, as in production, and the database is encrypted with
+# .env's DATABASE_ENCRYPTION_KEY. Without one it stays plain, and a copy of production's can't be opened.
 #
 # The server gets an allowlisted environment (env -i), never your shell's: direnv may export this
 # repo's whole .env whenever you're here. Read what your
@@ -58,6 +59,11 @@ serve() {
     echo "plaid: sandbox (http://${bind}/accounts)"
   else
     echo "note: no Plaid sandbox credentials in .env (docs/plaid.md), so Plaid is off" >&2
+  fi
+  if [[ -n "${DATABASE_ENCRYPTION_KEY:-}" ]]; then
+    args+=(DATABASE_ENCRYPTION_KEY="${DATABASE_ENCRYPTION_KEY}")
+  else
+    echo "note: no DATABASE_ENCRYPTION_KEY in .env (just secrets .env), so the local database isn't encrypted" >&2
   fi
   [[ -z "${ANTHROPIC_API_KEY:-}" ]] || args+=(ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY}")
   echo "database: ${db}"

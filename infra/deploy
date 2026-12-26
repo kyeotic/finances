@@ -1,36 +1,69 @@
 #!/usr/bin/env bash
-# The app's infrastructure, and the stack's env file derived from it.
+# The app's infrastructure, and what the stack gets from it: an env file and its secrets.
 #
 #   infra/deploy plan            terraform plan
 #   infra/deploy apply           terraform apply, then `env` with the new Terraform outputs
-#   infra/deploy env [file]      (re)write the stack's env file, default infra/stack.env
+#   infra/deploy env             (re)write infra/stack.env and infra/secrets.env
+#   infra/deploy push            write infra/secrets.env to the Docker host, a file per secret
 #
 # Inputs: this repo's admin .env (Terraform inputs and the app's own secrets), and for plan and apply
 # the Cloudflare token from your shell (~/.vault-env, sourced by ~/.zshrc) and an AWS session
 # (`aws-login`) for the Terraform state. The outputs change only when Terraform is applied, so `env`
-# keeps the ones already in infra/stack.env and needs no AWS session, unless one is missing there.
-# The stack's env file is *derived*: it is
-# rebuilt from the Terraform outputs plus a few values copied from .env, so it needs no backup
-# of its own and should not be edited by hand. It holds only what the stack needs (stack-sync
-# copies it whole to the Docker host): an allowlist of names, below. Values are written with
-# `finances secrets put` and never printed.
+# keeps the ones it wrote before and needs no AWS session, unless one is missing.
+#
+# Both files are *derived* from the Terraform outputs and .env, so they need no backup and should not
+# be edited by hand. Each holds an allowlist of names, below:
+#   infra/stack.env     settings. stack-sync copies it to a folder that other containers on the host
+#                       can read, so it must never hold a secret.
+#   infra/secrets.env   secrets. `push` writes them to /etc/finances/secrets on the host's own disk,
+#                       which no container, share or backup sees.
+# Values are written with `finances secrets put` and never printed.
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${dir}/.." && pwd)"
 cmd="${1:-}"
-out="${2:-${dir}/stack.env}"
+settings="${dir}/stack.env"
+secrets="${dir}/secrets.env"
 case "${cmd}" in
-  plan | apply | env) ;;
-  *) echo "usage: infra/deploy plan | apply | env [stack env file]" >&2; exit 2 ;;
+  plan | apply | env | push) ;;
+  *) echo "usage: infra/deploy plan | apply | env | push" >&2; exit 2 ;;
 esac
-# -ef compares device and inode (through symlinks), so there is no path resolution to fail
-# (macOS's realpath has no -m), and a path that doesn't exist yet can't be the existing .env.
-[[ -f "${root}/.env" ]] || { echo "${root}/.env is missing" >&2; exit 1; }
-if [[ "${out}" -ef "${root}/.env" ]]; then
-  echo "the stack's env file must not be the admin .env" >&2
-  exit 2
+
+if [[ "${cmd}" == push ]]; then
+  [[ -s "${secrets}" ]] || { echo "${secrets} is missing: run infra/deploy env" >&2; exit 1; }
+  cfg="${HOME}/.stack-sync.toml"
+  host="$(sed -nE 's/^host *= *"([^"]+)".*/\1/p' "${cfg}" 2>/dev/null | head -1)"
+  user="$(sed -nE 's/^ssh_user *= *"([^"]+)".*/\1/p' "${cfg}" 2>/dev/null | head -1)"
+  [[ -n "${host}" ]] || { echo "no host in ${cfg}" >&2; exit 1; }
+  # The values go over stdin, so no process list shows them. A running container keeps the file it
+  # started with until Compose recreates it. 65532 is the user of both images.
+  # shellcheck disable=SC2016  # expanded on the host
+  ssh -o BatchMode=yes "${user:+${user}@}${host}" '
+    set -euo pipefail
+    umask 077
+    dir=/etc/finances/secrets
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    names=" "
+    while IFS= read -r line; do
+      name="${line%%=*}"
+      [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "unexpected line in the secrets" >&2; exit 1; }
+      name="${name,,}"
+      printf %s "${line#*=}" > "$dir/.new"
+      chown 65532:65532 "$dir/.new"
+      chmod 400 "$dir/.new"
+      mv "$dir/.new" "$dir/$name"
+      names+="$name "
+    done
+    for file in "$dir"/*; do
+      [[ "$names" == *" ${file##*/} "* ]] || rm "$file"
+    done
+    echo "$dir: written ($(ls "$dir" | wc -l) secrets)"
+  ' < "${secrets}"
+  exit
 fi
+[[ -f "${root}/.env" ]] || { echo "${root}/.env is missing" >&2; exit 1; }
 
 load_env() {
   set -o allexport
@@ -66,81 +99,74 @@ if [[ "${cmd}" != env ]]; then
   # Even a failed apply can change outputs, so drop the old ones: the rebuild below then reads the
   # new ones, or the next `env` does if this one fails.
   terraform -chdir="${dir}" apply || status=$?
-  rm -f "${dir}/stack.env"
+  rm -f "${settings}" "${secrets}"
 fi
 
-# ---- the stack's env file ---------------------------------------------------------------
-# Allowlist: the file holds exactly these names and nothing else, each from one source.
-# It must match the variables infra/compose.yaml uses (checked below), so adding one to the
-# compose file means adding it here, on purpose.
-from_terraform=(               # NAME=terraform output
-  TUNNEL_TOKEN=tunnel_token
+# ---- the stack's settings and secrets ----------------------------------------------------
+# Allowlists: each file holds exactly these names and nothing else, each from one source. They must
+# match infra/compose.yaml (checked below), so adding one there means adding it here, on purpose.
+settings_from_terraform=(      # NAME=terraform output
   OIDC_ISSUER=oidc_issuer
   OIDC_CLIENT_ID=oidc_client_id
   PUBLIC_URL=public_url
   ACCESS_TEAM_DOMAIN=access_team_domain
   ACCESS_AUD=access_aud
 )
-from_litestream=(              # the same, but only with TF_VAR_litestream=true
-  LITESTREAM_BUCKET=litestream_bucket
-  LITESTREAM_ACCESS_KEY_ID=litestream_access_key_id
-  LITESTREAM_SECRET_ACCESS_KEY=litestream_secret_access_key
-)
-from_env=(SESSION_KEY INTERNAL_API_KEY INTERNAL_TLS_KEY)   # copied from the admin .env
-# Settings that aren't secret (INTERNAL_BIND) are written in infra/compose.yaml itself.
+# Settings that Terraform doesn't know (INTERNAL_BIND) are written in infra/compose.yaml itself.
+secrets_from_terraform=(TUNNEL_TOKEN=tunnel_token)
+from_env=(SESSION_KEY INTERNAL_API_KEY INTERNAL_TLS_KEY DATABASE_ENCRYPTION_KEY)   # copied from the admin .env
 from_env+=(PLAID_CLIENT_ID PLAID_SECRET PLAID_TOKEN_KEY)   # docs/plaid.md
 from_env_optional=(ANTHROPIC_API_KEY)   # the same, but may be blank or missing in .env
 
-allowed="$(printf '%s\n' "${from_terraform[@]%%=*}" "${from_litestream[@]%%=*}" "${from_env[@]}" "${from_env_optional[@]}" | sort)"
-# ${NAME} but not the escaped $${NAME}, plus the secrets' `environment: NAME`; grep -E
-# and sed, since macOS's grep has no -P.
-used="$( {
-  grep -oE '\$+\{[A-Z_][A-Z0-9_]*' "${dir}/compose.yaml" | sed -n 's/^\$[{]//p'
-  grep -oE '\{ environment: [A-Z_][A-Z0-9_]* \}' "${dir}/compose.yaml" | sed 's/^{ environment: //; s/ }$//'
-} | sort -u)"
-if [[ "${allowed}" != "${used}" ]]; then
-  echo "the allowlist in infra/deploy doesn't match the variables infra/compose.yaml uses:" >&2
-  diff <(echo "${allowed}") <(echo "${used}") | grep '^[<>]' | sed 's/^</  only in the allowlist:/; s/^>/  only in compose.yaml:/' >&2
+same() { # WHAT ALLOWED USED
+  [[ "$2" != "$3" ]] || return 0
+  echo "the $1 allowlisted in infra/deploy don't match infra/compose.yaml:" >&2
+  diff <(echo "$2") <(echo "$3") | grep '^[<>]' | sed 's/^</  only in the allowlist:/; s/^>/  only in compose.yaml:/' >&2
   exit 1
-fi
+}
+# ${NAME} but not the escaped $${NAME}; grep -E and sed, since macOS's grep has no -P.
+same settings "$(printf '%s\n' "${settings_from_terraform[@]%%=*}" SECRETS_VERSION | sort)" \
+  "$(grep -oE '\$+\{[A-Z_][A-Z0-9_]*' "${dir}/compose.yaml" | sed -n 's/^\$[{]//p' | sort -u)"
+same secrets "$(printf '%s\n' "${secrets_from_terraform[@]%%=*}" "${from_env[@]}" "${from_env_optional[@]}" | sort)" \
+  "$(grep -oE 'file: /etc/finances/secrets/[a-z0-9_]+' "${dir}/compose.yaml" | sed 's|.*/||' | tr '[:lower:]' '[:upper:]' | sort -u)"
 
 cargo build -q -p finances-server --manifest-path "${root}/Cargo.toml"
 bin="${root}/target/debug/finances"
 
-# The app's own secrets live in the admin .env (backed up with it by vault-sync), so the
-# stack's file can always be rebuilt. Deploying never makes one: `just secrets .env` does.
+# The app's own secrets live in the admin .env (backed up with it by vault-sync), so these files
+# can always be rebuilt. Deploying never makes one: `just secrets .env` does.
 load_env
 for v in "${from_env[@]}"; do
   [[ -n "${!v:-}" ]] || { echo "missing ${v} in .env: run \`just secrets .env\` (then vault-sync push finances), or for Plaid's client id and secret see docs/plaid.md" >&2; exit 1; }
 done
 
-kept() { [[ ! -f "${dir}/stack.env" ]] || sed -n "s/^$1=//p" "${dir}/stack.env"; }
-value() { kept "${1%%=*}"; }   # of a NAME=terraform output pair
-litestream="$(kept COMPOSE_PROFILES)"
-for pair in "${from_terraform[@]}"; do
+old="$(cat "${settings}" "${secrets}" 2>/dev/null || true)"
+value() { sed -n "s/^${1%%=*}=//p" <<<"${old}" | head -1; }   # of a NAME=terraform output pair
+for pair in "${settings_from_terraform[@]}" "${secrets_from_terraform[@]}"; do
   [[ -z "$(value "${pair}")" ]] || continue
-  echo "infra/stack.env doesn't have ${pair%%=*}: reading the Terraform outputs"
+  echo "no ${pair%%=*} from an earlier run: reading the Terraform outputs"
   open_terraform
   value() { terraform -chdir="${dir}" output -raw "${1#*=}"; }
-  # What Terraform last applied decides, not .env, so the sidecar never starts without its bucket.
-  litestream="$(value litestream)"
   break
 done
 
-tmp="${out}.new"
-rm -f "${tmp}"
-put() { "${bin}" secrets put --env-file "${tmp}" "$1" >/dev/null; }
-if [[ "${litestream}" == true || "${litestream}" == litestream ]]; then
-  from_terraform+=("${from_litestream[@]}")
-  printf litestream | put COMPOSE_PROFILES # starts the compose file's optional service
-fi
-for pair in "${from_terraform[@]}"; do value "${pair}" | put "${pair%%=*}"; done
-for name in "${from_env[@]}"; do printf '%s' "${!name}" | put "${name}"; done
-# Compose refuses a secret whose variable isn't set at all, so a blank one gets its line too.
+# Temp files that .gitignore covers too
+new_settings="${dir}/stack.new.env"
+new_secrets="${dir}/secrets.new.env"
+rm -f "${new_settings}" "${new_secrets}"
+put() { "${bin}" secrets put --env-file "$1" "$2" >/dev/null; }
+for pair in "${secrets_from_terraform[@]}"; do value "${pair}" | put "${new_secrets}" "${pair%%=*}"; done
+for name in "${from_env[@]}"; do printf '%s' "${!name}" | put "${new_secrets}" "${name}"; done
+# Compose needs the file of every secret, so a blank one gets its line too.
 for name in "${from_env_optional[@]}"; do
-  if [[ -n "${!name:-}" ]]; then printf '%s' "${!name}" | put "${name}"; else echo "${name}=" >>"${tmp}"; fi
+  if [[ -n "${!name:-}" ]]; then printf '%s' "${!name}" | put "${new_secrets}" "${name}"; else echo "${name}=" >>"${new_secrets}"; fi
 done
-mv "${tmp}" "${out}"
-echo "${out}: written ($(grep -c = "${out}") allowlisted names)."
+for pair in "${settings_from_terraform[@]}"; do value "${pair}" | put "${new_settings}" "${pair%%=*}"; done
+# Says nothing about the secrets: they're random keys, and this is part of one hash over all of them.
+sha256sum "${new_secrets}" | cut -c1-16 | put "${new_settings}" SECRETS_VERSION
+mv "${new_secrets}" "${secrets}"
+mv "${new_settings}" "${settings}"
+echo "${settings}: written ($(grep -c = "${settings}") settings)"
+echo "${secrets}: written ($(grep -c = "${secrets}") secrets)"
 (( status == 0 )) || { echo "terraform apply failed or was cancelled" >&2; exit "${status}"; }
-echo "Next: just deploy (builds and pushes the image, then redeploys the stack: it first checks that the image is in the registry and the host has the monitoring network)"
+echo "Next: just deploy (builds and pushes the image, writes the secrets to the host, then redeploys the stack)"

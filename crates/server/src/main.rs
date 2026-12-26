@@ -33,8 +33,17 @@ struct Cli {
 enum Cmd {
     /// Run the server: the HTTP API and the UI.
     Serve(ServeArgs),
+    /// Copy the database to a new file, also while the server runs. The copy has the same key.
+    Copy {
+        #[command(flatten)]
+        file: FileArgs,
+        dest: PathBuf,
+        /// Don't encrypt the copy, so that any SQLite tool can read it. Delete it afterwards.
+        #[arg(long)]
+        plain: bool,
+    },
     /// Secrets in env files: generate ours (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY,
-    /// PLAID_TOKEN_KEY), or store one from stdin.
+    /// PLAID_TOKEN_KEY, DATABASE_ENCRYPTION_KEY), or store one from stdin.
     Secrets {
         #[command(subcommand)]
         cmd: SecretsCmd,
@@ -229,10 +238,29 @@ impl AuthArgs {
 }
 
 #[derive(Args, Clone)]
-pub struct DataArgs {
+pub struct FileArgs {
     /// The SQLite file: all of the app's state. `/data/finances.db` in the image.
     #[arg(long, env = "DATABASE_PATH")]
     pub database_path: PathBuf,
+    /// Encrypts the SQLite file (32 bytes hex, `secrets init`). Only AUTH_MODE=none runs without it.
+    #[arg(long, env = "DATABASE_ENCRYPTION_KEY", hide_env_values = true)]
+    pub database_encryption_key: Option<String>,
+}
+
+impl FileArgs {
+    fn key(&self) -> Result<Option<sqlexec::DbKey>> {
+        self.database_encryption_key
+            .as_deref()
+            .filter(|k| !k.trim().is_empty())
+            .map(sqlexec::DbKey::from_hex)
+            .transpose()
+    }
+}
+
+#[derive(Args, Clone)]
+pub struct DataArgs {
+    #[command(flatten)]
+    pub file: FileArgs,
     /// Where the periodic snapshot for restic goes; empty = off. `/data/backup` in
     /// the image.
     #[arg(long, env = "SNAPSHOT_DIR")]
@@ -265,6 +293,10 @@ async fn run() -> Result<()> {
 
     match Cli::parse().cmd {
         Cmd::Serve(args) => serve(args).await,
+        Cmd::Copy { file, dest, plain } => {
+            snapshot::copy(&file.database_path, file.key()?.as_ref(), &dest, plain)
+                .with_context(|| format!("copying {}", file.database_path.display()))
+        }
         Cmd::Secrets {
             cmd: SecretsCmd::Init { env_file, rotate },
         } => secrets::init(secrets::InitArgs { env_file, rotate }),
@@ -324,6 +356,11 @@ async fn serve(args: ServeArgs) -> Result<()> {
         }
         other => anyhow::bail!("unknown AUTH_MODE {other:?} (oidc or none)"),
     };
+    let key = data.file.key()?;
+    anyhow::ensure!(
+        key.is_some() || oidc.is_none(),
+        "AUTH_MODE=oidc needs DATABASE_ENCRYPTION_KEY (finances secrets init --env-file <file>)"
+    );
     if let Some(dir) = &ui_dir {
         anyhow::ensure!(
             dir.join("index.html").is_file(),
@@ -332,13 +369,21 @@ async fn serve(args: ServeArgs) -> Result<()> {
         );
     }
 
-    let path = &data.database_path;
-    let db = sqlexec::Db::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let path = &data.file.database_path;
+    if let Some(key) = &key
+        && snapshot::encrypt_in_place(path, key)
+            .with_context(|| format!("encrypting {}", path.display()))?
+    {
+        tracing::info!(path = %path.display(), "the database is encrypted now");
+    }
+    let db = sqlexec::Db::open(path, key.as_ref())
+        .with_context(|| format!("opening {}", path.display()))?;
     let db = Database::open(db).await.context("opening the store")?;
-    tracing::info!(path = %path.display(), "database open");
+    tracing::info!(path = %path.display(), encrypted = key.is_some(), "database open");
     if let Some(dir) = data.snapshot_dir.filter(|d| !d.as_os_str().is_empty()) {
         snapshot::spawn(
-            data.database_path.clone(),
+            path.clone(),
+            key,
             dir,
             Duration::from_secs(data.snapshot_interval_secs.max(1)),
         );

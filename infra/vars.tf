@@ -39,9 +39,3 @@ variable "oidc_client_id" {
   type        = string
   default     = "kPB3YPcuUr9WlkBy1vXK3gcSupIy81ao"
 }
-
-variable "litestream" {
-  description = "Also replicate the database to S3 with Litestream (TF_VAR_litestream=true in .env). Off, the only backup is the homelab's restic run."
-  type        = bool
-  default     = false
-}

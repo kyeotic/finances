@@ -49,8 +49,8 @@ are marked, and don't show in production.
 
 An access token reads a bank's data until it's revoked, but only together with our client id and
 secret. It never leaves the server or appears in a log or an API response. The database holds it
-sealed with `PLAID_TOKEN_KEY` and bound to its Item, so the file, its snapshots and restic's copies
-only have ciphertext.
+sealed with `PLAID_TOKEN_KEY` and bound to its Item, inside a file that is
+[encrypted as a whole](deployment.md#encryption) with another key.
 
 **Don't lose `PLAID_TOKEN_KEY`.** Without it, every bank has to be linked again. The key is in
 Bitwarden, apart from the backups that need it.
@@ -66,7 +66,7 @@ All of these are lines in the app's one Bitwarden secret, the admin `.env`:
 | `PLAID_SECRET` | the same page: Production secret | the deployed app |
 | `PLAID_TOKEN_KEY` | `just secrets .env` generates it | both |
 
-`infra/deploy` refuses to build the stack's env file without `PLAID_CLIENT_ID`, `PLAID_SECRET` and
+`infra/deploy` refuses to build the stack's secrets without `PLAID_CLIENT_ID`, `PLAID_SECRET` and
 `PLAID_TOKEN_KEY`.
 
 ## Environments

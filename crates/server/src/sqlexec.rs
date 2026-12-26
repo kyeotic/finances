@@ -1,11 +1,49 @@
 //! The `finances_sql::Sql` executor for the server: a local SQLite file (WAL), the system of
-//! record, or an in-memory database in tests.
+//! record, or an in-memory database in tests. SQLCipher encrypts the file with `DATABASE_ENCRYPTION_KEY`.
 
+use anyhow::{Context, Result as AnyResult, ensure};
 use finances_sql::{Row, Sql, SqlError, SqlValue, Stmt};
 use rusqlite::types::{ToSqlOutput, Value, ValueRef};
-use rusqlite::{Connection, ToSql};
+use rusqlite::{Connection, OpenFlags, ToSql};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+
+/// The key the database file is encrypted with.
+#[derive(Clone)]
+pub struct DbKey(String);
+
+impl DbKey {
+    /// The format `finances secrets init` writes: 64 hex characters.
+    pub fn from_hex(s: &str) -> AnyResult<DbKey> {
+        let s = s.trim();
+        ensure!(
+            s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
+            "DATABASE_ENCRYPTION_KEY must be 32 bytes as 64 hex characters"
+        );
+        Ok(DbKey(s.into()))
+    }
+
+    /// As SQLCipher takes a key that is used as it is, not as a password.
+    pub fn literal(&self) -> String {
+        format!("x'{}'", self.0)
+    }
+}
+
+/// Opens the database file at `path`. `None`: it isn't encrypted.
+pub fn connect(path: &Path, key: Option<&DbKey>, flags: OpenFlags) -> AnyResult<Connection> {
+    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    if let Some(key) = key {
+        conn.pragma_update(None, "key", key.literal())?;
+    }
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // Any key is accepted until the first read.
+    conn.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |_| Ok(()))
+        .with_context(|| match key {
+            Some(_) => "DATABASE_ENCRYPTION_KEY doesn't open it",
+            None => "it isn't a database, or it's encrypted and needs DATABASE_ENCRYPTION_KEY",
+        })?;
+    Ok(conn)
+}
 
 #[derive(Clone)]
 pub struct Db {
@@ -30,11 +68,12 @@ fn db_err(e: rusqlite::Error) -> SqlError {
 }
 
 impl Db {
-    pub fn open(path: &Path) -> Result<Self, SqlError> {
+    pub fn open(path: &Path, key: Option<&DbKey>) -> AnyResult<Self> {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        Self::init(Connection::open(path).map_err(db_err)?)
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+        Ok(Self::init(connect(path, key, flags)?)?)
     }
 
     #[cfg(test)]
@@ -47,7 +86,9 @@ impl Db {
             .map_err(db_err)?;
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(db_err)?;
-        conn.pragma_update(None, "busy_timeout", 5000)
+        // 64 MB, which holds the whole database: decrypting a page again on every read makes the
+        // larger queries several times slower.
+        conn.pragma_update(None, "cache_size", -65536)
             .map_err(db_err)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),

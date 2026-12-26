@@ -3,7 +3,7 @@
 Guidance for agents working in this repository.
 
 KyFy, a self-hosted personal finance web app in Rust: an axum server (`crates/server`) serves a JSON
-API and a Leptos UI (`crates/ui`), keeps all state in one SQLite file, and runs as a Compose stack
+API and a Leptos UI (`crates/ui`), keeps all state in one encrypted SQLite file, and runs as a Compose stack
 in the homelab behind a Cloudflare tunnel, Cloudflare Access and its own OIDC login. The layout is
 in `README.md`; deployment, configuration and backups are in `docs/deployment.md`. Update both when
 you change what they describe.
@@ -48,7 +48,8 @@ you change what they describe.
   you change. Update them when a design choice changes.
 - **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
   image, database, state key, cookies, host paths). The address is `finance.kye.dev`, singular.
-- **Never read or print a secret.** Not `.env`, not `infra/stack.env`, not a container's environment.
+- **Never read or print a secret.** Not `.env`, not `infra/secrets.env`, not `/etc/finances/secrets` on
+  the Docker host, not a container's environment.
   List names with `sed 's/=.*//' FILE`.
 - **Never put another app's secret id in `.vault-sync.toml`**, and run `vault-sync push` only when
   asked: it replaces the whole Bitwarden secret with the local `.env`.
@@ -68,12 +69,13 @@ you change what they describe.
 - **Shared crates (`api`, `crypto`, `sql`) must build for wasm32**: no tokio, no reqwest, no RNG.
 - **A new workspace crate the UI uses needs a `COPY` line** in the `ui` stage of
   `deploy/docker/Dockerfile`.
-- **A new variable in `infra/compose.yaml` needs an entry in the allowlist in `infra/deploy`.** Never
-  allowlist the admin credentials (Cloudflare, AWS): stack-sync copies the file to the host.
+- **A new variable or secret in `infra/compose.yaml` needs an entry in an allowlist in `infra/deploy`.**
+  Never make a secret a variable: `infra/stack.env` ends up where other containers can read it. Never
+  allowlist the admin credentials (Cloudflare, AWS).
 - **The Auth0 application is shared with other apps** and not managed here. Everyone who can
   log in there may use this app, as a user of their own.
 - **Users never see each other's data.** Every table with user data has a `user_id`, and every query
   on it filters by the session's user (`Sess`).
-- **Litestream is off by default** (`TF_VAR_litestream`); the backup is the hourly snapshot plus the
-  homelab's restic. Don't turn it on unless asked. After changing its config, keep the copy inlined
-  in `infra/compose.yaml` equal to `deploy/litestream.yml` and run `just drill-litestream`.
+- **The database file is encrypted (SQLCipher) with `DATABASE_ENCRYPTION_KEY`**, which must never change or be lost:
+  every backup needs it. Plain `sqlite3` can't open the file; `finances copy --plain` makes a readable
+  copy, which you delete afterwards. Open the file only through `sqlexec::connect`.

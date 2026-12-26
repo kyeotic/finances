@@ -45,11 +45,6 @@ drill:
     cargo build -p finances-server
     python3 -I scripts/restore-drill.py
 
-# The same for Litestream, which is off by default (Docker)
-drill-litestream:
-    cargo build -p finances-server
-    python3 -I scripts/litestream-drill.py
-
 # Replace the local database with a copy of production's current one (over SSH)
 prod-sync:
     scripts/prod-sync
@@ -62,7 +57,7 @@ prod-backup name:
 api target method path *body:
     scripts/api {{target}} {{method}} {{path}} {{body}}
 
-# Fill in the secrets we generate (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY, PLAID_TOKEN_KEY) in an env file
+# Fill in the secrets we generate (SESSION_KEY, INTERNAL_API_KEY, INTERNAL_TLS_KEY, PLAID_TOKEN_KEY, DATABASE_ENCRYPTION_KEY) in an env file
 secrets env_file:
     cargo run -q -p finances-server -- secrets init --env-file {{env_file}}
 
@@ -70,7 +65,7 @@ secrets env_file:
 infra-plan:
     infra/deploy plan
 
-# terraform apply, then rebuild infra/stack.env with its outputs. Needs `aws-login`; for changes to infra/*.tf
+# terraform apply, then rebuild infra/stack.env and infra/secrets.env with its outputs. Needs `aws-login`; for changes to infra/*.tf
 infra-deploy:
     infra/deploy apply
 
@@ -80,9 +75,9 @@ infra-validate:
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/infra:/w" -w /w -e HOME=/tmp hashicorp/terraform:1.13.4 validate
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/infra:/w" -w /w -e HOME=/tmp hashicorp/terraform:1.13.4 fmt -check
 
-# Rebuild infra/stack.env (or another env file) from .env, keeping the Terraform outputs it already has
-deploy-env file="":
-    infra/deploy env {{file}}
+# Rebuild infra/stack.env and infra/secrets.env from .env, keeping the Terraform outputs they already have
+deploy-env:
+    infra/deploy env
 
 image_repo := "docker.local.kye.dev/finances"
 image_tag := `t="$(git rev-parse --short=12 HEAD)"; if [ -n "$(git status --porcelain)" ]; then t="$t-dirty"; fi; echo "$t"`
@@ -111,24 +106,27 @@ deploy-preflight:
     infra/preflight
 
 # Never runs Terraform for a routine deploy: its outputs change only through `just infra-deploy`, so
-# the rebuild keeps those already in the file.
-# Rebuild infra/stack.env only if it's missing or older than .env, the compose file or infra/deploy
+# the rebuild keeps those already in the files.
+# Rebuild infra/stack.env and infra/secrets.env only if one is missing or older than .env, the compose file or infra/deploy
 deploy-env-if-stale:
     #!/usr/bin/env bash
     set -euo pipefail
-    env=infra/stack.env
-    for input in .env infra/compose.yaml infra/deploy; do
-      if [[ ! -f "$env" || "$input" -nt "$env" ]]; then
-        echo "${env} is missing or older than ${input}: rebuilding it"
-        exec infra/deploy env
-      fi
+    for env in infra/secrets.env infra/stack.env; do
+      for input in .env infra/compose.yaml infra/deploy; do
+        if [[ ! -f "$env" || "$input" -nt "$env" ]]; then
+          echo "${env} is missing or older than ${input}: rebuilding"
+          exec infra/deploy env
+        fi
+      done
     done
-    echo "ok   ${env} is up to date (just deploy-env to force a rebuild)"
+    echo "ok   infra/stack.env and infra/secrets.env are up to date (just deploy-env to force a rebuild)"
 
 # Deploy: build and push the image, then redeploy the homelab stack with it
 deploy: image redeploy
 
-# Runs the preflight, rebuilds infra/stack.env if stale, then stack-sync pulls :latest.
+# Runs the preflight, rebuilds the env files if stale, writes the secrets to the host, then stack-sync
+# pulls :latest.
 # Redeploy the homelab stack without building an image (e.g. after an env-only change)
 redeploy: deploy-preflight deploy-env-if-stale
+    infra/deploy push
     stack-sync sync --redeploy finances

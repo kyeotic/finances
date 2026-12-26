@@ -2,15 +2,11 @@
 # Plan and apply with `just infra-plan` / `just infra-deploy`.
 #
 # Provider credentials come from the environment (the admin .env, never the container's):
-#   aws        AWS_PROFILE or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY (the state backend, and Litestream if it's on)
+#   aws        AWS_PROFILE or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY (the state backend)
 #   cloudflare CLOUDFLARE_API_TOKEN (Tunnel: Edit, Access: Apps and Policies: Edit, DNS: Edit)
 terraform {
   required_version = "~> 1.13" # any 1.x from 1.13; `just infra-validate` checks the oldest
   required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 6.0"
-    }
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 4.0"
