@@ -31,6 +31,14 @@ fn options() -> impl Iterator<Item = (String, String)> {
     })
 }
 
+// The picker previews the mode being edited, even when the device is in the other mode.
+fn artwork(id: &str, mode: usize) -> String {
+    match (mode, id) {
+        (1, "star-marigold" | "star-lilac" | "star-peach" | "star-jade") => format!("{id}-dark"),
+        _ => id.to_owned(),
+    }
+}
+
 pub fn install() {
     let storage = window().local_storage().ok().flatten();
     let choices = MODES.map(|(_, key, default)| {
@@ -46,17 +54,23 @@ pub fn install() {
         let change = Closure::<dyn Fn()>::new(move || dark.set(media.matches()));
         query.set_onchange(Some(change.into_js_value().unchecked_ref()));
     }
-    let active = Memo::new(move |_| choices[usize::from(dark.get())].get());
+    let active = Memo::new(move |_| {
+        let mode = usize::from(dark.get());
+        choices[mode].with(|id| artwork(id, mode))
+    });
     provide_context(Icons { choices, active });
     Effect::new(move || {
         let icon = active.get();
-        for (id, suffix) in [
-            ("tab-png", "-tab.png"),
-            ("tab-svg", "-tab.svg"),
-            ("touch-icon", ".png"),
+        for (id, file) in [
+            ("tab-png", format!("{icon}-tab.png")),
+            ("tab-svg", format!("{icon}-tab.svg")),
+            (
+                "touch-icon",
+                format!("{}.png", icon.trim_end_matches("-dark")),
+            ),
         ] {
             if let Some(link) = document().get_element_by_id(id) {
-                let _ = link.set_attribute("href", &format!("/icons/{icon}{suffix}"));
+                let _ = link.set_attribute("href", &format!("/icons/{file}"));
             }
         }
     });
@@ -88,7 +102,7 @@ pub fn Picker() -> impl IntoView {
                             aria-expanded=move || (open.get() == Some(i)).to_string()
                             on:click=move |_| open.update(|v| *v = (*v != Some(i)).then_some(i))
                         >
-                            <img src=move || format!("/icons/{}.svg", choice.get()) alt="" />
+                            <img src=move || format!("/icons/{}.svg", choice.with(|id| artwork(id, i))) alt="" />
                             <span>{mode}<small>{name}</small></span>
                         </button>
                     }
@@ -112,7 +126,7 @@ pub fn Picker() -> impl IntoView {
                                     aria-pressed=move || choice.with(|v| *v == selected).to_string()
                                     on:click=move |_| choose(&id)
                                 >
-                                    <img src=format!("/icons/{selected}.svg") alt=label.clone() />
+                                    <img src=format!("/icons/{}.svg", artwork(&selected, i)) alt=label.clone() />
                                 </button>
                             }
                         }).collect_view()}

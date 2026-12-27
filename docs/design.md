@@ -50,12 +50,13 @@ colors. He picked Lagoon Coin Stack for light mode and Midnight Star Coin for da
   Changes apply at once. This browser remembers the two choices separately, like folded groups on Budget.
 - The name on each page uses the full drawing. The browser tab uses a simpler drawing so the eye and
   gold still show at 16px. Both follow the system when it switches modes.
-- `crates/ui/assets/icons/` holds each pair of SVGs. After editing them, run `just icons` and commit the
-  PNGs too: a 32px fallback for the tab and a 180px square for iOS, which rounds its own corners.
+- `crates/ui/assets/icons/` holds each pair of SVGs. After editing them, run `just icons` and commit
+  the generated dark Star Coin SVGs, 32px tab PNGs and 180px Home Screen PNGs.
 - iOS keeps one Home Screen image from installation. With Dark icons, iOS 26.5 blackens the light
   Star Coin tiles without lightening Kye. For Marigold, Lilac, Peach and Jade Star Coin, `just icons`
   swaps the dragon and tile colors and uses Midnight's outline to separate Kye from the gold.
-  This changes the Home Screen image in both modes. The tab and in-app colors stay the same.
+  The Dark picker, header and tab use those colors. Light keeps the original artwork. The picker
+  previews the mode being edited, and the Home Screen uses the dark artwork in both modes.
   To replace an installed icon, add Kyeeper again from Safari in the mode you want.
 
 ## Font

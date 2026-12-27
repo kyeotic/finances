@@ -24,7 +24,7 @@ just dev     # http://127.0.0.1:18080, local database, no login
   leaves the last good one running.
 - `just dev-ui`, next to `just dev`: the UI on http://127.0.0.1:8080, where the browser refreshes itself
 - `just stop`: stop this repo's local servers, in every worktree
-- `just icons`: rebuild the tab and Home Screen PNGs after editing the [app icons](docs/design.md#logo) (needs `rsvg-convert`)
+- `just icons`: rebuild the dark Star Coin SVGs and the tab and Home Screen PNGs after editing the [app icons](docs/design.md#logo) (needs `rsvg-convert`)
 - `just drill`: snapshot a database and restore it, end to end
 - `just deploy`: build the image, push it to the homelab registry and redeploy the stack
 

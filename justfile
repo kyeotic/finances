@@ -18,26 +18,30 @@ tools:
 ui:
     cd crates/ui && trunk build --release
 
-# Regenerate the browser and Home Screen PNGs. iOS rounds the corners itself.
+# Regenerate the dark Star Coin SVGs and the browser and Home Screen PNGs.
 icons:
     #!/usr/bin/env bash
     set -euo pipefail
+    cd crates/ui/assets/icons
     # iOS darkens light Star Coin tiles without lightening the dragon. Recolor
     # Midnight's outlined coin drawing so the gold stays distinct from Kye.
     star_coin() {
-        local tile=$1 dragon=$2 gold=$3
-        sed "s/#151836/#$tile/g; s/#b6a1ff/#$dragon/g; s/#ffd44e/#$gold/g" crates/ui/assets/icons/star-midnight.svg
+        local color=$1 tile=$2 dragon=$3 gold=$4
+        for suffix in '' -tab; do
+            sed "s/#151836/#$tile/g; s/#b6a1ff/#$dragon/g; s/#ffd44e/#$gold/g" \
+                "star-midnight$suffix.svg" > "star-$color-dark$suffix.svg"
+        done
     }
-    for tab in crates/ui/assets/icons/*-tab.svg; do
+    star_coin marigold 16203a f2b233 ffdf46
+    star_coin lilac    452885 e6dcff ffa62d
+    star_coin peach    64213e ffb18f fff09b
+    star_coin jade     07504c cdf2d6 ffb12d
+    for tab in *-tab.svg; do
         icon=${tab%-tab.svg}
         rsvg-convert -w 32 "$tab" -o "$icon-tab.png"
-        case ${icon##*/} in
-            star-marigold) star_coin 16203a f2b233 ffdf46 ;;
-            star-lilac)    star_coin 452885 e6dcff ffa62d ;;
-            star-peach)    star_coin 64213e ffb18f fff09b ;;
-            star-jade)     star_coin 07504c cdf2d6 ffb12d ;;
-            *) cat "$icon.svg" ;;
-        esac | sed 's/ rx="56"//' | rsvg-convert -w 180 -o "$icon.png"
+        # iOS keeps one image for both modes and rounds the corners itself.
+        [[ -f "$icon-dark.svg" ]] && continue
+        sed 's/ rx="56"//' "$icon.svg" | rsvg-convert -w 180 -o "${icon%-dark}.png"
     done
 
 # Run locally on http://127.0.0.1:18080 (local database, no login), rebuilding and restarting on changes
