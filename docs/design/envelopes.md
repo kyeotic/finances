@@ -59,6 +59,7 @@ Chosen while building it:
   same reason, an income's page says "Its whole target is saved" and not that it has reached its target.
 - It counts spending from the day it was chosen. The form has that day, to include what was booked before. Once the
   target's day is over, the form suggests today, so that the next vacation starts over.
+  That day also works when it's before KyFy knew the envelope's balance. It had no effect at first, and he expected it to.
 - Its target can't come again: every month, that would be a fixed amount.
 
 ## One income

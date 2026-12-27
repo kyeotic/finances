@@ -42,6 +42,9 @@ struct Held {
     entries: Vec<(String, i64)>,
     /// With what was charged to its card, as money that came in.
     transactions: Vec<(String, i64)>,
+    /// The same from before it had a balance, as far back as `Rule::Total` counts. The balance it started
+    /// with is what they left.
+    earlier: Vec<(String, i64)>,
 }
 
 impl Held {
@@ -61,7 +64,8 @@ impl Held {
         let Some(Rule::Total { from }) = rule else {
             return balance;
         };
-        let since = self.transactions.iter().filter(|(date, _)| date >= from);
+        let all = self.earlier.iter().chain(&self.transactions);
+        let since = all.filter(|(date, _)| date >= from);
         let since = since.filter(|(date, _)| until.is_none_or(|until| date.as_str() <= until));
         balance - since.map(|(_, cents)| cents).sum::<i64>()
     }
@@ -105,6 +109,7 @@ impl Held {
             funding: None,
             entries: vec![],
             transactions: vec![],
+            earlier: vec![],
         }
     }
 }
@@ -459,12 +464,12 @@ impl Database {
                         "SELECT e.id, t.date, t.amount_cents FROM transactions t \
                          JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
                          JOIN envelopes e ON e.id = {ENVELOPE} \
-                         WHERE t.user_id = ?1 AND t.live = 1 AND t.date > e.since \
+                         WHERE t.user_id = ?1 AND t.live = 1 AND (t.date > e.since OR t.date >= e.total_from) \
                          UNION ALL \
                          SELECT e.id, t.date, -t.amount_cents FROM transactions t \
                          JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
                          JOIN envelopes e ON e.id = {CARD_ENVELOPE} \
-                         WHERE t.user_id = ?1 AND t.live = 1 AND t.date > e.since \
+                         WHERE t.user_id = ?1 AND t.live = 1 AND (t.date > e.since OR t.date >= e.total_from) \
                            AND NOT ({TRANSFER} AND t.amount_cents > 0)"
                     ),
                     params![user_id],
@@ -487,15 +492,21 @@ impl Database {
             .iter()
             .map(|r| {
                 let id = r.str(0)?;
+                let since = r.opt_str(3)?;
+                let all = transactions.remove(&id).unwrap_or_default();
+                let (transactions, earlier) = all
+                    .into_iter()
+                    .partition(|(date, _)| since.as_ref().is_some_and(|since| date > since));
                 Ok(Held {
                     name: r.str(1)?,
                     archived: r.bool(2)?,
-                    since: r.opt_str(3)?,
+                    since,
                     group: r.opt_str(4)?,
                     target: target(r, 5)?,
                     funding: rule(r, 5)?,
                     entries: entries.remove(&id).unwrap_or_default(),
-                    transactions: transactions.remove(&id).unwrap_or_default(),
+                    transactions,
+                    earlier,
                     id,
                 })
             })
@@ -1696,6 +1707,7 @@ mod tests {
         let mut rows = vec![
             row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND),
             row("taxi", "2026-02-20", -900, "Taxi", "Trip"),
+            row("bus", "2026-03-01", -100, "Taxi", "Trip"),
         ];
         import(&db, &user, rows.clone()).await;
         let schedule_id = income(&db, &user).await;
@@ -1715,6 +1727,21 @@ mod tests {
         };
         let monthly = trip("2026-05-01", Some(Repeat::Months(1)), "2026-03-03");
         assert!(db.set_envelope(&user, &id, &monthly).await.is_err());
+
+        // The balance starts on March 1. What was spent until then isn't in it, but it can count as saved.
+        for (from, saved, next) in [
+            ("2026-02-20", 1_000, 249_750),
+            ("2026-02-21", 100, 249_975),
+            ("2026-03-02", 0, 250_000),
+        ] {
+            let once = trip("2026-05-01", None, from);
+            db.set_envelope(&user, &id, &once).await.unwrap();
+            let all = db.envelopes(&user, "2026-03-02", Some("2026-03-05")).await;
+            let all = all.unwrap().envelopes;
+            let e = all.into_iter().find(|e| e.name == "Trip").unwrap();
+            let said = (e.balance_cents, e.saved_cents, e.next_cents);
+            assert_eq!(said, (Some(0), Some(saved), next), "{from}");
+        }
         let once = trip("2026-05-01", None, "2026-03-03");
         db.set_envelope(&user, &id, &once).await.unwrap();
 

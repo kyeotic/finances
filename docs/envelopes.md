@@ -133,7 +133,8 @@ weeks or months. The list shows how much of it is there. An envelope without fun
   `envelopes.total_from` counts as saved. With $10,000 for a vacation and $5,000 put in halfway, $3,000 of flights
   leave a balance of $2,000, and the deposits still to come add $5,000 and not $8,000. A refund changes nothing
   either, but a move and a corrected balance do. The target can't come again. What the envelope held on
-  `total_from` counts too.
+  `total_from` counts too. That day can be before the envelope had a balance: what was spent between the two counts as
+  saved, and the balance stays as it is.
 
 A fixed amount and flexible catch-up can stop at a balance. The first three are Beacon's Fixed Contributions, Reach
 Target Balance and [Flexible Catch-Up](https://beaconbudget.com/help/funding-schedules-and-expenses).
