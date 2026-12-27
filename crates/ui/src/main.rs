@@ -6,6 +6,7 @@ mod home;
 mod labels;
 mod ledger;
 mod logo;
+mod pull;
 mod reports;
 mod spending;
 mod update;

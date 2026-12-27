@@ -125,7 +125,8 @@ fn scroll_back(to: f64, state: StoredValue<State>, started: f64) {
     set_timeout(again, Duration::from_millis(100));
 }
 
-fn editing() -> bool {
+/// Whether the user is in the middle of something that a reload would lose.
+pub fn editing() -> bool {
     let find = |what| document().query_selector(what).ok().flatten();
     // What the list of transactions was searched for is in the address, so only a search that is still
     // being typed would be lost.

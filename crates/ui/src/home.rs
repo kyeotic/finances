@@ -3,11 +3,13 @@
 use crate::envelopes::OneEnvelope;
 use crate::ledger::{Choose, Known, Ledger, category_name};
 use crate::logo::Logo;
+use crate::pull::Pull;
 use crate::spending::Spending;
-use crate::{Amount, Nav, api, when};
+use crate::{Amount, Nav, api, update, when};
 use finances_api::envelopes::Envelopes;
 use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
 use finances_api::spending::SafeToSpend;
+use futures_util::future::try_join5;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
 
@@ -38,30 +40,30 @@ pub fn Home() -> impl IntoView {
         }
         params.to_query_string()
     };
-    let safe = LocalResource::new(|| async {
+    let load_safe = || async {
         api::get::<SafeToSpend>(&format!("/api/safe-to-spend?day={}", when::today())).await
-    });
-    let list = LocalResource::new(move || {
+    };
+    let safe = LocalResource::new(load_safe);
+    let list_url = move || {
         let offset = filter("offset");
-        let url = format!(
+        format!(
             "/api/transactions{}",
             with(&[("offset", if offset.is_empty() { "0" } else { &offset })])
-        );
-        async move { api::get::<Transactions>(&url).await }
-    });
+        )
+    };
+    let load_list = |url: String| async move { api::get::<Transactions>(&url).await };
+    let list = LocalResource::new(move || load_list(list_url()));
     let known = Known::load();
     let envelope_id = Memo::new(move |_| filter("envelope"));
     let by_envelope = Memo::new(move |_| envelope_id.with(|id| !id.is_empty() && id != "none"));
-    let envelopes = LocalResource::new(move || {
-        let wanted = by_envelope.get();
-        async move {
-            if !wanted {
-                return Ok(None);
-            }
-            let url = format!("/api/envelopes?day={}", when::today());
-            api::get::<Envelopes>(&url).await.map(Some)
+    let load_envelopes = |wanted: bool| async move {
+        if !wanted {
+            return Ok(None);
         }
-    });
+        let url = format!("/api/envelopes?day={}", when::today());
+        api::get::<Envelopes>(&url).await.map(Some)
+    };
+    let envelopes = LocalResource::new(move || load_envelopes(by_envelope.get()));
     // The envelope that the list is filtered by. `None`: it's loading. `Ok(None)`: there's none, or it's
     // Beacon's Free-to-Spend, which holds nothing.
     let envelope = Memo::new(move |_| {
@@ -77,13 +79,40 @@ pub fn Home() -> impl IntoView {
             .transpose()
     });
     let editing = RwSignal::new(None::<String>);
-    let duplicates = LocalResource::new(|| api::get::<Vec<Duplicate>>("/api/duplicates"));
+    let load_duplicates = || api::get::<Vec<Duplicate>>("/api/duplicates");
+    let duplicates = LocalResource::new(load_duplicates);
     let refresh = move || {
         safe.refetch();
         envelopes.refetch();
         list.refetch();
         known.refetch();
         duplicates.refetch();
+    };
+    // The same, for changes made elsewhere: all of it or, if some can't be loaded, none.
+    let reload = move || async move {
+        let url = untrack(list_url);
+        let saved = api::saved();
+        let (new_safe, new_list, new_known, new_envelopes, new_duplicates) = try_join5(
+            load_safe(),
+            load_list(url.clone()),
+            Known::fetch(),
+            load_envelopes(by_envelope.get_untracked()),
+            load_duplicates(),
+        )
+        .await?;
+        // It may lack what was just saved, and showing it would close a form or a picker.
+        if update::editing() || api::saving() || api::saved() != saved {
+            return Err("Something was being changed here.".to_string());
+        }
+        // With other filters by now, the page loads these two by itself.
+        if untrack(list_url) == url {
+            list.set(Some(Ok(new_list)));
+            envelopes.set(Some(Ok(new_envelopes)));
+        }
+        safe.set(Some(Ok(new_safe)));
+        known.set(new_known);
+        duplicates.set(Some(Ok(new_duplicates)));
+        Ok(())
     };
     let navigate = use_navigate();
     let go = Callback::new(move |(name, value): (&'static str, String)| {
@@ -107,6 +136,7 @@ pub fn Home() -> impl IntoView {
     view! {
         <Nav />
         <main class="page">
+            <Pull refresh=reload />
             {move || match envelope.get() {
                 None => {
                     view! { <section class="one-envelope"><p class="safe unsure">"…"</p></section> }.into_any()

@@ -19,6 +19,22 @@ on it, so it's a funnel.
   doesn't count, as it has [a panel](envelopes.md#one-envelope) above the list.
 - Old addresses under `/transactions` lead to `/` with their filters.
 
+### Pulling down to refresh
+
+kyeotic asked for a pull-down on the home page, because an app on an iPhone's home screen has no other way to show
+what he changed on another device. In a thread about new versions, he turned down polling in the background, so
+nothing loads by itself.
+
+- It loads what KyFy already has: the list, safe to spend, the envelope's panel, the filters' choices and the possible
+  duplicates. It never asks Plaid for a [paid refresh](safe-to-spend.md).
+- A disc with an arrow comes down beside the name on top. It turns marigold once letting go will load, and spins until
+  everything is there. Until then the page stays as it was, and so do its filters, search and open panels afterwards.
+- It's all or nothing. If anything fails, the page keeps what it had and says that it may be out of date.
+- Only one finger that goes down on a page that's already at its top pulls, so that scrolling up fast doesn't.
+- It only watches the finger. The browser still scrolls, taps and bounces as always.
+- While a form or a picker is open, a pull does nothing, as the new list would close it. If one is opened, or something is
+  saved, before the data is there, the page says so and keeps the old data.
+
 ## Grouped by day
 
 kyeotic asked for a header for each day, with only the time on the transactions under it: local time

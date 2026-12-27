@@ -32,6 +32,10 @@ async fn choices() -> Result<Choices, String> {
     })
 }
 
+async fn categories() -> Result<Vec<Label>, String> {
+    api::get("/api/labels/categories").await
+}
+
 /// `FOOD_AND_DRINK_COFFEE` as `Food and drink coffee`.
 fn plaid_name(category: &str) -> String {
     let words = category.replace('_', " ").to_lowercase();
@@ -71,7 +75,7 @@ pub struct Known {
 
 impl Known {
     pub fn load() -> Self {
-        let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
+        let categories = LocalResource::new(categories);
         let choices = LocalResource::new(choices);
         Self {
             choices,
@@ -91,6 +95,16 @@ impl Known {
     pub fn refetch(self) {
         self.choices.refetch();
         self.categories.refetch();
+    }
+
+    /// For [`Self::set`].
+    pub async fn fetch() -> Result<(Choices, Vec<Label>), String> {
+        Ok((choices().await?, categories().await?))
+    }
+
+    pub fn set(self, (choices, categories): (Choices, Vec<Label>)) {
+        self.choices.set(Some(Ok(choices)));
+        self.categories.set(Some(Ok(categories)));
     }
 
     pub fn categories(self) -> Vec<Label> {

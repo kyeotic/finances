@@ -9,9 +9,10 @@ license.workspace = true
 finances-api.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 leptos_router = "0.8"
+futures-util = { version = "0.3", default-features = false }
 gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
 serde.workspace = true
 serde_json.workspace = true
 console_error_panic_hook = "0.1"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Clipboard", "ClipboardEvent", "DataTransfer", "DomParser", "DomRect", "Element", "File", "FileList", "HtmlDialogElement", "HtmlInputElement", "HtmlSelectElement", "MediaQueryList", "Navigator", "NodeList", "RequestRedirect", "ResponseType", "Storage", "SupportedType", "UrlSearchParams", "XmlSerializer"] }
+web-sys = { version = "0.3", features = ["Clipboard", "ClipboardEvent", "DataTransfer", "DomParser", "DomRect", "Element", "File", "FileList", "HtmlDialogElement", "HtmlInputElement", "HtmlSelectElement", "MediaQueryList", "Navigator", "NodeList", "RequestRedirect", "ResponseType", "Storage", "SupportedType", "Touch", "TouchEvent", "TouchList", "UrlSearchParams", "XmlSerializer"] }

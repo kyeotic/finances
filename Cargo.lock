@@ -960,6 +960,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "finances-api",
+ "futures-util",
  "gloo-net",
  "js-sys",
  "leptos",

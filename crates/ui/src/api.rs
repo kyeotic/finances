@@ -7,10 +7,16 @@ use serde::de::DeserializeOwned;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static SAVING: AtomicUsize = AtomicUsize::new(0);
+static SAVED: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether the server hasn't answered every mutating call yet.
 pub fn saving() -> bool {
     SAVING.load(Ordering::Relaxed) > 0
+}
+
+/// How many mutating calls the server has answered. What was loaded while this went up may be from before.
+pub fn saved() -> usize {
+    SAVED.load(Ordering::Relaxed)
 }
 
 /// Send a mutating call.
@@ -18,6 +24,7 @@ async fn change<T: DeserializeOwned>(req: Request) -> Result<T, String> {
     SAVING.fetch_add(1, Ordering::Relaxed);
     let resp = req.send().await;
     SAVING.fetch_sub(1, Ordering::Relaxed);
+    SAVED.fetch_add(1, Ordering::Relaxed);
     decode(resp.map_err(|e| e.to_string())?).await
 }
 
