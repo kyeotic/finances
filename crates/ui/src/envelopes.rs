@@ -105,6 +105,39 @@ fn target_view(e: &Envelope) -> Option<impl IntoView + use<>> {
     })
 }
 
+/// How what's in an envelope with a total target, what was spent and what's still to save add up to the
+/// target. `None` for one with another rule: it's only about the balance.
+fn total_sum(e: &Envelope) -> Option<impl IntoView + use<>> {
+    let Rule::Total { from } = &e.funding.as_ref()?.rule else {
+        return None;
+    };
+    let (t, balance, saved) = (e.target.as_ref()?, e.balance_cents?, e.saved_cents?);
+    let part = saved.clamp(0, t.cents) * 100 / t.cents.max(1);
+    let row = |name: &'static str, more: Option<String>, cents: i64| {
+        view! {
+            <dt>{name} {more.map(|more| view! { <small>{more}</small> })}</dt>
+            <dd class:out=cents < 0>{money(cents)}</dd>
+        }
+    };
+    let missing = t.cents - saved;
+    let rest = if missing < 0 {
+        "More than the target"
+    } else {
+        "Still to save"
+    };
+    let due = e.next_due.as_deref();
+    let due = due.map(|due| format!("By {}", when::short(due)));
+    Some(view! {
+        <span class="fill" style=format!("--part: {part}%")></span>
+        <dl class="parts">
+            <div>{row("In the envelope now", None, balance)}</div>
+            <div>{row("Spent", Some(format!("Since {}", when::short(from))), saved - balance)}</div>
+            <div>{row(rest, Some(format!("{} saved so far", money(saved))), missing)}</div>
+            <div class="sum">{row("Total target", due, t.cents)}</div>
+        </dl>
+    })
+}
+
 /// The page's envelopes and schedules, all categories and all merchants.
 type Everything = StoredValue<(Envelopes, Vec<Label>, Vec<Label>)>;
 
@@ -912,7 +945,10 @@ pub fn OneEnvelope(
             <p class="safe" class:out=e.balance_cents.is_some_and(|b| b < 0) class:unsure=e.balance_cents.is_none()>
                 {e.balance_cents.map_or("Not set".into(), money)}
             </p>
-            {target_view(&e)}
+            {match total_sum(&e) {
+                Some(sum) => sum.into_any(),
+                None => target_view(&e).into_any(),
+            }}
             <dl>
                 {row("Funding", funding.into_iter().chain(next).collect::<Vec<_>>().join(", "))}
                 {row("Spending", labels.join(", "))}

@@ -168,6 +168,13 @@ Chosen while building it:
 - The balance follows when a transaction in the list gets another envelope. The form then starts over, as the
   transactions' [edit form](transactions.md#the-edit-form) does.
 - "Envelopes" above the name leads back to all of them.
+
+He asked later to see what was spent as well, "like a sum" with the target at the bottom, and only for a total target:
+the others are for things such as monthly bills, where a sum of what was spent says nothing.
+
+- What's in the envelope, what was spent and what's still to save add up to the target. He named the first two. Without
+  the third, the lines wouldn't add up.
+- When more was saved than the target, that line says so and is below zero.
 - "No envelope" and Beacon's Free-to-Spend keep safe to spend, because that's what the money in neither is.
 
 ## Credit cards

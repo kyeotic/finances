@@ -566,8 +566,12 @@ html:has(.pull) { overscroll-behavior-y: contain; }
 .one-envelope dd { margin: 0; }
 .one-envelope .parts { gap: 0; max-width: 520px; border-bottom: 1px solid var(--line); }
 .one-envelope .parts > div { gap: 16px; }
+.one-envelope > .fill:has(+ .parts) { max-width: 520px; }
 .one-envelope .parts dt { flex: 1; width: auto; color: var(--ink); }
 .one-envelope .parts .out { color: var(--out); }
+.one-envelope .parts > .sum { border-top: 2px solid var(--ink); font-weight: 700; }
+.one-envelope .parts > .sum dd { font-weight: 700; }
+.one-envelope .parts > .sum small { font-weight: 400; }
 .one-envelope .form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .notice {
   padding: 10px 14px;
