@@ -254,6 +254,7 @@ pub fn Accounts() -> impl IntoView {
             {move || remove.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
 
             <Notifications />
+            <crate::app_icon::Picker />
 
             <h2>"Beacon Budget"</h2>
             <p>

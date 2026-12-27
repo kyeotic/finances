@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Dozer · Dragon favicon</title>
+  <rect width="32" height="32" rx="7" fill="#0b3648"/>
+  <path fill="#36d5c3" d="M4 15C0 21 6 30 16 30Q27 30 28 19L25 19Q19 29 10 25Q6 24 8 18Z"/>
+  <path fill="#ff8566" d="M23 20Q21 18 27 13C34 20 29 22 27 20Q24 22 23 20"/>
+  <path fill="#99f9dc" d="M14 7C16 0 27 1 30 12Q27 9 24 12Q21 9 19 11Q17 8 14 7"/>
+  <path fill="#ffe468" d="M9 18H20V22Q17 25 9 23Z"/>
+  <path fill="#36d5c3" stroke="#071c32" stroke-width="1.8" d="M4 14L1 10Q4 8 7 9Q4 7 5 3C8 7 15 4 18 11C25 12 24 20 14 20Q1 20 4 14Z"/>
+  <path fill="#99f9dc" d="M5 3Q7 6 13 6L9 9Q5 8 5 3"/>
+  <path fill="none" stroke="#071c32" stroke-width="2" stroke-linecap="round" d="M9 13Q11 16 14 13"/>
+</svg>

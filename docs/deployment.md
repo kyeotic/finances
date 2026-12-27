@@ -38,7 +38,9 @@ After that, `just deploy` is all a release takes, with no AWS session: also when
 secret in `.env`. `just redeploy` skips the image build.
 
 Open copies of the app, also on a phone's home screen, load the new version by themselves:
-see [New versions](design.md#new-versions).
+see [New versions](design.md#new-versions). An iPhone keeps the [Home Screen icon](design.md#logo)
+from installation. To change it, choose the icon in Safari under Accounts → App icon for the current
+mode and add KyFy to the Home Screen again.
 
 **Infrastructure changes are a step of their own, before the deploy.** `aws-login`, `just infra-plan`
 and `just infra-deploy` are needed only:

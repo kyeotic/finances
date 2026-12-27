@@ -1,5 +1,6 @@
 mod accounts;
 mod api;
+mod app_icon;
 mod buckets;
 mod envelopes;
 mod history;
@@ -30,6 +31,7 @@ fn main() {
 #[component]
 fn App() -> impl IntoView {
     provide_context(logo::Changed::default());
+    app_icon::install();
     view! {
         <Router>
             <update::Updates />
@@ -77,6 +79,7 @@ pub fn Nav() -> impl IntoView {
     view! {
         <header class="top">
             <A href="/" exact=true attr:class="brand">
+                <app_icon::Mark />
                 "KyFy"
             </A>
             <nav>

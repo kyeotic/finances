@@ -127,12 +127,7 @@ small {
   border-bottom: 3px solid transparent;
 }
 .top .brand[aria-current="page"] { border-color: var(--accent); }
-.brand::before {
-  content: "";
-  width: 1.2em;
-  height: 1.2em;
-  background: url("/icon.svg") center / contain no-repeat;
-}
+.brand img { width: 30px; height: 30px; }
 nav {
   display: flex;
   gap: 24px;
@@ -1388,6 +1383,43 @@ td.name > div {
 
 /* ---- accounts ---- */
 
+.narrow .app-icons { max-width: 480px; }
+.icon-modes, .icon-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.icon-modes button {
+  gap: 10px;
+  padding: 12px;
+  height: auto;
+  border-radius: 14px;
+  text-align: left;
+}
+.icon-modes img { width: 44px; height: 44px; }
+.icon-modes small { display: block; font-weight: 400; }
+.icon-choices {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin: 12px 0;
+}
+.icon-choices button {
+  padding: 4px;
+  height: auto;
+  aspect-ratio: 1;
+  background: none;
+  border-color: transparent;
+  border-radius: 25%;
+}
+.icon-choices button:hover { border-color: var(--muted); }
+.icon-choices img { width: 100%; }
+.icon-modes button[aria-expanded=true], .icon-choices button[aria-pressed=true] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--surface);
+}
+.icon-actions { display: flex; justify-content: space-between; }
+
 .assign {
   margin-bottom: 40px;
   padding: 18px;
@@ -1533,6 +1565,8 @@ td.name > div {
     scroll-margin-inline: 16px;
   }
   .page { padding: 20px 16px 48px; }
+  .icon-modes button { gap: 8px; padding: 8px; }
+  .icon-modes img { width: 36px; height: 36px; }
   .safe-now { margin-inline: -16px; padding-inline: 16px; }
   h1 { font-size: 27px; }
   .summary { gap: 8px 24px; }

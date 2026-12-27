@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Dozer · Star coin favicon</title>
+  <rect width="32" height="32" rx="7" fill="#f2b233"/>
+  <path fill="#16203a" d="M5 12L1 9H5Q2 7 2 3L11 8Q6 5 6 1L14 5Q25-3 31 13Q26 10 22 15Q25 19 23 24Q26 22 26 20Q23 20 28 14Q34 20 29 20C26 36-4 32 5 12"/>
+  <path fill="#f2b233" d="M15 5Q21 3 26 8Q22 6 18 7L21 11Q24 12 22 15L19 14Q20 12 18 11ZM8 10Q11 12 14 9C14 14 8 14 8 10"/>
+  <circle fill="#ffdf46" cx="15" cy="20" r="6"/>
+  <path fill="#16203a" d="M15 16L16.5 18.5L19 20L16.5 21.5L15 24L13.5 21.5L11 20L13.5 18.5Z"/>
+</svg>

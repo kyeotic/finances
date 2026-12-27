@@ -33,7 +33,7 @@ kyeotic asked for amounts in green when money comes in and red when it leaves th
 
 - Strong green and red mean money, so nothing decorative uses them. Error messages share the red. kyeotic
   asked for one more use: the button that removes a bank is red, with a trash icon.
-- Everything else is navy ink on cool, pale paper, with marigold as the only accent, for things such as
+- Outside the app icon, the UI uses navy ink on cool, pale paper, with marigold as the only accent for
   the current page, focus, checkboxes and "Edited". Why marigold and not another color wasn't recorded.
 - Pale tints tell merchants and category folders apart. They are weak enough not to compete with the
   amounts. A diagram has them a little stronger, as there they are the picture.
@@ -43,17 +43,17 @@ kyeotic asked for amounts in green when money comes in and red when it leaves th
 
 ## Logo
 
-kyeotic asked for a dollar sign fused with the letter K, and picked this one over a dozen others: a solid
-navy K on a marigold tile, leaning 10°, with one bar that shows above and below the stem. He wanted the
-bar to disappear behind the letter and not cross it, a narrow K and a thick bar.
+kyeotic wanted a dragon asleep on its treasure and all three drawings in six colors. He picked Lagoon
+Coin Stack for light mode and Midnight Star Coin for dark mode.
 
-- `crates/ui/assets/icon.svg` is the only source. The browser tab and the name on each page use it as it
-  is. After changing it, run `just icons` for the PNGs: one for browsers without SVG icons, one for an iOS
-  home screen.
-- It's one color on one color, so it looks the same in light and dark and stays readable at 16px.
-- The iOS home screen icon has the colors swapped, a marigold K on navy, in light mode too. iOS takes a single
-  image from a web app and makes the dark icon itself: it cuts out the K and puts it on a near-black tile,
-  where a navy K disappears. An installed icon never updates: remove KyFy and add it again.
+- Accounts → App icon shows the two choices. Open either one to see the same 18 icons in the same order.
+  Changes apply at once. This browser remembers the two choices separately, like folded groups on Budget.
+- The name on each page uses the full drawing. The browser tab uses a simpler drawing so the eye and
+  gold still show at 16px. Both follow the system when it switches modes.
+- `crates/ui/assets/icons/` holds each pair of SVGs. After editing them, run `just icons` and commit the
+  PNGs too: a 32px fallback for the tab and a 180px square for iOS, which rounds its own corners.
+- KyFy offers the current mode's icon when added to the Home Screen. iOS keeps one image and makes its
+  own dark treatment. Changing the setting later doesn't replace an installed icon.
 
 ## Font
 

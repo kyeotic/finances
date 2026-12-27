@@ -18,11 +18,15 @@ tools:
 ui:
     cd crates/ui && trunk build --release
 
-# Regenerate the PNG icons from crates/ui/assets/icon.svg (needs rsvg-convert). iOS rounds the corners itself. Its
-# icon has the two colors swapped: in dark mode iOS puts the K on a dark tile of its own, where a navy K disappears.
+# Regenerate the browser and Home Screen PNGs. iOS rounds the corners itself.
 icons:
-    rsvg-convert -w 32 crates/ui/assets/icon.svg -o crates/ui/assets/icon-32.png
-    sed 's/ rx="7"//; s/#f2b233/TILE/; s/#16203a/#f2b233/; s/TILE/#16203a/' crates/ui/assets/icon.svg | rsvg-convert -w 180 -o crates/ui/assets/apple-touch-icon.png
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for tab in crates/ui/assets/icons/*-tab.svg; do
+        icon=${tab%-tab.svg}
+        rsvg-convert -w 32 "$tab" -o "$icon-tab.png"
+        sed 's/ rx="56"//' "$icon.svg" | rsvg-convert -w 180 -o "$icon.png"
+    done
 
 # Run locally on http://127.0.0.1:18080 (local database, no login), rebuilding and restarting on changes
 dev:

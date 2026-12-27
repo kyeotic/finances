@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Dozer · Coin stack favicon</title>
+  <rect width="32" height="32" rx="7" fill="#151836"/>
+  <path fill="#b6a1ff" d="M5 13Q2 11 1 9L6 9Q3 7 3 4L10 7Q7 5 7 2L14 5C20 0 29 4 31 13Q26 11 26 14Q33 19 29 21C25 35 2 32 2 18Q2 15 5 13"/>
+  <path fill="#151836" d="M17 6Q23 5 28 10Q25 9 24 12Q22 10 20 12Q20 8 17 6M21 25Q25 22 25 19Q21 20 26 15Q31 20 27 19Q27 23 21 25M8 12Q12 15 15 11C15 16 8 17 8 12"/>
+  <path fill="#ffd44e" stroke="#151836" stroke-linejoin="round" stroke-width="2.8" paint-order="stroke" d="M7 18Q13 19 20 17V20Q15 22 7 21ZM9 22Q16 23 21 21V24Q16 26 9 25Z"/>
+</svg>
