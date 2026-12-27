@@ -11,6 +11,7 @@
 
 use crate::auth;
 use crate::logos;
+use crate::push;
 use crate::store::ledger::{Delivery, Named, NamedCategory, NewReport, PLAID, SourceAccount};
 use crate::store::{Balance, Database, NewItem, OpenLink, SyncItem};
 use anyhow::{Context, Result, anyhow};
@@ -98,7 +99,8 @@ pub struct Plaid {
     http: reqwest::Client,
     environment: &'static str,
     base_url: String,
-    return_url: String,
+    /// Where users open KyFy, without a slash at the end.
+    public_url: String,
     token_keys: Keyring,
     /// Held while collecting, so two page loads don't exchange the same public token.
     collecting: tokio::sync::Mutex<()>,
@@ -410,7 +412,7 @@ impl Plaid {
                 .build()?,
             environment,
             base_url: base_url.into(),
-            return_url: format!("{}/accounts", public_url.trim_end_matches('/')),
+            public_url: public_url.trim_end_matches('/').into(),
             token_keys: Keyring::new(token_key, vec![]),
             collecting: tokio::sync::Mutex::new(()),
             syncing: tokio::sync::Mutex::new(()),
@@ -419,6 +421,10 @@ impl Plaid {
 
     pub fn environment(&self) -> &'static str {
         self.environment
+    }
+
+    pub fn public_url(&self) -> &str {
+        &self.public_url
     }
 
     async fn call<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
@@ -453,7 +459,7 @@ impl Plaid {
             "country_codes": ["US"],
             "user": { "client_user_id": user_id },
             "hosted_link": {
-                "completion_redirect_uri": self.return_url,
+                "completion_redirect_uri": format!("{}/accounts", self.public_url),
                 "url_lifetime_seconds": LINK_URL_SECS,
             },
         });
@@ -683,6 +689,13 @@ impl Plaid {
             db.save_plaid_fetch(user_id, &item.id, why.as_deref())
                 .await?;
         }
+        // Now that every balance is in. A development server may have a copy of production's database, with
+        // the user's phone in it.
+        if self.environment != "sandbox"
+            && let Err(e) = push::tell_charges(db, user_id, &self.public_url).await
+        {
+            tracing::warn!(error = %format!("{e:#}"), "notifying about new charges");
+        }
         Ok(all)
     }
 
@@ -784,15 +797,18 @@ impl Plaid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::push::tests::Phone;
     use crate::sqlexec::Db;
     use crate::store::ledger::Filter;
     use axum::extract::State;
     use axum::http::StatusCode;
     use axum::routing::post;
     use axum::{Json, Router};
-    use finances_api::ledger::AssignAccount;
+    use finances_api::envelopes::EnvelopeSettings;
+    use finances_api::ledger::{AssignAccount, LabelKind};
     use finances_crypto::Sealed;
     use finances_sql::{Sql, Stmt};
+    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
     const TOKEN: &str = "the access token";
@@ -810,6 +826,9 @@ mod tests {
         refreshes: usize,
         /// How many more syncs bring nothing before what a refresh found.
         late: Option<usize>,
+        /// What the next syncs bring instead of the usual: added and removed transactions.
+        news: VecDeque<(Vec<Value>, Vec<&'static str>)>,
+        available: Option<f64>,
     }
     type Shared = Arc<Mutex<Fake>>;
 
@@ -871,6 +890,18 @@ mod tests {
                 json!({ "request_id": "r4" })
             }
             "/transactions/sync" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
+            "/transactions/sync" if !s.news.is_empty() => {
+                let (added, removed) = s.news.pop_front().unwrap();
+                let removed: Vec<_> = removed
+                    .iter()
+                    .map(|id| json!({ "transaction_id": id }))
+                    .collect();
+                json!({
+                    "accounts": [{ "account_id": "acc-1", "name": "Checking", "mask": "0000", "subtype": "checking" }],
+                    "added": added, "modified": [], "removed": removed, "next_cursor": "c3", "has_more": false,
+                    "transactions_update_status": "HISTORICAL_UPDATE_COMPLETE",
+                })
+            }
             // Two pages, then nothing new.
             "/transactions/sync" if body["access_token"] == TOKEN => {
                 let (added, next, more) = match body["cursor"].as_str().unwrap() {
@@ -901,7 +932,7 @@ mod tests {
             "/accounts/get" if s.expired => return refuse("ITEM_LOGIN_REQUIRED"),
             "/accounts/get" if body["access_token"] == TOKEN => json!({ "accounts": [{
                 "account_id": "acc-1", "name": "Checking", "type": "depository", "subtype": "checking",
-                "balances": { "available": 1487.65, "current": 1500.0, "limit": null },
+                "balances": { "available": s.available.unwrap_or(1487.65), "current": 1500.0, "limit": null },
             }] }),
             _ => return refuse("INVALID_PUBLIC_TOKEN"),
         };
@@ -922,6 +953,13 @@ mod tests {
     }
 
     async fn setup(secret: &str) -> (Shared, Plaid, Db, Database, String) {
+        setup_in("sandbox", secret).await
+    }
+
+    async fn setup_in(
+        environment: &'static str,
+        secret: &str,
+    ) -> (Shared, Plaid, Db, Database, String) {
         let shared = Shared::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -930,7 +968,7 @@ mod tests {
             .with_state(shared.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let plaid = Plaid::new(
-            "sandbox",
+            environment,
             &url,
             "client",
             secret,
@@ -1162,6 +1200,150 @@ mod tests {
         let done = plaid.refresh(&db, &user, &item.id).await.unwrap();
         assert_eq!(done.added, 1, "it waits for what Plaid finds");
         assert_eq!(fake.lock().unwrap().refreshes, 1);
+    }
+
+    /// A charge at a shop some days ago.
+    fn charge(id: &str, days_ago: i64, amount: f64, shop: &str, pending: bool) -> Value {
+        let day = (OffsetDateTime::now_utc() - time::Duration::days(days_ago)).date();
+        let mut t = transaction(id, amount, &day.to_string());
+        t["authorized_date"] = json!(day.to_string());
+        t["pending"] = json!(pending);
+        t["name"] = json!(shop);
+        t["original_description"] = json!(shop);
+        t["merchant_name"] = json!(shop);
+        t
+    }
+
+    /// A phone with notifications on, and a bank whose first transactions are in: a charge at Corner Market of
+    /// yesterday. That shop's charges come out of the envelope Groceries, which holds $200.
+    async fn with_phone() -> (Shared, Plaid, Database, String, Phone) {
+        let (fake, plaid, _, db, user) = setup_in("production", "secret").await;
+        let phone = Phone::new().await;
+        db.add_push_device(&user, &phone.device).await.unwrap();
+        plaid.start_link(&db, &user, None).await.unwrap();
+        fake.lock().unwrap().done = true;
+        plaid.collect_links(&db, &user).await.unwrap();
+        plaid.sync(&db, &user).await.unwrap();
+        let waiting = db.unassigned_accounts(&user, false).await.unwrap();
+        let assign = AssignAccount {
+            id: waiting[0].id.clone(),
+            account_id: None,
+        };
+        db.assign_accounts(&user, &[assign]).await.unwrap();
+        let first = charge("old", 1, 9.0, "Corner Market", false);
+        fake.lock().unwrap().news.push_back((vec![first], vec![]));
+        assert_eq!(plaid.sync(&db, &user).await.unwrap().added, 1);
+        assert_eq!(phone.shown(), [], "a new bank's history isn't news");
+
+        let shops = db.labels(&user, LabelKind::Merchants, false).await.unwrap();
+        let day = (OffsetDateTime::now_utc() - time::Duration::days(1)).date();
+        let groceries = db
+            .create_envelope(&user, "Groceries", None, &day.to_string())
+            .await
+            .unwrap();
+        let settings = EnvelopeSettings {
+            name: "Groceries".into(),
+            group: None,
+            archived: false,
+            categories: vec![],
+            merchants: vec![shops[0].id.clone()],
+            target: None,
+            funding: None,
+            balance_cents: Some(20_000),
+            day: day.to_string(),
+        };
+        db.set_envelope(&user, &groceries.id, &settings)
+            .await
+            .unwrap();
+        (fake, plaid, db, user, phone)
+    }
+
+    /// The bank's balance in the fake is from long ago.
+    fn shown(title: &str, body: &str) -> (String, String) {
+        (title.into(), format!("{body} (old balance)"))
+    }
+
+    #[tokio::test]
+    async fn each_new_charge_notifies_once_with_what_the_app_shows() {
+        let (fake, plaid, db, user, phone) = with_phone().await;
+        let sync = async |added: Vec<Value>, removed: Vec<&'static str>, available: f64| {
+            fake.lock().unwrap().news.push_back((added, removed));
+            fake.lock().unwrap().available = Some(available);
+            plaid.sync(&db, &user).await.unwrap();
+            phone.shown()
+        };
+        let market = |id, amount, pending| charge(id, 0, amount, "Corner Market", pending);
+        let told = sync(
+            vec![
+                market("a", 42.10, true),
+                charge("b", 0, -500.0, "Employer", false),
+                charge("c", 0, 80.0, "TESTBANK CREDIT CRD AUTOPAY", false),
+                charge("d", 10, 7.0, "Bookshop", false),
+            ],
+            vec![],
+            957.90,
+        )
+        .await;
+        let groceries = "Groceries: $157.90 left";
+        assert_eq!(told, [("$42.10 · Corner Market".into(), groceries.into())]);
+        let app = db.safe_to_spend(&user, false, "2026-03-06").await.unwrap();
+        assert_eq!(app.cents, Some(80_000));
+
+        // It posts with a tip.
+        let mut posted = market("a2", 50.0, false);
+        posted["pending_transaction_id"] = json!("a");
+        assert_eq!(sync(vec![posted], vec!["a"], 950.0).await, []);
+
+        // A gas pump holds one amount and charges another, and Plaid doesn't say that they belong together.
+        let gas = |id, amount, pending| charge(id, 0, amount, "Gas Station", pending);
+        let told = sync(vec![gas("g1", 125.0, true)], vec![], 825.0).await;
+        assert_eq!(
+            told,
+            [shown("$125.00 · Gas Station", "Safe to spend: $675.00")]
+        );
+        assert_eq!(sync(vec![], vec!["g1"], 950.0).await, []);
+        let told = sync(vec![gas("g2", 48.20, false)], vec![], 901.80).await;
+        assert_eq!(told, []);
+        // The next time at that pump is a purchase of its own.
+        let told = sync(vec![gas("g3", 30.0, true)], vec![], 871.80).await;
+        assert_eq!(
+            told,
+            [shown("$30.00 · Gas Station", "Safe to spend: $721.80")]
+        );
+
+        let told = sync(vec![market("e", 200.0, true)], vec![], 671.80).await;
+        let over = "Groceries: $50.00 overspent";
+        assert_eq!(told, [("$200.00 · Corner Market".into(), over.into())]);
+    }
+
+    #[tokio::test]
+    async fn a_charge_waits_for_the_push_service_and_only_its_users_devices_get_it() {
+        let (fake, plaid, db, user, phone) = with_phone().await;
+        db.upsert_oidc_user("a", None, None).await.unwrap();
+        let other = db.upsert_oidc_user("b", None, None).await.unwrap();
+        let theirs = Phone::new().await;
+        db.add_push_device(&other, &theirs.device).await.unwrap();
+        let buy = |id| {
+            let coffee = charge(id, 0, 4.5, "Coffee Shop", true);
+            fake.lock().unwrap().news.push_back((vec![coffee], vec![]));
+        };
+
+        buy("a");
+        phone.answer(503);
+        plaid.sync(&db, &user).await.unwrap();
+        assert_eq!(phone.shown().len(), 1, "it was tried");
+        phone.answer(201);
+        plaid.sync(&db, &user).await.unwrap();
+        assert_eq!(phone.shown().len(), 1);
+        plaid.sync(&db, &user).await.unwrap();
+        assert_eq!(phone.shown().len(), 0);
+
+        buy("b");
+        phone.answer(410);
+        plaid.sync(&db, &user).await.unwrap();
+        assert!(db.push_devices(&user).await.unwrap().is_empty());
+        assert_eq!(db.push_devices(&other).await.unwrap().len(), 1);
+        assert_eq!(theirs.shown(), []);
     }
 
     #[test]

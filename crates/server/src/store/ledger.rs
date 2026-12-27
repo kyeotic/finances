@@ -1,6 +1,7 @@
 //! The ledger: transactions, what each source reported about them, and the user's edits
 //! (docs/transactions.md).
 
+use super::push::{move_charge, queue_charge};
 use super::spending::{KIND, kind};
 use super::{Database, NOW, Res, StoreError};
 use crate::logos::BeaconLogos;
@@ -614,8 +615,27 @@ impl Database {
                 }
             }
 
+            // What a new charge could be the same purchase as, though it's another transaction: a pending one that
+            // is gone, and that the user was notified about.
+            let mut gone = vec![];
+            // An account's first transactions are its history.
+            let notify = source == PLAID && !delivery.sandbox && !known.is_empty();
+            if notify && !unsettled.is_empty() {
+                let queued = self.queued_charges(user_id).await?;
+                let removed = &delivery.removed;
+                let (ids, entries) = self
+                    .withdrawn(user_id, account_source, removed, true, &replaced)
+                    .await?;
+                gone.extend(ids.into_iter().zip(entries));
+                gone.retain(|(id, _)| queued.contains(id));
+            }
+
             let (ids, old) = self.matchable(user_id, account, account_source).await?;
-            for (r, found) in unsettled.iter().zip(matching::pair(&entries_left, &old)) {
+            for ((r, entry), found) in unsettled
+                .iter()
+                .zip(&entries_left)
+                .zip(matching::pair(&entries_left, &old))
+            {
                 let transaction = match found {
                     Some(o) => {
                         done.matched += 1;
@@ -629,6 +649,14 @@ impl Database {
                              VALUES (?, ?, ?, ?, ?, ?)",
                             params![&t, user_id, account, &r.date, r.amount_cents, &r.description],
                         ));
+                        if notify && r.amount_cents < 0 {
+                            let same =
+                                |(_, was): &(String, Entry)| matching::same_purchase(entry, was);
+                            stmts.push(match gone.iter().position(same) {
+                                Some(i) => move_charge(user_id, &gone.remove(i).0, &t),
+                                None => queue_charge(user_id, &t, &r.date),
+                            });
+                        }
                         t
                     }
                 };
@@ -1326,6 +1354,25 @@ impl Database {
             .ok_or(StoreError::NotFound)?
             .opt_str(0)?;
         Ok(MoneyFlow { flows, since })
+    }
+
+    /// The user's new charges that no notification was sent for, in the order they were made.
+    pub async fn untold_charges(&self, user_id: &str) -> Res<Vec<Transaction>> {
+        self.db
+            .query(Stmt::new(
+                format!(
+                    "SELECT {} {LEDGER} AND t.amount_cents < 0 AND NOT {TRANSFER} AND t.id IN \
+                     (SELECT transaction_id FROM push_charges WHERE sent_at IS NULL \
+                       AND queued_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')) \
+                     ORDER BY t.date, t.time, t.id",
+                    columns()
+                ),
+                params![user_id, false],
+            ))
+            .await?
+            .iter()
+            .map(transaction)
+            .collect()
     }
 
     async fn transaction(&self, user_id: &str, id: &str) -> Res<Transaction> {

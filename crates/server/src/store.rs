@@ -5,6 +5,7 @@ mod envelopes;
 pub mod ledger;
 mod plaid;
 mod purchases;
+mod push;
 mod spending;
 mod webhooks;
 
@@ -77,6 +78,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         25,
         include_str!("../../../migrations/0025_fixed_from_target.sql"),
     ),
+    (26, include_str!("../../../migrations/0026_push.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

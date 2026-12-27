@@ -8,6 +8,7 @@ mod labels;
 mod ledger;
 mod logo;
 mod pull;
+mod push;
 mod reports;
 mod spending;
 mod update;
@@ -15,6 +16,7 @@ mod webhooks;
 mod when;
 
 use finances_api::ledger::LabelKind;
+use finances_api::{count, money};
 use leptos::prelude::*;
 use leptos_router::components::{A, Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_location, use_query_map};
@@ -106,24 +108,4 @@ pub fn source_name(source: &str) -> &str {
         "beacon" => "Beacon",
         other => other,
     }
-}
-
-/// `1234567` as `1,234,567`.
-pub fn count(n: u64) -> String {
-    let digits = n.to_string();
-    let mut whole = String::new();
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            whole.push(',');
-        }
-        whole.push(d);
-    }
-    whole
-}
-
-/// `-123456` as `−$1,234.56`.
-pub fn money(cents: i64) -> String {
-    let sign = if cents < 0 { "\u{2212}" } else { "" };
-    let cents = cents.unsigned_abs();
-    format!("{sign}${}.{:02}", count(cents / 100), cents % 100)
 }

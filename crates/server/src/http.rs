@@ -5,6 +5,7 @@
 mod envelopes;
 mod ledger;
 mod plaid;
+mod push;
 mod webhooks;
 
 use crate::auth::{self, Auth};
@@ -41,6 +42,7 @@ fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/me", get(me))
         .nest("/plaid", plaid::routes())
+        .nest("/push", push::routes())
         .nest("/webhooks", webhooks::routes())
         .merge(envelopes::routes())
         .merge(ledger::routes())

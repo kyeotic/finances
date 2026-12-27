@@ -68,6 +68,13 @@ pub fn settled(new: &[Entry], withdrawn: &[Entry]) -> Vec<Option<usize>> {
     assign(near, new.len())
 }
 
+/// Whether a new charge may be the same purchase as a `withdrawn` one, though the amount says otherwise: a gas
+/// pump or a hotel first holds another amount than it charges.
+pub fn same_purchase(new: &Entry, withdrawn: &Entry) -> bool {
+    (withdrawn.day - new.day).abs() <= PENDING_DAYS
+        && new.texts.iter().any(|t| withdrawn.texts.contains(t))
+}
+
 /// Pick from candidates: (days apart, new, old, whether it's a clear match). The clear ones go first,
 /// nearest date first. The others only count without a rival.
 fn assign(mut near: Vec<(i64, usize, usize, bool)>, new: usize) -> Vec<Option<usize>> {

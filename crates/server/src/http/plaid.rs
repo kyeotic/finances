@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sync", post(sync))
 }
 
-fn configured(s: &AppState) -> Result<Arc<Plaid>, Failed> {
+pub fn configured(s: &AppState) -> Result<Arc<Plaid>, Failed> {
     s.plaid.clone().ok_or_else(|| {
         Failed(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -9,6 +9,7 @@ mod internal_tls;
 mod logos;
 mod matching;
 mod plaid;
+mod push;
 mod secrets;
 mod snapshot;
 mod sqlexec;

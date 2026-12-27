@@ -1,8 +1,9 @@
-//! `/accounts`: the linked bank logins, linking and removing one, importing transactions, and webhooks.
-//! Plaid's page returns here.
+//! `/accounts`: the linked bank logins, linking and removing one, importing transactions,
+//! notifications, and webhooks. Plaid's page returns here.
 
 use crate::buckets::ScriptSteps;
 use crate::logo::Logo;
+use crate::push::Notifications;
 use crate::webhooks::Webhooks;
 use crate::{Nav, api, count, source_name, when};
 use finances_api::envelopes::{CardEnvelope, Envelope, Envelopes};
@@ -250,6 +251,8 @@ pub fn Accounts() -> impl IntoView {
             }}
             {move || link_failed().map(|e| view! { <p role="alert">{e}</p> })}
             {move || remove.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+
+            <Notifications />
 
             <h2>"Beacon Budget"</h2>
             <p>

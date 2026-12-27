@@ -67,7 +67,8 @@ Plaid needs a minute or so after linking to collect a bank's history, up to 24 m
 [`docs/transactions.md`](transactions.md) says how the transactions are stored. Those of made-up banks
 are marked, and don't show in production.
 
-A sync also saves the accounts' [balances](safe-to-spend.md#balances).
+A sync also saves the accounts' [balances](safe-to-spend.md#balances), and then sends
+[notifications](notifications.md) for new charges.
 
 ## Access tokens
 

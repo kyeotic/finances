@@ -11,6 +11,7 @@ applies everywhere. Each area has a page of its own: read one only when you chan
 | [`design/webhooks.md`](design/webhooks.md) | the webhooks on `/accounts` |
 | [`design/envelopes.md`](design/envelopes.md) | the Budget page, envelopes, income or funding rules |
 | [`design/safe-to-spend.md`](design/safe-to-spend.md) | the number on top of the home page and on the Budget page, or how accounts are marked as checking or savings |
+| [`design/notifications.md`](design/notifications.md) | the notifications for new charges, or where they're turned on |
 | [`design/reports.md`](design/reports.md) | a report, or the list of transactions it opens |
 
 Each section starts with what kyeotic asked for. The rest was chosen while building it, and is easier to
@@ -96,6 +97,7 @@ reload, and iOS keeps it in memory for days. An update must not lose anything he
 - It waits while a dialog or an edit form is open, something is typed in a field, or a change is being saved.
   `EDITING` in `crates/ui/src/update.rs` says how it knows. A form that opens for editing has the class
   `edit`, and a text field that's always there has a placeholder. Something new that a reload would lose
-  needs one of those, or a place in `EDITING`.
+  needs one of those, or a place in `EDITING`. `asking` is there for the phone's question about notifications.
 - There is no service worker. KyFy needs the server anyway, and Cloudflare Access's login gets in the way of one.
+  [Notifications](notifications.md#how-its-sent) work without one.
 - When Access's login has run out, the same reload leads to it, as nothing in the app works until then.

@@ -32,6 +32,9 @@ jsonwebtoken = { version = "10", default-features = false, features = ["rust_cry
 base64 = "0.22"
 sha2 = "0.10"
 hmac = "0.12"
+hkdf = "0.12"
+aes-gcm = "0.10"
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 csv = "1"
 html-escape = "0.2"
 percent-encoding = "2"
