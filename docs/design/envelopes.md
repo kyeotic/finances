@@ -49,6 +49,22 @@ Chosen while building it:
 - The three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
   it. The form says in a sentence what the chosen one does.
 
+## One income
+
+kyeotic asked for a page of its own for each income, to see how it will behave when it's received: which envelopes it
+funds next, and with how much.
+
+Chosen while building it:
+
+- A click on the income's name on `/envelopes` leads there. The panel on top looks like [an envelope's](#one-envelope),
+  with what the next deposit adds as the large number. Its pencil opens what Edit does on `/envelopes`.
+- Envelopes that get nothing come last, under a heading of their own, and each says why.
+- One can choose the day the deposit arrives, because it changes the amounts: a deposit that is the last before a bill
+  brings all that's missing. It starts with the day the deposit is expected. The choice is in the address, so a reload
+  keeps it.
+- The page says the time it's as of, and that spending changes it. It has no button that funds outside the pencil's form.
+- Balances are shown before and after the deposit. The bar and the target's day are those after it.
+
 ## Targets and spending
 
 kyeotic asked for the target amounts, spending types and spending categories that Beacon has, and that an

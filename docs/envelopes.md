@@ -138,6 +138,16 @@ funding saves for the next one.
 The balance that counts is the one on the deposit's day, so an import that brings two deposits funds for
 each as if they had come one by one.
 
+### What the next one will add
+
+`GET /api/envelopes` works out each envelope's next funding with the same code as a funding (`Held::share` in
+`store/envelopes.rs`), and why it's nothing (`Nothing`). It changes nothing. The amounts are for a day, because the
+number of deposits before a target's day depends on it: the day asked for with `on`, else the one the deposit is
+expected on. That goes by the schedule's last funding or, before the first, by the payer's last deposit. A day too
+close to another funding adds nothing, as a deposit wouldn't then.
+
+The balances are today's, so what is spent or moved before the deposit comes changes the amounts.
+
 ## Beacon's buckets
 
 Beacon's CSV export has no balances, targets or rules, but its web app keeps them in the browser.

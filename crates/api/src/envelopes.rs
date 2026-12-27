@@ -98,12 +98,34 @@ pub struct Envelope {
     /// The target's day, or if that's over the next time it's due.
     pub next_due: Option<String>,
     pub funding: Option<EnvelopeFunding>,
-    /// What the next funding adds, if nothing changes before.
+    /// What the next funding adds, on its schedule's `on` and if nothing changes before.
     pub next_cents: i64,
+    /// Why that's nothing, if it's funded at all.
+    pub nothing: Option<Nothing>,
+    /// The target's day that this funding saves for.
+    pub saves_for: Option<String>,
 }
 
-/// `GET /api/envelopes?day=YYYY-MM-DD`, with the day it is for the user. Beacon's Free-to-Spend isn't
-/// among them: it's the money that is in none.
+/// Why a funding adds nothing to an envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nothing {
+    Archived,
+    /// Until the user gives it one, or on days before.
+    NoBalance,
+    /// The target is there.
+    Reached,
+    /// The target was needed once, and its day is over.
+    Over,
+    /// The balance is where the rule stops.
+    Stopped,
+    /// The schedule has funded within a few days of the deposit, so it doesn't fund any envelope.
+    TooSoon,
+}
+
+/// `GET /api/envelopes?day=YYYY-MM-DD`, with the day it is for the user. `&on=YYYY-MM-DD` works out the
+/// next fundings as if the deposits came then. Beacon's Free-to-Spend isn't among them: it's the money
+/// that is in none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelopes {
     /// By group, those without one last, and then by name.
@@ -262,8 +284,11 @@ pub struct Schedule {
     pub min_cents: i64,
     /// The latest first, without those undone.
     pub fundings: Vec<Funding>,
-    /// When the next one is expected. `None` before the first.
+    /// When the next one is expected, going by the last funding or, before the first, by the payer's last
+    /// deposit. `None` without either.
     pub next: Option<String>,
+    /// The day that `next_cents` is worked out for: the one asked for, else `next`, but not before today.
+    pub on: String,
 }
 
 /// `POST /api/funding` makes a schedule, and `PUT /api/funding/{id}` replaces its settings.

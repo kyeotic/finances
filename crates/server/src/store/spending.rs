@@ -105,7 +105,7 @@ impl Database {
 
     pub async fn safe_to_spend(&self, user_id: &str, sandbox: bool, day: &str) -> Res<SafeToSpend> {
         let (mut envelopes, mut envelopes_unset) = (vec![], 0);
-        for e in self.envelopes(user_id, day).await?.envelopes {
+        for e in self.envelopes(user_id, day, None).await?.envelopes {
             match e.balance_cents {
                 _ if e.archived => {}
                 Some(cents) => envelopes.push(EnvelopeBalance {

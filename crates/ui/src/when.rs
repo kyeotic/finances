@@ -60,6 +60,11 @@ pub fn today() -> String {
     format!("{year}-{:02}-{day:02}", month + 1)
 }
 
+/// This moment, in UTC.
+pub fn now() -> String {
+    Date::new_0().to_iso_string().into()
+}
+
 pub fn days_between(from: &str, to: &str) -> Option<i64> {
     let ms = local(to)?.get_time() - local(from)?.get_time();
     // A day is an hour longer or shorter when the clocks change.

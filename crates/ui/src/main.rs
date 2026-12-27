@@ -38,6 +38,7 @@ fn App() -> impl IntoView {
                 <Route path=path!("/merchants") view=|| view! { <labels::Labels kind=LabelKind::Merchants /> } />
                 <Route path=path!("/categories") view=|| view! { <labels::Labels kind=LabelKind::Categories /> } />
                 <Route path=path!("/envelopes") view=envelopes::EnvelopesPage />
+                <Route path=path!("/envelopes/income/:id") view=envelopes::IncomePage />
             </Routes>
         </Router>
     }

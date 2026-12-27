@@ -5,12 +5,14 @@ use crate::ledger::{Choices, Choose, Known, category_name};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames, EnvelopeSettings,
-    Envelopes, Frequency, FundNow, Group, GroupName, Move, NewEnvelope, Payer, Repeat, Rule,
-    Schedule, ScheduleSettings, Target, ToGroup,
+    Envelopes, Frequency, FundNow, Group, GroupName, Move, NewEnvelope, Nothing, Payer, Repeat,
+    Rule, Schedule, ScheduleSettings, Target, ToGroup,
 };
 use finances_api::ledger::{Label, LabelName, LabelRef};
 use leptos::ev::{MouseEvent, PointerEvent};
 use leptos::prelude::*;
+use leptos_router::NavigateOptions;
+use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use web_sys::Element;
@@ -1325,14 +1327,6 @@ fn Schedules(
 ) -> impl IntoView {
     // The id of the one that is open; empty for a new one.
     let open = RwSignal::new(None::<String>);
-    let act = Action::new_local(move |(url, body): &(String, Option<FundNow>)| {
-        let (url, body) = (url.clone(), body.clone());
-        async move {
-            api::post::<_, ()>(&url, &body).await?;
-            refresh();
-            Ok::<_, String>(())
-        }
-    });
     let none = schedules.is_empty();
     let row = move |s: Schedule| {
         let id = StoredValue::new(s.id.clone());
@@ -1349,7 +1343,7 @@ fn Schedules(
             <li>
                 <div class="bar">
                     <div class="what">
-                        <strong>{s.name}</strong>
+                        <strong><a href=format!("/envelopes/income/{}", s.id)>{s.name}</a></strong>
                         <small>{frequency_name(s.frequency)} {from}</small>
                     </div>
                     <div class="when">
@@ -1386,42 +1380,7 @@ fn Schedules(
                 {move || {
                     is_open()
                         .then(|| {
-                            let s = form.clone();
-                            let fundings = s.fundings.clone();
-                            view! {
-                                <EditSchedule s=Some(s) refresh close=move || open.set(None) />
-                                <div class="bar move">
-                                    <button on:click=move |_| {
-                                        let now = FundNow { day: when::today() };
-                                        act.dispatch_local((format!("/api/funding/{}/fund", id.get_value()), Some(now)));
-                                    }>"Fund now"</button>
-                                    <small>"Without waiting for a deposit. If one comes within a few days, it won't fund again."</small>
-                                </div>
-                                <ul class="history">
-                                    {fundings
-                                        .into_iter()
-                                        .map(|f| {
-                                            view! {
-                                                <li>
-                                                    <small>{when::short(&f.date)}</small>
-                                                    <span>
-                                                        {if f.by_deposit { "Funded by a deposit" } else { "Funded by you" }}
-                                                        <button
-                                                            class="quiet"
-                                                            on:click=move |_| {
-                                                                act.dispatch_local((format!("/api/fundings/{}/undo", f.id), None));
-                                                            }
-                                                        >
-                                                            "Undo"
-                                                        </button>
-                                                    </span>
-                                                    <span class="amount">{money(f.cents)}</span>
-                                                </li>
-                                            }
-                                        })
-                                        .collect_view()}
-                                </ul>
-                            }
+                            view! { <ScheduleTools s=form.clone() refresh close=move || open.set(None) /> }
                         })
                 }}
             </li>
@@ -1431,7 +1390,6 @@ fn Schedules(
         <section class="incomes">
             <h2>"Income"</h2>
             {(!none).then(|| view! { <ul>{schedules.into_iter().map(row).collect_view()}</ul> })}
-            {move || act.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || {
                 if open.get().is_some_and(|id| id.is_empty()) {
                     view! { <EditSchedule s=None refresh close=move || open.set(None) /> }.into_any()
@@ -1445,6 +1403,296 @@ fn Schedules(
                 }
             }}
         </section>
+    }
+}
+
+/// Everything one can do with an income: change it, fund without a deposit, and undo a funding.
+#[component]
+fn ScheduleTools(
+    s: Schedule,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+    close: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let act = Action::new_local(move |(url, body): &(String, Option<FundNow>)| {
+        let (url, body) = (url.clone(), body.clone());
+        async move {
+            api::post::<_, ()>(&url, &body).await?;
+            refresh();
+            Ok::<_, String>(())
+        }
+    });
+    let fund = format!("/api/funding/{}/fund", s.id);
+    let fundings = s.fundings.clone();
+    view! {
+        <EditSchedule s=Some(s) refresh close />
+        <div class="bar move">
+            <button on:click=move |_| {
+                let now = FundNow { day: when::today() };
+                act.dispatch_local((fund.clone(), Some(now)));
+            }>"Fund now"</button>
+            <small>"Without waiting for a deposit. If one comes within a few days, it won't fund again."</small>
+        </div>
+        <ul class="history">
+            {fundings
+                .into_iter()
+                .map(|f| {
+                    view! {
+                        <li>
+                            <small>{when::short(&f.date)}</small>
+                            <span>
+                                {if f.by_deposit { "Funded by a deposit" } else { "Funded by you" }}
+                                <button
+                                    class="quiet"
+                                    on:click=move |_| {
+                                        act.dispatch_local((format!("/api/fundings/{}/undo", f.id), None));
+                                    }
+                                >
+                                    "Undo"
+                                </button>
+                            </span>
+                            <span class="amount">{money(f.cents)}</span>
+                        </li>
+                    }
+                })
+                .collect_view()}
+        </ul>
+        {move || act.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+    }
+}
+
+fn why_nothing(nothing: Nothing) -> &'static str {
+    match nothing {
+        Nothing::Archived => "Archived",
+        Nothing::NoBalance => "It has no balance yet",
+        Nothing::Reached => "It has reached its target",
+        Nothing::Over => "Its target's day is over",
+        Nothing::Stopped => "It's at the balance where its funding stops",
+        Nothing::TooSoon => "It's too close to the last funding",
+    }
+}
+
+/// `/envelopes/income/{id}`: an income, and what its next deposit does to each envelope it funds.
+#[component]
+pub fn IncomePage() -> impl IntoView {
+    let params = use_params_map();
+    let id = Memo::new(move |_| params.read().get("id").unwrap_or_default());
+    let query = use_query_map();
+    // The day the user chose for the deposit. It's in the address, so that a reload keeps it.
+    let on = Memo::new(move |_| query.read().get("on").unwrap_or_default());
+    let list = LocalResource::new(move || {
+        let on = on.get();
+        async move {
+            let on = Some(on).filter(|on| !on.is_empty());
+            let on = on.map(|on| format!("&on={on}")).unwrap_or_default();
+            let url = format!("/api/envelopes?day={}{on}", when::today());
+            let all = api::get::<Envelopes>(&url).await?;
+            Ok::<_, String>((all, when::now()))
+        }
+    });
+    let refresh = move || list.refetch();
+    let editing = RwSignal::new(false);
+    let navigate = use_navigate();
+    let choose = Callback::new(move |day: String| {
+        let query = if day.is_empty() {
+            String::new()
+        } else {
+            format!("?on={day}")
+        };
+        let options = NavigateOptions {
+            replace: true,
+            scroll: false,
+            ..Default::default()
+        };
+        let id = id.get_untracked();
+        navigate(&format!("/envelopes/income/{id}{query}"), options);
+    });
+    view! {
+        <Nav />
+        <main class="page">
+            {move || match list.get() {
+                None => view! { <section class="one-envelope"><p class="safe unsure">"…"</p></section> }.into_any(),
+                Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+                Some(Ok((all, now))) => {
+                    let id = id.read();
+                    let its = |e: &Envelope| e.funding.as_ref().is_some_and(|f| f.schedule_id == *id);
+                    let envelopes = all.envelopes.into_iter().filter(its).collect();
+                    match all.schedules.into_iter().find(|s| s.id == *id) {
+                        Some(s) => {
+                            let chosen = !on.read().is_empty();
+                            view! { <Income s envelopes now chosen choose editing refresh /> }.into_any()
+                        }
+                        None => {
+                            view! {
+                                <p class="empty">"This income isn't there any more. " <a href="/envelopes">"Envelopes"</a></p>
+                            }
+                                .into_any()
+                        }
+                    }
+                }
+            }}
+        </main>
+    }
+}
+
+#[component]
+fn Income(
+    s: Schedule,
+    /// Those it funds.
+    envelopes: Vec<Envelope>,
+    /// When they were loaded, in UTC.
+    now: String,
+    /// The user chose the day of the deposit.
+    chosen: bool,
+    /// Called with another day, or with an empty one for the expected.
+    choose: Callback<String>,
+    editing: RwSignal<bool>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let total: i64 = envelopes.iter().map(|e| e.next_cents).sum();
+    let all = envelopes.len();
+    let (funded, rest): (Vec<_>, Vec<_>) = envelopes.into_iter().partition(|e| e.next_cents > 0);
+    let how_many = match (funded.len(), all) {
+        (_, 0) => "No envelope is funded by this income yet".to_string(),
+        (n, 1) => format!("into {n} of 1 envelope"),
+        (n, all) => format!("into {n} of {all} envelopes"),
+    };
+    let min = (s.min_cents > 0).then(|| format!(", {} or more", money(s.min_cents)));
+    let from = s
+        .payer
+        .as_ref()
+        .map_or("Nobody: only you fund it".into(), |p| {
+            format!("{}{}", p.name, min.unwrap_or_default())
+        });
+    let last = s.fundings.first().map(|f| {
+        let how = if f.by_deposit { "" } else { ", by you" };
+        format!(
+            "{}, {} into envelopes{how}",
+            when::short(&f.date),
+            money(f.cents)
+        )
+    });
+    let next = s
+        .next
+        .as_deref()
+        .map(|next| format!(", next around {}", when::short(next)));
+    let row = |e: Envelope| {
+        let after = e.balance_cents.map(|b| (b, b + e.next_cents));
+        let target = target_view(&Envelope {
+            balance_cents: after.map(|(_, after)| after),
+            next_due: e.saves_for.clone(),
+            ..e.clone()
+        });
+        view! {
+            <tr>
+                <td class="name">
+                    <a href=format!("/?envelope={}", e.id)>{e.name}</a>
+                    {e.group.map(|group| view! { <small>{group}</small> })}
+                </td>
+                <td class="how">
+                    {e.nothing.map(|why| view! { <b>{why_nothing(why)}</b> })}
+                    {e.funding.map(|f| view! { <small>{rule_name(&f.rule)}</small> })}
+                </td>
+                <td class="number adds">
+                    {if e.next_cents > 0 {
+                        view! { <Amount cents=e.next_cents /> }.into_any()
+                    } else {
+                        view! { <small>{money(0)}</small> }.into_any()
+                    }}
+                </td>
+                <td class="number after">
+                    {after
+                        .map(|(before, after)| {
+                            let before = (before != after).then(|| view! { <small>{money(before)} " → "</small> });
+                            view! { <span>{before} <span class="amount" class:out=after < 0>{money(after)}</span></span> }
+                        })}
+                    {target}
+                </td>
+            </tr>
+        }
+    };
+    let section = move |title: &'static str, rows: Vec<Envelope>| {
+        (!rows.is_empty()).then(|| {
+            view! {
+                <tbody>
+                    <tr class="heading">
+                        <th colspan="4" scope="rowgroup"><span>{title}</span></th>
+                    </tr>
+                    {rows.into_iter().map(row).collect_view()}
+                </tbody>
+            }
+        })
+    };
+    let form = s.clone();
+    view! {
+        <section class="one-envelope">
+            <p class="where"><a href="/envelopes">"Envelopes"</a> " · Income"</p>
+            <h1 class="what">{s.name.clone()}</h1>
+            <button
+                class="icon"
+                title="Edit"
+                aria-label=format!("Edit {}", s.name)
+                aria-expanded=move || editing.get().to_string()
+                on:click=move |_| editing.update(|e| *e = !*e)
+            >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M4 16l.7-3.3L13.4 4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
+                </svg>
+            </button>
+            <p class="safe">{money(total)}</p>
+            <small>{how_many} {(all > 0).then_some(", with the next deposit")}</small>
+            <dl>
+                <div><dt>"From"</dt><dd>{from}</dd></div>
+                <div><dt>"Expected"</dt><dd>{frequency_name(s.frequency)} {next}</dd></div>
+                <div><dt>"Last"</dt><dd>{last.unwrap_or("Hasn't funded anything yet".into())}</dd></div>
+            </dl>
+            {move || {
+                editing
+                    .get()
+                    .then(|| {
+                        view! {
+                            <div class="form">
+                                <ScheduleTools s=form.clone() refresh close=move || editing.set(false) />
+                            </div>
+                        }
+                    })
+            }}
+        </section>
+        <div class="bar arrives">
+            <label>
+                "If it arrives on"
+                <input
+                    type="date"
+                    min=when::today()
+                    prop:value=s.on.clone()
+                    on:change=move |e| choose.run(event_target_value(&e))
+                />
+            </label>
+            {chosen
+                .then(|| {
+                    view! { <button class="quiet" on:click=move |_| choose.run(String::new())>"Use the expected day"</button> }
+                })}
+        </div>
+        <p class="as-of">
+            {format!("As of {}. ", when::lately(&now))}
+            "This can change until the deposit arrives, because spending changes what an envelope needs. The day it arrives matters too."
+        </p>
+        {(all > 0)
+            .then(|| {
+                view! {
+                    <table class="labels envelopes income">
+                        <thead>
+                            <tr>
+                                <th>"Name"</th>
+                                <th>"Funding"</th>
+                                <th class="number">"Gets"</th>
+                                <th class="number">"Balance"</th>
+                            </tr>
+                        </thead>
+                        {section("Gets money", funded)}
+                        {section("Gets nothing", rest)}
+                    </table>
+                }
+            })}
     }
 }
 

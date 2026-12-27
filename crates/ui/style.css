@@ -758,6 +758,14 @@ html:has(.pull) { overscroll-behavior-y: contain; }
 .history button { height: 28px; margin-left: 4px; padding: 0 8px; }
 .history .off { color: var(--muted); }
 
+/* What an income's next deposit does. */
+.arrives { margin-top: 24px; }
+.arrives label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.income { margin-top: 16px; }
+.income .name small, .income .how > * { display: block; }
+.income .how b { color: var(--ink); font-weight: 500; }
+.income .after span small { display: inline; }
+
 /* ---- transactions ---- */
 
 .ledger { table-layout: fixed; }
@@ -1581,6 +1589,9 @@ td.name > div {
   }
   .envelopes .how small { display: inline-block; margin-left: 8px; }
   .labels .holds:empty, .labels .how:empty { display: none; }
+  .income .how { flex: 1 1 0; align-self: start; }
+  .income .how small { margin-left: 0; white-space: normal; }
+  .income .after { order: 3; }
   .envelopes tr.editing { display: block; }
   .history li { grid-template-columns: 90px 1fr auto; }
   .labels .tools {

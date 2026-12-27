@@ -37,12 +37,21 @@ pub fn routes() -> Router<AppState> {
         .route("/import/beacon-buckets", post(import_buckets))
 }
 
+#[derive(Deserialize)]
+struct Days {
+    /// The day it is for the user.
+    day: String,
+    /// When the next deposits come. `None`: when they're expected.
+    on: Option<String>,
+}
+
 async fn envelopes(
     State(s): State<AppState>,
     Sess(me): Sess,
-    Query(q): Query<FundNow>,
+    Query(q): Query<Days>,
 ) -> Answer<Envelopes> {
-    Ok(Json(s.db.envelopes(&me.uid, &q.day).await?))
+    let on = q.on.as_deref();
+    Ok(Json(s.db.envelopes(&me.uid, &q.day, on).await?))
 }
 
 async fn set_card_envelope(

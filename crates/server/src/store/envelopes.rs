@@ -8,8 +8,8 @@ use crate::funding;
 use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
     BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames,
-    EnvelopeSettings, Envelopes, Frequency, Funding, Group, Move, Payer, PlannedBucket, Repeat,
-    Rule, Schedule, ScheduleSettings, Target, group_order, plain,
+    EnvelopeSettings, Envelopes, Frequency, Funding, Group, Move, Nothing, Payer, PlannedBucket,
+    Repeat, Rule, Schedule, ScheduleSettings, Target, group_order, plain,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
@@ -54,23 +54,29 @@ impl Held {
             .sum()
     }
 
-    /// What a funding on `on` adds.
-    fn share(&self, frequency: Frequency, on: Date, balance: i64) -> i64 {
-        let Some(EnvelopeFunding { rule, .. }) = &self.funding else {
-            return 0;
-        };
-        if self.archived || self.since.is_none() {
-            return 0;
+    /// What a funding by its `rule` on `on` adds.
+    fn share(&self, rule: &Rule, frequency: Frequency, on: Date) -> Result<i64, Nothing> {
+        let date = on.to_string();
+        if self.archived {
+            return Err(Nothing::Archived);
         }
-        let target = self.target.as_ref();
+        if self.since.as_ref().is_none_or(|since| *since > date) {
+            return Err(Nothing::NoBalance);
+        }
+        let (target, balance) = (self.target.as_ref(), self.balance(Some(&date)));
         funding::amount(rule, target, frequency, on, balance, |after, until| {
-            let (after, until) = (after.to_string(), until.to_string());
-            self.transactions
-                .iter()
-                .filter(|(date, cents)| *cents < 0 && *date > after && *date <= until)
-                .map(|(_, cents)| -cents)
-                .sum()
+            self.spent(after, until)
         })
+    }
+
+    /// What was spent from it after one day and until another.
+    fn spent(&self, after: Date, until: Date) -> i64 {
+        let (after, until) = (after.to_string(), until.to_string());
+        self.transactions
+            .iter()
+            .filter(|(date, cents)| *cents < 0 && *date > after && *date <= until)
+            .map(|(_, cents)| -cents)
+            .sum()
     }
 }
 
@@ -246,6 +252,20 @@ struct Funded {
     undone: bool,
     /// The source took the deposit back, as with a pending one that settles.
     withdrawn: bool,
+}
+
+impl Funded {
+    /// Whether a deposit on `day` is too close to this one to fund.
+    fn covers(&self, day: i64, frequency: Frequency) -> bool {
+        // One the user took back stays so, with all that came that day. A few days later, it may be the
+        // right one, and the one taken back wasn't.
+        let apart = if self.undone {
+            1
+        } else {
+            frequency.min_days_apart()
+        };
+        (day - self.day).abs() < apart
+    }
 }
 
 fn need_date(date: &str) -> Res<Date> {
@@ -509,18 +529,19 @@ impl Database {
         Ok(all)
     }
 
-    pub async fn envelopes(&self, user_id: &str, day: &str) -> Res<Envelopes> {
+    /// With `on`, the next fundings are those of deposits that come then.
+    pub async fn envelopes(&self, user_id: &str, day: &str, on: Option<&str>) -> Res<Envelopes> {
         let today = need_date(day)?;
-        let schedules = self.schedules(user_id).await?;
-        // A schedule's frequency, and the day to work out its next funding for.
-        let next: HashMap<&str, (Frequency, Date)> = schedules
-            .iter()
-            .map(|s| {
-                let next = s.next.as_deref().and_then(funding::parse);
-                let next = next.unwrap_or(today).max(today);
-                (s.id.as_str(), (s.frequency, next))
-            })
-            .collect();
+        let on = on.map(need_date).transpose()?;
+        let schedules = self.schedules(user_id, today, on).await?;
+        // A schedule's frequency, the day of its next funding, and whether a deposit then funds.
+        let mut next = HashMap::new();
+        for s in &schedules {
+            let day = need_day(&s.on)?;
+            let funded = self.funded(user_id, &s.id).await?;
+            let funds = s.payer.is_none() || !funded.iter().any(|f| f.covers(day, s.frequency));
+            next.insert(s.id.as_str(), (s.frequency, need_date(&s.on)?, funds));
+        }
         let mut categories = self.assigned_labels(user_id, LabelKind::Categories).await?;
         let mut merchants = self.assigned_labels(user_id, LabelKind::Merchants).await?;
         let envelopes = self
@@ -529,11 +550,16 @@ impl Database {
             .into_iter()
             .map(|e| {
                 let balance = e.balance(None);
-                let next_cents = e
-                    .funding
-                    .as_ref()
-                    .and_then(|f| next.get(f.schedule_id.as_str()))
-                    .map_or(0, |(frequency, on)| e.share(*frequency, *on, balance));
+                let funding = e.funding.as_ref();
+                let its = funding.and_then(|f| Some((f, next.get(f.schedule_id.as_str())?)));
+                let next = its.map(|(f, (frequency, on, funds))| {
+                    let share = e.share(&f.rule, *frequency, *on);
+                    share.and_then(|cents| funds.then_some(cents).ok_or(Nothing::TooSoon))
+                });
+                let saves_for = its.and_then(|(_, (_, on, _))| {
+                    let target = e.target.as_ref()?;
+                    funding::saves_for(target, *on, |after, until| e.spent(after, until))
+                });
                 Envelope {
                     balance_cents: e.since.map(|_| balance),
                     categories: categories.remove(&e.id).unwrap_or_default(),
@@ -548,7 +574,9 @@ impl Database {
                     }),
                     target: e.target,
                     funding: e.funding,
-                    next_cents,
+                    next_cents: next.and_then(Result::ok).unwrap_or(0),
+                    nothing: next.and_then(Result::err),
+                    saves_for: saves_for.map(|day| day.to_string()),
                 }
             })
             .collect();
@@ -1031,7 +1059,8 @@ impl Database {
 
     // ---- funding ----------------------------------------------------------------------------
 
-    async fn schedules(&self, user_id: &str) -> Res<Vec<Schedule>> {
+    /// With `on`, the next deposits come then.
+    async fn schedules(&self, user_id: &str, today: Date, on: Option<Date>) -> Res<Vec<Schedule>> {
         let mut fundings = HashMap::<String, Vec<Funding>>::new();
         for r in self
             .db
@@ -1055,9 +1084,13 @@ impl Database {
         }
         self.db
             .query(Stmt::new(
-                "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name FROM funding_schedules s \
-                 LEFT JOIN merchants m ON m.id = s.merchant_id \
-                 WHERE s.user_id = ? AND s.deleted = 0 ORDER BY s.name, s.id",
+                format!(
+                    "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name, \
+                       (SELECT MAX(t.date) {DEPOSITS} AND NOT {TRANSFER} AND m.id = s.merchant_id \
+                          AND t.amount_cents >= s.min_cents) \
+                     FROM funding_schedules s LEFT JOIN merchants m ON m.id = s.merchant_id \
+                     WHERE s.user_id = ?1 AND s.deleted = 0 ORDER BY s.name, s.id"
+                ),
                 params![user_id],
             ))
             .await?
@@ -1066,7 +1099,9 @@ impl Database {
                 let id = r.str(0)?;
                 let frequency = frequency(&r.str(2)?);
                 let fundings = fundings.remove(&id).unwrap_or_default();
-                let last = fundings.first().and_then(|f| funding::parse(&f.date));
+                let last = fundings.first().map(|f| f.date.clone()).or(r.opt_str(6)?);
+                let last = last.as_deref().and_then(funding::parse);
+                let next = last.map(|d| funding::expected_after(d, frequency));
                 Ok(Schedule {
                     id,
                     name: r.str(1)?,
@@ -1074,7 +1109,30 @@ impl Database {
                     payer: label(r, 4)?,
                     min_cents: r.i64(3)?,
                     fundings,
-                    next: last.map(|d| funding::expected_after(d, frequency).to_string()),
+                    next: next.map(|d| d.to_string()),
+                    on: on.or(next).unwrap_or(today).max(today).to_string(),
+                })
+            })
+            .collect()
+    }
+
+    /// Every time that a schedule funded, also those undone.
+    async fn funded(&self, user_id: &str, schedule_id: &str) -> Res<Vec<Funded>> {
+        self.db
+            .query(Stmt::new(
+                "SELECT f.id, f.transaction_id, f.date, f.undone, COALESCE(t.live = 0, 0) FROM fundings f \
+                 LEFT JOIN transactions t ON t.id = f.transaction_id WHERE f.schedule_id = ? AND f.user_id = ?",
+                params![schedule_id, user_id],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok(Funded {
+                    id: r.str(0)?,
+                    deposit: r.opt_str(1)?,
+                    day: need_day(&r.str(2)?)?,
+                    undone: r.bool(3)?,
+                    withdrawn: r.bool(4)?,
                 })
             })
             .collect()
@@ -1162,24 +1220,7 @@ impl Database {
             .await?
         {
             let (schedule, frequency) = (s.str(0)?, frequency(&s.str(1)?));
-            let mut fundings = vec![];
-            for r in self
-                .db
-                .query(Stmt::new(
-                    "SELECT f.id, f.transaction_id, f.date, f.undone, COALESCE(t.live = 0, 0) FROM fundings f \
-                     LEFT JOIN transactions t ON t.id = f.transaction_id WHERE f.schedule_id = ? AND f.user_id = ?",
-                    params![&schedule, user_id],
-                ))
-                .await?
-            {
-                fundings.push(Funded {
-                    id: r.str(0)?,
-                    deposit: r.opt_str(1)?,
-                    day: need_day(&r.str(2)?)?,
-                    undone: r.bool(3)?,
-                    withdrawn: r.bool(4)?,
-                });
-            }
+            let mut fundings = self.funded(user_id, &schedule).await?;
             let seen = self
                 .db
                 .query(Stmt::new(
@@ -1232,12 +1273,9 @@ impl Database {
                     (f.deposit, f.withdrawn) = (Some(deposit), false);
                     continue;
                 }
-                let done = fundings.iter().any(|f| {
-                    // One the user took back stays so, with all that came that day. A few days later,
-                    // it may be the right one, and the one taken back wasn't.
-                    let apart = if f.undone { 1 } else { frequency.min_days_apart() };
-                    f.deposit.as_ref() == Some(&deposit) || (day - f.day).abs() < apart
-                });
+                let done = fundings
+                    .iter()
+                    .any(|f| f.deposit.as_ref() == Some(&deposit) || f.covers(day, frequency));
                 if !done {
                     let id = self
                         .fund_on(user_id, &schedule, frequency, &date, Some(&deposit))
@@ -1270,12 +1308,8 @@ impl Database {
             params![&funding, user_id, schedule_id, deposit, date],
         )];
         for e in self.held(user_id).await? {
-            let its = e.funding.as_ref().map(|f| f.schedule_id.as_str());
-            if its != Some(schedule_id) || e.since.as_deref().is_none_or(|since| since > date) {
-                continue;
-            }
-            let cents = e.share(frequency, on, e.balance(Some(date)));
-            if cents > 0 {
+            let its = e.funding.as_ref().filter(|f| f.schedule_id == schedule_id);
+            if let Some(Ok(cents)) = its.map(|f| e.share(&f.rule, frequency, on)) {
                 stmts.push(entry(
                     user_id,
                     &e.id,
@@ -1405,12 +1439,22 @@ mod tests {
     }
 
     async fn envelope(db: &Database, user: &str, name: &str) -> Envelope {
-        let all = db.envelopes(user, "2026-06-01").await.unwrap().envelopes;
+        let all = db
+            .envelopes(user, "2026-06-01", None)
+            .await
+            .unwrap()
+            .envelopes;
         all.into_iter().find(|e| e.name == name).unwrap()
     }
 
     async fn balance(db: &Database, user: &str, name: &str) -> Option<i64> {
         envelope(db, user, name).await.balance_cents
+    }
+
+    /// The user's only schedule.
+    async fn only_schedule(db: &Database, user: &str) -> Schedule {
+        let all = db.envelopes(user, "2026-06-01", None).await.unwrap();
+        all.schedules.into_iter().next().unwrap()
     }
 
     /// A schedule that Acme's deposits of $500 or more trigger from March 1 on, and its id.
@@ -1425,7 +1469,7 @@ mod tests {
             day: "2026-03-01".into(),
         };
         db.set_schedule(user, None, &schedule).await.unwrap();
-        db.schedules(user).await.unwrap().remove(0).id
+        only_schedule(db, user).await.id
     }
 
     #[tokio::test]
@@ -1486,7 +1530,7 @@ mod tests {
         assert_eq!(balance(&db, &user, "Fun").await, Some(11_000));
         // Only one more can be counted on, on April 8: no, that may be late. So all of it.
         assert_eq!(balance(&db, &user, "Insurance").await, Some(30_000));
-        let schedule = db.schedules(&user).await.unwrap().remove(0);
+        let schedule = only_schedule(&db, &user).await;
         let dates: Vec<_> = schedule.fundings.iter().map(|f| f.date.as_str()).collect();
         assert_eq!(dates, ["2026-03-24", "2026-03-03"]);
         assert_eq!(schedule.fundings[0].cents, 25_000);
@@ -1507,6 +1551,109 @@ mod tests {
         db.delete_schedule(&user, &schedule_id).await.unwrap();
         let fun = envelope(&db, &user, "Fun").await;
         assert_eq!((fun.balance_cents, fun.funding), (Some(12_000), None));
+    }
+
+    /// What `envelopes` says of the next funding is what the deposit does.
+    #[tokio::test]
+    async fn the_next_funding_is_known_before_the_deposit() {
+        let target = |cents, due: &str, repeat| Target {
+            cents,
+            due: Some(due.into()),
+            repeat,
+        };
+        let fixed = Rule::Fixed {
+            cents: 5_000,
+            stop_cents: Some(12_000),
+        };
+        let six = Some(Repeat::Months(6));
+        let monthly = Some(Repeat::Months(1));
+        let bill = Some(target(30_000, "2026-04-10", six));
+        let once = Some(target(30_000, "2026-03-05", None));
+        let food = Some(target(30_000, "2026-04-01", monthly));
+        let catch_up = Rule::CatchUp { stop_cents: None };
+        let envelopes = [
+            ("Bill", Some(0), bill.clone(), Rule::ReadyBy),
+            ("Blank", None, None, fixed.clone()),
+            ("Food", Some(2_000), food, catch_up),
+            ("Fun", Some(9_000), None, fixed.clone()),
+            ("Full", Some(12_000), None, fixed.clone()),
+            ("Once", Some(0), once, Rule::ReadyBy),
+            ("Paid", Some(30_000), bill, Rule::ReadyBy),
+            ("Past", Some(0), None, fixed),
+        ];
+        // The last deposit was on February 20, so the next is expected 15 days later. After that one, two more
+        // are sure to come before the bill and one before Food's day. After one on the 30th, none is.
+        for (on, day, bill, food) in [
+            (None, "2026-03-07", 10_000, 15_000),
+            (Some("2026-03-30"), "2026-03-30", 30_000, 28_800),
+        ] {
+            let (db, user) = setup().await;
+            let mut rows = vec![row("old", "2026-02-20", 200_000, "Acme", FREE_TO_SPEND)];
+            rows.extend(
+                envelopes
+                    .each_ref()
+                    .map(|(name, ..)| row(name, "2026-02-20", -1, "Cafe", name)),
+            );
+            import(&db, &user, rows.clone()).await;
+            let schedule_id = income(&db, &user).await;
+            for (name, balance_cents, target, rule) in envelopes.clone() {
+                let id = envelope(&db, &user, name).await.id;
+                let set = EnvelopeSettings {
+                    archived: name == "Past",
+                    balance_cents,
+                    target,
+                    funding: Some(EnvelopeFunding {
+                        schedule_id: schedule_id.clone(),
+                        rule,
+                    }),
+                    ..settings(name, "2026-03-01")
+                };
+                db.set_envelope(&user, &id, &set).await.unwrap();
+            }
+            rows.push(row("shop", "2026-03-02", -800, "Cafe", "Food"));
+            import(&db, &user, rows.clone()).await;
+
+            let list = async |on| db.envelopes(&user, "2026-03-03", on).await.unwrap();
+            let before = list(on).await;
+            assert_eq!(before.schedules[0].on, day);
+            assert!(before.schedules[0].fundings.is_empty(), "it only looks");
+            let said = before.envelopes.iter();
+            let said: Vec<_> = said
+                .map(|e| (e.name.as_str(), e.next_cents, e.nothing))
+                .collect();
+            let expected = [
+                ("Bill", bill, None),
+                ("Blank", 0, Some(Nothing::NoBalance)),
+                ("Food", food, None),
+                ("Full", 0, Some(Nothing::Stopped)),
+                ("Fun", 3_000, None),
+                ("Once", 0, Some(Nothing::Over)),
+                ("Paid", 0, Some(Nothing::Reached)),
+                ("Past", 0, Some(Nothing::Archived)),
+            ];
+            assert_eq!(said, expected);
+
+            rows.push(row("pay", day, 200_000, "Acme", FREE_TO_SPEND));
+            import(&db, &user, rows).await;
+            let after = list(None).await;
+            assert_eq!(after.schedules[0].fundings[0].date, day);
+            for (before, after) in before.envelopes.iter().zip(&after.envelopes) {
+                let added = before.balance_cents.map(|b| b + before.next_cents);
+                assert_eq!(after.balance_cents, added, "{}", before.name);
+            }
+
+            // Another deposit that day adds nothing, not even once this one is taken back.
+            let food = async |on| {
+                let all = list(Some(on)).await.envelopes;
+                all.into_iter().find(|e| e.name == "Food").unwrap().nothing
+            };
+            let next_day = need_date(day).unwrap().next_day().unwrap().to_string();
+            assert_eq!(food(&next_day).await, Some(Nothing::TooSoon));
+            let funding = &after.schedules[0].fundings[0].id;
+            db.undo_funding(&user, funding).await.unwrap();
+            assert_eq!(food(day).await, Some(Nothing::TooSoon));
+            assert_eq!(food(&next_day).await, None);
+        }
     }
 
     /// Plaid says when a deposit posted, and Beacon's earlier day comes with its first import.
@@ -1560,7 +1707,7 @@ mod tests {
             db.take_in(&user, posted).await.unwrap();
             assert_eq!(all(&db, &user).await.len(), 3);
             if case == "undone" {
-                let last = db.schedules(&user).await.unwrap()[0].fundings[0].id.clone();
+                let last = only_schedule(&db, &user).await.fundings[0].id.clone();
                 db.undo_funding(&user, &last).await.unwrap();
             }
             assert_eq!(balance(&db, &user, "Fun").await, Some(before), "{case}");
@@ -1617,7 +1764,7 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let fundings = db.schedules(&user).await.unwrap().remove(0).fundings;
+            let fundings = only_schedule(&db, &user).await.fundings;
             let on: Vec<_> = fundings.iter().map(|f| f.date.as_str()).collect();
             assert_eq!(on, dates, "settled on March {settled}");
         }
@@ -1648,7 +1795,7 @@ mod tests {
             ] {
                 db.take_in(&user, next).await.unwrap();
             }
-            let fundings = db.schedules(&user).await.unwrap().remove(0).fundings;
+            let fundings = only_schedule(&db, &user).await.fundings;
             let on: Vec<_> = fundings.iter().map(|f| f.date.as_str()).collect();
             assert_eq!(on, ["2026-03-09", "2026-03-02"], "pending: {pending}");
         }
@@ -1664,7 +1811,7 @@ mod tests {
         let old = report("old", "2026-02-20", 200_000, "Acme");
         let new = report("new", "2026-03-04", 200_000, "Acme");
         import(&db, &user, vec![rename(old), rename(new)]).await;
-        let schedule = db.schedules(&user).await.unwrap().remove(0);
+        let schedule = only_schedule(&db, &user).await;
         assert_eq!(name(&schedule.payer), Some("Acme Corp"));
         assert_eq!(schedule.fundings.len(), 1);
     }
@@ -1918,7 +2065,11 @@ mod tests {
             (e.categories.len(), e.group.as_deref()),
             (1, Some("🏡 Home"))
         );
-        let groups = db.envelopes(&user, "2026-06-01").await.unwrap().groups;
+        let groups = db
+            .envelopes(&user, "2026-06-01", None)
+            .await
+            .unwrap()
+            .groups;
         let its = groups.iter().find(|g| Some(&g.name) == e.group.as_ref());
         assert_eq!(its.unwrap().color.as_deref(), Some("#aabb01"));
         let e = envelope(&db, &user, "Music costs").await;
@@ -1978,7 +2129,7 @@ mod tests {
                 db.set_envelope(&user, &id, &set).await.unwrap();
             }
         }
-        let all = db.envelopes(&user, day).await.unwrap().envelopes;
+        let all = db.envelopes(&user, day, None).await.unwrap().envelopes;
         let all: Vec<_> = all
             .iter()
             .map(|e| (e.group.as_deref(), e.name.as_str()))
@@ -2033,7 +2184,7 @@ mod tests {
                 .collect(),
         };
         let list = async || {
-            let all = db.envelopes(&user, day).await.unwrap();
+            let all = db.envelopes(&user, day, None).await.unwrap();
             let one = |e: Envelope| {
                 let its = all
                     .groups
@@ -2096,7 +2247,7 @@ mod tests {
         ];
         let expected = expected.map(|(group, name, color)| (group.into(), name.into(), color));
         assert_eq!(list().await, expected);
-        let all = db.envelopes(&user, day).await.unwrap().envelopes;
+        let all = db.envelopes(&user, day, None).await.unwrap().envelopes;
         let power = all.iter().find(|e| e.name == "Power").unwrap();
         assert_eq!(power.id, ids[0]);
     }
@@ -2113,7 +2264,7 @@ mod tests {
             assert!(db.create_group(&user, taken).await.is_err());
         }
         let groups = async |user: &str| {
-            let all = db.envelopes(user, day).await.unwrap().groups;
+            let all = db.envelopes(user, day, None).await.unwrap().groups;
             all.into_iter().map(|g| g.name).collect::<Vec<_>>()
         };
         assert_eq!(groups(&user).await, ["Fun", "Utilities"]);
@@ -2177,7 +2328,7 @@ mod tests {
         .await;
         let schedule = income(&db, &user).await;
         db.fund_now(&user, &schedule, "2026-03-01").await.unwrap();
-        let funding = db.schedules(&user).await.unwrap()[0].fundings[0].id.clone();
+        let funding = only_schedule(&db, &user).await.fundings[0].id.clone();
         let day = "2026-03-01";
         let food = envelope(&db, &user, "Food").await.id;
         let coffee = all(&db, &user).await[0].category.clone().unwrap().id;
@@ -2185,7 +2336,7 @@ mod tests {
         db.upsert_oidc_user("a", None, None).await.unwrap(); // claims the local user
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
 
-        let theirs = db.envelopes(&other, day).await.unwrap();
+        let theirs = db.envelopes(&other, day, None).await.unwrap();
         assert!(theirs.envelopes.is_empty() && theirs.schedules.is_empty());
         assert!(db.payers(&other).await.unwrap().is_empty());
         let set = settings("x", day);
