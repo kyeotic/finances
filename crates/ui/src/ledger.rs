@@ -779,7 +779,7 @@ fn PickEnvelope(
         }
     });
     envelopes.retain(|e| !e.archived || Some(&e.id) == current.as_ref());
-    // As on the Envelopes page.
+    // As on the Budget page.
     envelopes.sort_by_cached_key(|e| (e.folder.is_none(), e.folder.as_deref().map(group_order)));
     let grouped = envelopes.iter().any(|e| e.folder.is_some());
     let choice = |e: &Label| {

@@ -1118,15 +1118,32 @@ impl Database {
                 by_deposit: r.bool(4)?,
             });
         }
-        self.db
+        let mut deposits = HashMap::<String, Vec<Deposit>>::new();
+        for r in self
+            .db
             .query(Stmt::new(
                 format!(
-                    "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name, d.date, d.amount_cents \
-                     FROM funding_schedules s LEFT JOIN merchants m ON m.id = s.merchant_id \
-                     LEFT JOIN transactions d ON d.id = (SELECT t.id {DEPOSITS} AND NOT {TRANSFER} \
-                       AND m.id = s.merchant_id AND t.amount_cents >= s.min_cents ORDER BY t.date DESC, t.id DESC LIMIT 1) \
-                     WHERE s.user_id = ?1 AND s.deleted = 0 ORDER BY s.name, s.id"
+                    "SELECT s.id, d.date, d.amount_cents FROM funding_schedules s \
+                     JOIN transactions d ON d.id IN (SELECT t.id {DEPOSITS} AND NOT {TRANSFER} \
+                       AND m.id = s.merchant_id AND t.amount_cents >= s.min_cents \
+                       ORDER BY t.date DESC, t.id DESC LIMIT {}) \
+                     WHERE s.user_id = ?1 AND s.deleted = 0 ORDER BY d.date DESC, d.id DESC",
+                    funding::USUAL_OF
                 ),
+                params![user_id],
+            ))
+            .await?
+        {
+            deposits.entry(r.str(0)?).or_default().push(Deposit {
+                date: r.str(1)?,
+                cents: r.i64(2)?,
+            });
+        }
+        self.db
+            .query(Stmt::new(
+                "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name \
+                 FROM funding_schedules s LEFT JOIN merchants m ON m.id = s.merchant_id \
+                 WHERE s.user_id = ? AND s.deleted = 0 ORDER BY s.name, s.id",
                 params![user_id],
             ))
             .await?
@@ -1135,10 +1152,8 @@ impl Database {
                 let id = r.str(0)?;
                 let frequency = frequency(&r.str(2)?);
                 let fundings = fundings.remove(&id).unwrap_or_default();
-                let last_deposit = match (r.opt_str(6)?, r.opt_i64(7)?) {
-                    (Some(date), Some(cents)) => Some(Deposit { date, cents }),
-                    _ => None,
-                };
+                let deposits = deposits.remove(&id).unwrap_or_default();
+                let last_deposit = deposits.first().cloned();
                 let last = fundings.first().map(|f| &f.date);
                 let last = last.or(last_deposit.as_ref().map(|d| &d.date));
                 let last = last.and_then(|date| funding::parse(date));
@@ -1149,6 +1164,7 @@ impl Database {
                     frequency,
                     payer: label(r, 4)?,
                     min_cents: r.i64(3)?,
+                    next_deposit: funding::next_deposit(&deposits),
                     last_deposit,
                     fundings,
                     next: next.map(|d| d.to_string()),
@@ -1653,6 +1669,7 @@ mod tests {
                 db.set_envelope(&user, &id, &set).await.unwrap();
             }
             rows.push(row("shop", "2026-03-02", -800, "Cafe", "Food"));
+            rows.push(row("older", "2026-02-04", 190_000, "Acme", FREE_TO_SPEND));
             rows.push(row("small", "2026-03-02", 4_000, "Acme", FREE_TO_SPEND));
             import(&db, &user, rows.clone()).await;
 
@@ -1662,6 +1679,8 @@ mod tests {
             assert!(before.schedules[0].fundings.is_empty(), "it only looks");
             let last = before.schedules[0].last_deposit.as_ref().unwrap();
             assert_eq!((last.date.as_str(), last.cents), ("2026-02-20", 200_000));
+            let next = before.schedules[0].next_deposit.as_ref().unwrap();
+            assert_eq!((next.cents, next.count), (195_000, 2));
             let said = before.envelopes.iter();
             let said: Vec<_> = said
                 .map(|e| (e.name.as_str(), e.next_cents, e.nothing))

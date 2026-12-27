@@ -105,7 +105,7 @@ fn Notices(safe: SafeToSpend) -> impl IntoView {
             .map(|unset| {
                 view! {
                     <p class="notice">
-                        <a href="/envelopes">{unset}</a> ", so what you want to set aside there still looks free."
+                        <a href="/budget">{unset}</a> ", so what you want to set aside there still looks free."
                     </p>
                 }
             })}
@@ -128,7 +128,7 @@ fn parts(safe: &SafeToSpend) -> impl IntoView + use<> {
             </dd>
         }
     };
-    // Without this, the sum looks wrong next to the one on `/envelopes`.
+    // Without this, the sum looks wrong next to the one on `/budget`.
     let overspent = match safe.envelopes.iter().filter(|e| e.cents < 0).count() {
         0 => None,
         1 => Some("1 overspent envelope counts as zero".to_string()),

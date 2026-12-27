@@ -170,7 +170,10 @@ nav a[aria-current="page"] {
   gap: 16px 40px;
   margin-bottom: 20px;
 }
-/* What is in all envelopes, under the title. */
+/* Income and envelopes, each under a header of its own. */
+.head.section { align-items: center; margin: 28px 0 12px; }
+.head.section h2 { margin: 0; font-size: 22px; }
+/* What is in all envelopes, under their header. */
 .held {
   margin: 4px 0 0;
   font-size: 18px;
@@ -726,10 +729,21 @@ html:has(.pull) { overscroll-behavior-y: contain; }
   box-shadow: var(--shadow);
   list-style: none;
 }
-.incomes > ul > li { padding: 12px 14px 12px 18px; }
+.incomes > ul > li { padding: 6px 14px 6px 18px; }
 .incomes > ul > li + li { border-top: 1px solid var(--line); }
-.incomes .what, .incomes .when { flex: 1 1 220px; }
-.incomes :is(.what, .when) > * { display: block; }
+.incomes .what { flex: 1 1 220px; font-size: 16px; }
+.incomes .what > * { display: block; }
+.expects { display: flex; flex: 2 1 300px; flex-wrap: wrap; gap: 4px 12px; margin: 0; }
+.expects > div { flex: 1; }
+.expects dt { color: var(--muted); font-size: 13px; }
+.expects dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
 .incomes .edit { margin-top: 14px; }
 .incomes > .edit {
   padding: 16px 18px 18px;
@@ -1603,6 +1617,9 @@ td.name > div {
   .income .after { order: 3; }
   .envelopes tr.editing { display: block; }
   .history li { grid-template-columns: 90px 1fr auto; }
+  /* An income's name and Edit, then its amounts. */
+  .incomes .what { flex-basis: 0; }
+  .incomes .expects { order: 1; flex-basis: 100%; }
   .labels .tools {
     order: 2;
     margin-left: auto;

@@ -1,4 +1,4 @@
-//! Fills in envelopes from Beacon's buckets, on `/envelopes`.
+//! Fills in envelopes from Beacon's buckets, on `/budget`.
 
 use crate::envelopes::rule_name;
 use crate::{api, money, when};
@@ -140,7 +140,7 @@ pub fn BeaconBuckets(
             {move || {
                 if schedules.with(Vec::is_empty) {
                     return view! {
-                        <p>"Add your income below first. The import funds your envelopes from it."</p>
+                        <p>"Add your income at the top of the page first. The import funds your envelopes from it."</p>
                     }
                         .into_any();
                 }

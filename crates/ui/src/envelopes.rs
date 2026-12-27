@@ -1,4 +1,4 @@
-//! `/envelopes`: what's in each envelope, how it's filled, and the income that does it.
+//! `/budget`: the income, what's in each envelope, and how the first fills the second.
 
 use crate::buckets::BeaconBuckets;
 use crate::ledger::{Choices, Choose, Known, category_name};
@@ -202,7 +202,7 @@ fn NameField(names: NewNames, of: Named, was: String) -> impl IntoView {
 }
 
 #[component]
-pub fn EnvelopesPage() -> impl IntoView {
+pub fn BudgetPage() -> impl IntoView {
     let list = LocalResource::new(|| async {
         api::get::<Envelopes>(&format!("/api/envelopes?day={}", when::today())).await
     });
@@ -276,13 +276,21 @@ pub fn EnvelopesPage() -> impl IntoView {
         <Nav />
         <main class="page">
             {move || match list.get() {
-                None => view! { <h1>"Envelopes"</h1> <p class="empty">"Loading…"</p> }.into_any(),
-                Some(Err(e)) => view! { <h1>"Envelopes"</h1> <p role="alert">{e}</p> }.into_any(),
+                None => view! { <h1>"Budget"</h1> <p class="empty">"Loading…"</p> }.into_any(),
+                Some(Err(e)) => view! { <h1>"Budget"</h1> <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(all)) => {
                     let held: i64 = all.envelopes.iter().filter(|e| !e.archived).filter_map(|e| e.balance_cents).sum();
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                     let merchants = merchants.get().and_then(Result::ok).unwrap_or_default();
                     let everything = StoredValue::new((all.clone(), categories, merchants));
+                    // What each schedule's next funding adds.
+                    let mut adds = HashMap::<String, i64>::new();
+                    for e in &all.envelopes {
+                        if let Some(f) = &e.funding {
+                            *adds.entry(f.schedule_id.clone()).or_default() += e.next_cents;
+                        }
+                    }
+                    let schedules = all.schedules.clone();
                     let any = !all.envelopes.is_empty() || !all.groups.is_empty();
                     let used: HashSet<_> = all.envelopes.iter().filter_map(|e| e.group.clone()).collect();
                     let (archived, rest): (Vec<_>, Vec<_>) = all.envelopes.into_iter().partition(|e| e.archived);
@@ -310,9 +318,11 @@ pub fn EnvelopesPage() -> impl IntoView {
                             })
                     };
                     view! {
-                        <div class="head">
+                        <h1>"Budget"</h1>
+                        <Schedules schedules adds refresh />
+                        <div class="head section">
                             <div>
-                                <h1>"Envelopes"</h1>
+                                <h2>"Envelopes"</h2>
                                 <p class="held" class:out=held < 0>
                                     {money(held)}
                                 </p>
@@ -401,17 +411,6 @@ pub fn EnvelopesPage() -> impl IntoView {
                     })
             }}
             <BeaconBuckets list refresh />
-            {move || {
-                let all = list.get()?.ok()?;
-                // What each schedule's next funding adds.
-                let mut adds = HashMap::<String, i64>::new();
-                for e in &all.envelopes {
-                    if let Some(f) = &e.funding {
-                        *adds.entry(f.schedule_id.clone()).or_default() += e.next_cents;
-                    }
-                }
-                Some(view! { <Schedules schedules=all.schedules adds refresh /> })
-            }}
         </main>
     }
 }
@@ -926,7 +925,7 @@ pub fn OneEnvelope(
     view! {
         <section class="one-envelope">
             <p class="where">
-                <a href="/envelopes">"Envelopes"</a>
+                <a href="/budget">"Budget"</a>
                 {e.group.as_ref().map(|group| format!(" · {group}"))}
                 {e.archived.then_some(" · Archived")}
             </p>
@@ -1205,7 +1204,7 @@ fn EditEnvelope(
                 </select>
             </label>
             {funding}
-            {no_schedule.then(|| view! { <small class="wide">"To fund it, first add income at the bottom of " <a href="/envelopes">"Envelopes"</a> "."</small> })}
+            {no_schedule.then(|| view! { <small class="wide">"To fund it, first add income at the top of " <a href="/budget">"Budget"</a> "."</small> })}
             <div class="bar wide">
                 <button class="primary">"Save"</button>
                 <button
@@ -1378,7 +1377,7 @@ fn History(id: StoredValue<String>) -> impl IntoView {
 #[component]
 fn Schedules(
     schedules: Vec<Schedule>,
-    /// What the next funding of each adds, by its id.
+    /// What the next funding of each adds, by their ids.
     adds: HashMap<String, i64>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -1388,44 +1387,47 @@ fn Schedules(
     let row = move |s: Schedule| {
         let id = StoredValue::new(s.id.clone());
         let is_open = move || open.get() == Some(id.get_value());
-        let from = s.payer.as_ref().filter(|p| p.name != s.name);
-        let from = from.map(|p| format!(" from {}", p.name));
-        let adds = adds
-            .get(&s.id)
-            .filter(|cents| **cents > 0)
-            .map(|cents| money(*cents));
-        let last = s.fundings.first().cloned();
+        let takes = adds.get(&s.id).copied().unwrap_or_default();
+        let day = s.next.as_deref().map(|next| {
+            let late = next < when::today().as_str();
+            let expected = if late { "Was expected" } else { "Next" };
+            format!("{expected} around {}", when::short(next))
+        });
+        let day = day.unwrap_or_else(|| frequency_name(s.frequency).into());
+        let next = s.next_deposit.as_ref().map(|d| d.cents);
+        let paid = s.payer.is_some();
+        let by = if paid {
+            "Envelopes take"
+        } else {
+            "When you fund it"
+        };
+        let amount = |name: &'static str, cents: Option<i64>, class: &'static str| {
+            view! {
+                <div>
+                    <dt>{name}</dt>
+                    <dd class=class>{cents.map_or("Not known".into(), money)}</dd>
+                </div>
+            }
+        };
+        let left = next.map(|cents| cents - takes);
+        let color = match left.unwrap_or_default() {
+            1.. => "in",
+            0 => "",
+            _ => "out",
+        };
         let form = s.clone();
         view! {
             <li>
                 <div class="bar">
                     <div class="what">
-                        <strong><a href=format!("/envelopes/income/{}", s.id)>{s.name}</a></strong>
-                        <small>{frequency_name(s.frequency)} {from}</small>
+                        <strong><a href=format!("/budget/income/{}", s.id)>{s.name}</a></strong>
+                        <small>{day}</small>
                     </div>
-                    <div class="when">
-                        {match (last, s.next) {
-                            (Some(last), Some(next)) => {
-                                let how = if last.by_deposit { "Paid" } else { "Funded by you" };
-                                view! {
-                                    <span>{format!("{how} {}, {} into envelopes", when::short(&last.date), money(last.cents))}</span>
-                                    <small>
-                                        {format!("Next expected around {}", when::short(&next))}
-                                        {adds.map(|adds| format!(", adds {adds}"))}
-                                    </small>
-                                }
-                                    .into_any()
-                            }
-                            _ => {
-                                view! {
-                                    <small>
-                                        "Waiting for the first deposit" {adds.map(|adds| format!(", which adds {adds}"))}
-                                    </small>
-                                }
-                                    .into_any()
-                            }
-                        }}
-                    </div>
+                    <dl class="expects">
+                        {paid.then(|| amount("Next deposit", next, ""))}
+                        {amount(by, Some(takes), "")}
+                        {paid.then(|| amount("Left over", left, color))}
+                    </dl>
                     <button
                         class="quiet"
                         aria-expanded=move || is_open().to_string()
@@ -1445,17 +1447,38 @@ fn Schedules(
     };
     view! {
         <section class="incomes">
-            <h2>"Income"</h2>
+            <div class="head section">
+                <h2>"Income"</h2>
+                {(!none)
+                    .then(|| {
+                        view! {
+                            <div class="bar actions">
+                                <button
+                                    class="icon"
+                                    title="Add income"
+                                    aria-label="Add income"
+                                    on:click=move |_| open.set(Some(String::new()))
+                                >
+                                    <svg viewBox="0 0 20 20" aria-hidden="true">
+                                        <path d="M10 4v12M4 10h12" />
+                                    </svg>
+                                </button>
+                            </div>
+                        }
+                    })}
+            </div>
             {(!none).then(|| view! { <ul>{schedules.into_iter().map(row).collect_view()}</ul> })}
             {move || {
                 if open.get().is_some_and(|id| id.is_empty()) {
                     view! { <EditSchedule s=None refresh close=move || open.set(None) /> }.into_any()
                 } else {
-                    view! {
-                        <button class:primary=none class:quiet=!none on:click=move |_| open.set(Some(String::new()))>
-                            "Add income"
-                        </button>
-                    }
+                    none.then(|| {
+                        view! {
+                            <button class="primary" on:click=move |_| open.set(Some(String::new()))>
+                                "Add income"
+                            </button>
+                        }
+                    })
                         .into_any()
                 }
             }}
@@ -1530,7 +1553,7 @@ fn why_nothing(nothing: Nothing, rule: Option<&Rule>) -> &'static str {
     }
 }
 
-/// `/envelopes/income/{id}`: an income, and what its next deposit does to each envelope it funds.
+/// `/budget/income/{id}`: an income, and what its next deposit does to each envelope it funds.
 #[component]
 pub fn IncomePage() -> impl IntoView {
     let params = use_params_map();
@@ -1566,7 +1589,7 @@ pub fn IncomePage() -> impl IntoView {
             ..Default::default()
         };
         let id = id.get_untracked();
-        navigate(&format!("/envelopes/income/{id}{query}"), options);
+        navigate(&format!("/budget/income/{id}{query}"), options);
     });
     view! {
         <Nav />
@@ -1585,7 +1608,7 @@ pub fn IncomePage() -> impl IntoView {
                         }
                         None => {
                             view! {
-                                <p class="empty">"This income isn't there any more. " <a href="/envelopes">"Envelopes"</a></p>
+                                <p class="empty">"This income isn't there any more. " <a href="/budget">"Budget"</a></p>
                             }
                                 .into_any()
                         }
@@ -1621,9 +1644,18 @@ fn Income(
         .filter_map(|e| Some((e.balance_cents?, e.next_cents)))
         .map(|(had, adds)| (had + adds).max(0) - had.max(0))
         .sum();
-    let after = s.last_deposit.clone().map(|d| {
+    let after = s.last_deposit.clone().zip(s.next_deposit.clone()).map(|(last, d)| {
         let left = d.cents - total;
         let safe_after = safe.map(|now| now + d.cents - kept);
+        let mut like = match d.count {
+            1 => "If it's as large as the last".to_string(),
+            n => format!("The average of the last {n}"),
+        };
+        if !d.left_out.is_empty() {
+            let unusual = d.left_out.iter();
+            let unusual = unusual.map(|d| format!("{} on {}", money(d.cents), when::short(&d.date)));
+            like += &format!(", without the unusual {}", unusual.collect::<Vec<_>>().join(" and "));
+        }
         let row = |name: &'static str, more: Option<String>, cents: Option<i64>| {
             view! {
                 <div>
@@ -1632,7 +1664,7 @@ fn Income(
                 </div>
             }
         };
-        let over = (left < 0).then(|| "The envelopes take more than it brought".to_string());
+        let over = (left < 0).then(|| "The envelopes take more than it brings".to_string());
         let now = safe.map(|now| {
             // Without this, the sum looks wrong next to the one above it.
             let lacked = (kept < total).then(|| {
@@ -1640,11 +1672,12 @@ fn Income(
                 format!(". {lacked} of the funding covers overspending, which is off it already")
             });
             let lacked = lacked.unwrap_or_default();
-            format!("{} now, if the next deposit is as large{lacked}", money(now))
+            format!("{} now{lacked}", money(now))
         });
         view! {
             <dl class="parts">
-                {row("Last deposit", Some(when::short(&d.date)), Some(d.cents))}
+                {row("Last deposit", Some(when::short(&last.date)), Some(last.cents))}
+                {row("Next deposit", Some(like), Some(d.cents))}
                 {row("Left of it after funding", over, Some(left))}
                 {row("Safe to spend afterwards", now, safe_after)}
             </dl>
@@ -1733,7 +1766,7 @@ fn Income(
     let form = s.clone();
     view! {
         <section class="one-envelope">
-            <p class="where"><a href="/envelopes">"Envelopes"</a> " · Income"</p>
+            <p class="where"><a href="/budget">"Budget"</a> " · Income"</p>
             <h1 class="what">{s.name.clone()}</h1>
             <button
                 class="icon"

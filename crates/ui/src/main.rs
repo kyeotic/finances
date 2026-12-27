@@ -16,7 +16,7 @@ mod when;
 use finances_api::ledger::LabelKind;
 use leptos::prelude::*;
 use leptos_router::components::{A, Redirect, Route, Router, Routes};
-use leptos_router::hooks::use_query_map;
+use leptos_router::hooks::{use_location, use_query_map};
 use leptos_router::{NavigateOptions, path};
 
 fn main() {
@@ -33,26 +33,32 @@ fn App() -> impl IntoView {
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
                 <Route path=path!("/") view=home::Home />
                 <Route path=path!("/accounts") view=accounts::Accounts />
-                <Route path=path!("/transactions") view=Moved />
+                <Route path=path!("/transactions") view=|| view! { <Moved from="/transactions" to="/" /> } />
                 <Route path=path!("/reports") view=reports::ReportsPage />
                 <Route path=path!("/merchants") view=|| view! { <labels::Labels kind=LabelKind::Merchants /> } />
                 <Route path=path!("/categories") view=|| view! { <labels::Labels kind=LabelKind::Categories /> } />
-                <Route path=path!("/envelopes") view=envelopes::EnvelopesPage />
-                <Route path=path!("/envelopes/income/:id") view=envelopes::IncomePage />
+                <Route path=path!("/budget") view=envelopes::BudgetPage />
+                <Route path=path!("/budget/income/:id") view=envelopes::IncomePage />
+                <Route path=path!("/envelopes") view=|| view! { <Moved from="/envelopes" to="/budget" /> } />
+                <Route path=path!("/envelopes/income/:id") view=|| view! { <Moved from="/envelopes" to="/budget" /> } />
             </Routes>
         </Router>
     }
 }
 
-/// `/transactions`, where the list was before it was part of `/`. Old addresses keep their filters.
+/// A page that had another address. An old one keeps what comes after it, such as the list's filters.
 #[component]
-fn Moved() -> impl IntoView {
+fn Moved(from: &'static str, to: &'static str) -> impl IntoView {
     let query = use_query_map().get_untracked().to_query_string();
+    let path = use_location()
+        .pathname
+        .get_untracked()
+        .replacen(from, to, 1);
     let options = NavigateOptions {
         replace: true,
         ..Default::default()
     };
-    view! { <Redirect path=format!("/{query}") options /> }
+    view! { <Redirect path=format!("{path}{query}") options /> }
 }
 
 /// The router marks the current page's link with `aria-current`.
@@ -70,7 +76,7 @@ pub fn Nav() -> impl IntoView {
                 "KyFy"
             </A>
             <nav>
-                <A href="/envelopes">"Envelopes"</A>
+                <A href="/budget">"Budget"</A>
                 <A href="/reports">"Reports"</A>
                 <A href="/categories">"Categories"</A>
                 <A href="/merchants">"Merchants"</A>

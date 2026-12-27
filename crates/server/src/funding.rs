@@ -1,6 +1,6 @@
 //! How much a funding adds to an envelope (docs/envelopes.md).
 
-use finances_api::envelopes::{Frequency, Nothing, Repeat, Rule, Target};
+use finances_api::envelopes::{Deposit, ExpectedDeposit, Frequency, Nothing, Repeat, Rule, Target};
 use time::util::days_in_month;
 use time::{Date, Duration};
 
@@ -9,6 +9,42 @@ const LATE_DAYS: i64 = 3;
 
 /// A bill may be paid this many days before its day.
 const EARLY_DAYS: i64 = 10;
+
+/// So many of a payer's latest deposits say what's usual.
+pub const USUAL_OF: usize = 10;
+
+/// A deposit is unusual if it's further from the average than the standard deviation times this.
+const UNUSUAL: f64 = 1.2;
+
+/// So many of the usual deposits make up the average that the next one should be.
+const AVERAGE_OF: usize = 3;
+
+/// How large the deposit after these should be. They are a payer's last `USUAL_OF`, the latest first.
+pub fn next_deposit(deposits: &[Deposit]) -> Option<ExpectedDeposit> {
+    let count = deposits.len() as f64;
+    let mean = deposits.iter().map(|d| d.cents).sum::<i64>() as f64 / count;
+    let off = |d: &Deposit| (d.cents as f64 - mean).abs();
+    let squares: f64 = deposits.iter().map(|d| off(d).powi(2)).sum();
+    // Of a sample. One deposit has none, and is usual.
+    let deviation = (squares / (count - 1.0).max(1.0)).sqrt();
+    let (mut usual, mut left_out) = (vec![], vec![]);
+    for d in deposits {
+        if usual.len() == AVERAGE_OF {
+            break;
+        }
+        if off(d) > deviation * UNUSUAL {
+            left_out.push(d.clone());
+        } else {
+            usual.push(d.cents);
+        }
+    }
+    let average = usual.iter().sum::<i64>() as f64 / usual.len() as f64;
+    (!usual.is_empty()).then(|| ExpectedDeposit {
+        cents: average.round() as i64,
+        count: usual.len(),
+        left_out,
+    })
+}
 
 /// What a funding on the day `on` adds to an envelope that holds `balance`, or with `Rule::Total` to
 /// one that got that much. `spent` says what was spent from it after one day and until another. An
@@ -219,6 +255,37 @@ mod tests {
         assert_eq!(steady(&club, EveryTwoWeeks), Some(60_000));
         assert_eq!(steady(&club, TwiceAMonth), Some(65_224));
         assert_eq!(steady(&by("2027-01-08", None), Monthly), None);
+    }
+
+    #[test]
+    fn the_next_deposit_is_the_average_without_unusual_ones() {
+        let next = |cents: &[i64]| {
+            let of = |cents: &i64| Deposit {
+                date: "2027-01-01".into(),
+                cents: *cents,
+            };
+            let next = next_deposit(&cents.iter().map(of).collect::<Vec<_>>())?;
+            let left_out: Vec<_> = next.left_out.iter().map(|d| d.cents).collect();
+            Some((next.cents, next.count, left_out))
+        };
+        let (a, b) = (200_000, 190_000);
+        assert_eq!(next(&[]), None);
+        assert_eq!(next(&[a]), Some((a, 1, vec![])));
+        assert_eq!(next(&[a, b]), Some((195_000, 2, vec![])));
+        assert_eq!(next(&[a, a, a, b]), Some((a, 3, vec![])));
+        let usual = Some((196_667, 3, vec![]));
+        assert_eq!(next(&[a, b, a, b, a, b, a, b, a, b]), usual);
+        assert_eq!(next(&[a, b, a, 410_000, a, b, a, b, a, b]), usual);
+        for unusual in [410_000, 20_000] {
+            let all = [a, unusual, b, a, b, a, b, a, b, a];
+            assert_eq!(next(&all), Some((196_667, 3, vec![unusual])));
+        }
+        // A raise counts from its fourth deposit.
+        let raise = 220_000;
+        let third = [raise, raise, raise, a, a, a, a, a, a, a];
+        assert_eq!(next(&third), Some((a, 3, vec![raise; 3])));
+        let fourth = [raise, raise, raise, raise, a, a, a, a, a, a];
+        assert_eq!(next(&fourth), Some((raise, 3, vec![])));
     }
 
     #[test]

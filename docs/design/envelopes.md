@@ -1,19 +1,29 @@
-# Design: envelopes
+# Design: the budget
 
 Part of KyFy's [design](../design.md). How they work is in [`docs/envelopes.md`](../envelopes.md).
 
 kyeotic asked for Beacon's buckets to be called envelopes and to be more than read-only: he wants to edit
 them, assign categories to them and set funding rules. They still match Beacon's buckets.
 
-## The top of the page
+## The page
 
-kyeotic asked for the money in all envelopes right under the title, without a label, and for a button to edit and
-one to add on the far right. The second is a plus without a word. It opens a dialog with two tabs, for an envelope
-and for a group. An envelope's group is a drop-down that can be cleared. At first a new group was the last choice in
-that drop-down, which he didn't like.
+kyeotic asked for the page to be called Budget. It was Envelopes at first. Income is at the top, each in a compact
+row with three amounts: what the next deposit is expected to be, what the envelopes take from it, and what's left
+over, which is green, or red below zero. He wants them smaller than what's safe to spend, and the rest of the
+income's own page only there. Income and envelopes have a header each, because income isn't an envelope: when the
+page's title was "Envelopes", income under it was misleading, and it moved to the bottom for a day.
+
+He had asked for the money in all envelopes right under the title, without a label, and for a button to edit and one
+to add on the far right. They are at the header of the envelopes now, as they say nothing about income. The second
+button is a plus without a word. It opens a dialog with two tabs, for an envelope and for a group. An envelope's
+group is a drop-down that can be cleared. At first a new group was the last choice in that drop-down, which he
+didn't like.
 
 Chosen while building it:
 
+- The address is `/budget`. The old one, `/envelopes`, leads there, also to an income's page.
+- Income has a plus as well. Without any income, a button with words takes its place.
+- Under an income's name is only the day its next deposit is expected.
 - What was typed as the name stays when one changes tabs, and the dialog keeps its height, so that the tabs stay
   under the pointer.
 - The dialog asks only for the name and the group. Then the new envelope's form opens and scrolls into view, for
@@ -29,22 +39,18 @@ What he doesn't like about Beacon is that it funds on set days, whether the payc
   month or every two weeks
 - a paycheck associated with it, whose arrival triggers the funding, early or late
 
-On the first version, he asked for three changes:
+On the first version, he asked for two changes:
 
 - It's called income and not a paycheck, because there can be several sources.
 - What it does is explained in the form that adds one, and not on the page all the time.
-- It's at the bottom of the page under a header of its own, because it isn't an envelope. It was at the top, under
-  the page's "Envelopes".
 
 Chosen while building it:
 
-- Income comes after the archived envelopes and the import from Beacon. Both are about envelopes, and below
-  income they would be under its header.
-- Without any income, its button is a solid one, and an envelope's form and the import say where to add it.
+- Without any income, an envelope's form and the import say where to add it.
 - One chooses the income by who pays it, and it gets that name until one gives it another. Below that, the
   payer's latest deposits say which of them would have filled the envelopes. A payer may make small deposits
   too, so a smallest amount is filled in: half of the payer's usual deposit.
-- "Next expected around" is all that the page says about the calendar, because nothing happens on that day.
+- "Expected around" is all that the page says about the calendar, because nothing happens on that day.
 - Each income says what its next deposit adds. There is no sum of these, as they come on different days.
 - The first three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
   it. The form says in a sentence what the chosen one does.
@@ -75,9 +81,12 @@ committed more than he earns.
 
 Chosen while building it:
 
-- A click on the income's name on `/envelopes` leads there. The panel on top looks like [an envelope's](#one-envelope),
-  with what the next deposit adds as the large number. Its pencil opens what Edit does on `/envelopes`.
-- What's left of the last deposit after funding has a line of its own, red when the envelopes take more than it brought.
+- A click on the income's name on `/budget` leads there. The panel on top looks like [an envelope's](#one-envelope),
+  with what the next deposit adds as the large number. Its pencil opens what Edit does on `/budget`.
+- What the next deposit should be is his rule: the average of the last three, without
+  [unusual ones](../envelopes.md#what-the-next-one-will-add). At first it was like the one before the last, because the first and
+  the second of a month can differ. The page says how many it's the average of, and which it left out.
+- What's left of the next deposit after funding has a line of its own, red when the envelopes take more than it brings.
   Safe to spend alone wouldn't show that, as money from before can cover it.
 - Envelopes that get nothing come last, under a heading of their own, and each says why.
 - One can choose the day the deposit arrives, because it changes the amounts: a deposit that is the last before a bill
@@ -163,11 +172,11 @@ and for a way to edit it.
 Chosen while building it:
 
 - A panel for the envelope takes the place of safe to spend, wherever the filter was chosen. It looks the same, with
-  the balance as the large number, and has everything that the envelope's row has on `/envelopes`.
-- The pencil opens the same form as on `/envelopes`, in the panel. Moving money and the history are in it too.
+  the balance as the large number, and has everything that the envelope's row has on `/budget`.
+- The pencil opens the same form as on `/budget`, in the panel. Moving money and the history are in it too.
 - The balance follows when a transaction in the list gets another envelope. The form then starts over, as the
   transactions' [edit form](transactions.md#the-edit-form) does.
-- "Envelopes" above the name leads back to all of them.
+- "Budget" above the name leads back to all of them.
 
 He asked later to see what was spent as well, "like a sum" with the target at the bottom, and only for a total target:
 the others are for things such as monthly bills, where a sum of what was spent says nothing.
@@ -189,7 +198,7 @@ agreed to these:
 - There is no hold on a payment, no "Release now" and no matching of refunds to purchases.
 
 Chosen while building it: the envelope is chosen beside the card on `/accounts`, where other accounts are marked
-as checking or savings. The envelope looks like any other on `/envelopes`.
+as checking or savings. The envelope looks like any other on `/budget`.
 
 ## Bringing buckets over from Beacon
 

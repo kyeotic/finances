@@ -278,6 +278,16 @@ pub struct Funding {
     pub by_deposit: bool,
 }
 
+/// How large a payer's next deposit should be: the average of their latest, without unusual ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExpectedDeposit {
+    pub cents: i64,
+    /// How many deposits this is the average of.
+    pub count: usize,
+    /// The unusual ones since the first of these, the latest first.
+    pub left_out: Vec<Deposit>,
+}
+
 /// An income of the user's: who pays, and how often to expect it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
@@ -289,6 +299,7 @@ pub struct Schedule {
     pub min_cents: i64,
     /// The payer's latest of `min_cents` or more, also from before this was an income.
     pub last_deposit: Option<Deposit>,
+    pub next_deposit: Option<ExpectedDeposit>,
     /// The latest first, without those undone.
     pub fundings: Vec<Funding>,
     /// When the next one is expected, going by the last funding or, before the first, by the payer's last

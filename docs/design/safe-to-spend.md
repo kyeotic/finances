@@ -23,7 +23,7 @@ Chosen while building it:
 - A list with only one envelope's transactions has [that envelope](envelopes.md#one-envelope) in its place.
 - The panel is as white as the others.
 - The toggle starts closed. When an envelope is overspent, it says that it counts as zero, because the total
-  then isn't the one on `/envelopes`.
+  then isn't the one on `/budget`.
 - A change to a transaction works the number out again, as it may move money between envelopes.
 - The number itself is in ink and not green, which is for money that comes in. Below zero it's red.
 - It's gray when a balance is over 2 days old. The page says from when the oldest one is, and whether the

@@ -65,10 +65,10 @@ click still filters the list, and a tap opens it on a touch screen.
 
 Chosen while building it:
 
-- The envelopes are under their groups, in the order of the Envelopes page. They have no colors, as a group's
+- The envelopes are under their groups, in the order of the Budget page. They have no colors, as a group's
   color is only a stripe there.
 - Archived envelopes are left out, unless the transaction is in one.
-- It changes only this transaction. Which envelope a category or merchant goes to is set on the Envelopes page,
+- It changes only this transaction. Which envelope a category or merchant goes to is set on the Budget page,
   and "Default" in the edit form goes back to that.
 - It has no recent ones on top: the envelopes are few enough to see at once.
 - A transaction in no envelope says "Add envelope" under the pointer. A phone leaves that out, as for notes,

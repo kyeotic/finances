@@ -38,7 +38,7 @@ ends it.
 An envelope can have several categories and merchants. Each of those has one envelope at most, and a change
 holds from the day it's made. Beacon's Free-to-Spend is the money that is in no envelope, which KyFy calls
 [safe to spend](safe-to-spend.md). It's a row in `envelopes`, so that a transaction can be put there, but it
-has no balance and isn't on `/envelopes`.
+has no balance and isn't on `/budget`.
 
 ## Groups
 
@@ -154,15 +154,20 @@ expected on. That goes by the schedule's last funding or, before the first, by t
 close to another funding adds nothing, as a deposit wouldn't then.
 
 The page of an income also shows what would be [safe to spend](safe-to-spend.md) afterwards: what is now, plus a
-deposit as large as the payer's last, less what envelopes then hold more. What an overspent envelope lacks doesn't
-count, as it's off already.
+deposit as large as expected (`next_deposit`), less what envelopes then hold more. What an overspent envelope lacks
+doesn't count, as it's off already.
+
+The next deposit is expected to be the average of the payer's last three of `min_cents` or more, without unusual ones.
+Those are further from the average of the last ten than 1.2 times their standard deviation, above or below. An earlier
+deposit takes the place of an unusual one. When the pay changes for good and hardly varied before, the first three
+deposits of the new amount count as unusual, and the fourth doesn't.
 
 The balances are today's, so what is spent or moved before the deposit comes changes the amounts.
 
 ## Beacon's buckets
 
 Beacon's CSV export has no balances, targets or rules, but its web app keeps them in the browser.
-`crates/ui/src/beacon-buckets.js`, which the user copies from `/envelopes` and runs there, saves them to a file.
+`crates/ui/src/beacon-buckets.js`, which the user copies from `/budget` and runs there, saves them to a file.
 `POST /api/import/beacon-buckets/plan` works out from it what the import would do and changes nothing. The user
 corrects which envelope each bucket fills, and `POST /api/import/beacon-buckets` does it, all or nothing.
 `crates/server/src/buckets.rs` reads the file.
