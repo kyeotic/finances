@@ -129,8 +129,14 @@ weeks or months. The list shows how much of it is there. An envelope without fun
   goes on past the target, so that what isn't spent stays. The target has to come again, or there would be
   nothing to spread.
 
-The first and the last can stop at a balance. These are Beacon's Fixed Contributions, Reach Target Balance and
-[Flexible Catch-Up](https://beaconbudget.com/help/funding-schedules-and-expenses).
+- **A total target** (`total`) is like reaching the target, but what was spent since the start of
+  `envelopes.total_from` counts as saved. With $10,000 for a vacation and $5,000 put in halfway, $3,000 of flights
+  leave a balance of $2,000, and the deposits still to come add $5,000 and not $8,000. A refund changes nothing
+  either, but a move and a corrected balance do. The target can't come again. What the envelope held on
+  `total_from` counts too.
+
+A fixed amount and flexible catch-up can stop at a balance. The first three are Beacon's Fixed Contributions, Reach
+Target Balance and [Flexible Catch-Up](https://beaconbudget.com/help/funding-schedules-and-expenses).
 
 If at least half of the target was spent in the 10 days before its day, the bill was paid early, and the
 funding saves for the next one.

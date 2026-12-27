@@ -72,6 +72,9 @@ pub enum Rule {
     /// The same each time, or what `ReadyBy` adds if that's more. It doesn't stop at the target, only
     /// at a balance of `stop_cents`. The target has to repeat.
     CatchUp { stop_cents: Option<i64> },
+    /// Like `ReadyBy`, but what was spent since the start of the day `from` counts as saved: the target is
+    /// all that's put in, and not a balance to have. It can't repeat.
+    Total { from: String },
 }
 
 /// How an envelope is funded.
@@ -90,6 +93,8 @@ pub struct Envelope {
     pub archived: bool,
     /// `None` until the user gives it one: until then it isn't funded, and counts nothing.
     pub balance_cents: Option<i64>,
+    /// How much of the target is there: the balance, or with `Rule::Total` what was put in.
+    pub saved_cents: Option<i64>,
     /// Their transactions go here.
     pub categories: Vec<LabelRef>,
     /// Theirs too, whatever the category.

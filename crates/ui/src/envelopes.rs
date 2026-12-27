@@ -80,6 +80,7 @@ pub fn rule_name(rule: &Rule) -> String {
         Rule::Fixed { cents, stop_cents } => (format!("{} each time", money(*cents)), stop_cents),
         Rule::ReadyBy => ("Reaches the target".into(), &None),
         Rule::CatchUp { stop_cents } => ("Flexible catch-up".into(), stop_cents),
+        Rule::Total { .. } => ("Total target".into(), &None),
     };
     let stop = stop.map(|s| format!(", up to {}", money(s)));
     what + &stop.unwrap_or_default()
@@ -90,8 +91,13 @@ fn target_view(e: &Envelope) -> Option<impl IntoView + use<>> {
     let t = e.target.as_ref()?;
     let due = e.next_due.as_deref();
     let due = due.map(|due| format!(" by {}", when::short(due)));
-    let part = e.balance_cents.unwrap_or(0).clamp(0, t.cents) * 100 / t.cents.max(1);
+    let saved = e.saved_cents.unwrap_or(0);
+    let part = saved.clamp(0, t.cents) * 100 / t.cents.max(1);
+    // The balance above is only what's left of it.
+    let total = matches!(&e.funding, Some(f) if matches!(f.rule, Rule::Total { .. }));
+    let saved = total.then(|| view! { <small>{format!("{} saved", money(saved))}</small> });
     Some(view! {
+        {saved}
         <small>{format!("of {}{}", money(t.cents), due.unwrap_or_default())}</small>
         <span class="fill" style=format!("--part: {part}%")></span>
     })
@@ -950,15 +956,18 @@ fn EditEnvelope(
     let schedules = everything.with_value(|(all, ..)| all.schedules.clone());
     let first = schedules.first().map(|s| s.id.clone()).unwrap_or_default();
     let schedule = RwSignal::new(e.funding.as_ref().map_or(first, |f| f.schedule_id.clone()));
-    let (was, amount, stop) = match e.funding.map(|f| f.rule) {
-        None => ("", None, None),
-        Some(Rule::Fixed { cents, stop_cents }) => ("fixed", Some(cents), stop_cents),
-        Some(Rule::ReadyBy) => ("ready_by", None, None),
-        Some(Rule::CatchUp { stop_cents }) => ("catch_up", None, stop_cents),
+    let (was, amount, stop, from) = match e.funding.map(|f| f.rule) {
+        None => ("", None, None, None),
+        Some(Rule::Fixed { cents, stop_cents }) => ("fixed", Some(cents), stop_cents, None),
+        Some(Rule::ReadyBy) => ("ready_by", None, None, None),
+        Some(Rule::CatchUp { stop_cents }) => ("catch_up", None, stop_cents, None),
+        // Once its day is over, the next target starts over.
+        Some(Rule::Total { from }) => ("total", None, None, e.next_due.is_some().then_some(from)),
     };
     let kind = RwSignal::new(was.to_string());
     let amount = RwSignal::new(amount.map(typed).unwrap_or_default());
     let stop = RwSignal::new(stop.map(typed).unwrap_or_default());
+    let from = RwSignal::new(from.unwrap_or_else(when::today));
 
     let save = Action::new_local(move |archived: &bool| {
         let archived = *archived;
@@ -984,6 +993,9 @@ fn EditEnvelope(
                 "ready_by" => Some(Rule::ReadyBy),
                 "catch_up" => Some(Rule::CatchUp {
                     stop_cents: maybe(stop)?,
+                }),
+                "total" => Some(Rule::Total {
+                    from: from.get_untracked(),
                 }),
                 _ => None,
             };
@@ -1065,6 +1077,9 @@ fn EditEnvelope(
             "ready_by" => {
                 "Spreads what's missing over the deposits before the target's day, and stops there."
             }
+            "total" => {
+                "Spreads the target over the deposits before its day. What you spend on the way counts as saved, so each deposit still adds the same."
+            }
             _ => {
                 "Adds the same each time, and more if spending or a missed deposit put it behind. It goes on past the target."
             }
@@ -1072,7 +1087,10 @@ fn EditEnvelope(
         Some(view! {
             {pick}
             {(kind == "fixed").then(|| text("Add each time ($)", amount, "0.00"))}
-            {(kind != "ready_by").then(|| text("Stop at a balance of ($)", stop, "No limit"))}
+            {matches!(kind.as_str(), "fixed" | "catch_up")
+                .then(|| text("Stop at a balance of ($)", stop, "No limit"))}
+            {(kind == "total")
+                .then(|| view! { <label>"Count spending from" <input type="date" required bind:value=from /></label> })}
             <small class="wide">{explain}</small>
         })
     };
@@ -1139,6 +1157,7 @@ fn EditEnvelope(
                     {[
                         ("", "None"),
                         ("ready_by", "Reach the target"),
+                        ("total", "Total target"),
                         ("catch_up", "Flexible catch-up"),
                         ("fixed", "A fixed amount"),
                     ]
@@ -1460,10 +1479,12 @@ fn ScheduleTools(
     }
 }
 
-fn why_nothing(nothing: Nothing) -> &'static str {
+fn why_nothing(nothing: Nothing, rule: Option<&Rule>) -> &'static str {
     match nothing {
         Nothing::Archived => "Archived",
         Nothing::NoBalance => "It has no balance yet",
+        // The balance beside it is lower, as some was spent.
+        Nothing::Reached if matches!(rule, Some(Rule::Total { .. })) => "Its whole target is saved",
         Nothing::Reached => "It has reached its target",
         Nothing::Over => "Its target's day is over",
         Nothing::Stopped => "It's at the balance where its funding stops",
@@ -1577,8 +1598,12 @@ fn Income(
         .map(|next| format!(", next around {}", when::short(next)));
     let row = |e: Envelope| {
         let after = e.balance_cents.map(|b| (b, b + e.next_cents));
+        let why = e
+            .nothing
+            .map(|why| why_nothing(why, e.funding.as_ref().map(|f| &f.rule)));
         let target = target_view(&Envelope {
             balance_cents: after.map(|(_, after)| after),
+            saved_cents: e.saved_cents.map(|saved| saved + e.next_cents),
             next_due: e.saves_for.clone(),
             ..e.clone()
         });
@@ -1589,7 +1614,7 @@ fn Income(
                     {e.group.map(|group| view! { <small>{group}</small> })}
                 </td>
                 <td class="how">
-                    {e.nothing.map(|why| view! { <b>{why_nothing(why)}</b> })}
+                    {why.map(|why| view! { <b>{why}</b> })}
                     {e.funding.map(|f| view! { <small>{rule_name(&f.rule)}</small> })}
                 </td>
                 <td class="number adds">

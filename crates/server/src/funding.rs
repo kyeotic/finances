@@ -10,8 +10,9 @@ const LATE_DAYS: i64 = 3;
 /// A bill may be paid this many days before its day.
 const EARLY_DAYS: i64 = 10;
 
-/// What a funding on the day `on` adds to an envelope that holds `balance`. `spent` says what was
-/// spent from it after one day and until another. An amount is more than zero.
+/// What a funding on the day `on` adds to an envelope that holds `balance`, or with `Rule::Total` to
+/// one that got that much. `spent` says what was spent from it after one day and until another. An
+/// amount is more than zero.
 pub fn amount(
     rule: &Rule,
     target: Option<&Target>,
@@ -27,7 +28,7 @@ pub fn amount(
     };
     let (add, stop) = match rule {
         Rule::Fixed { cents, stop_cents } => (*cents, *stop_cents),
-        Rule::ReadyBy => (ready_by()?, None),
+        Rule::ReadyBy | Rule::Total { .. } => (ready_by()?, None),
         Rule::CatchUp { stop_cents } => {
             let steady = target.and_then(|t| steady(t, frequency)).unwrap_or(0);
             (ready_by().unwrap_or(0).max(steady), *stop_cents)

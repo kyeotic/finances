@@ -46,8 +46,20 @@ Chosen while building it:
   too, so a smallest amount is filled in: half of the payer's usual deposit.
 - "Next expected around" is all that the page says about the calendar, because nothing happens on that day.
 - Each income says what its next deposit adds. There is no sum of these, as they come on different days.
-- The three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
+- The first three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
   it. The form says in a sentence what the chosen one does.
+
+He asked later for a total target. When he saves for a vacation and books the flight and the hotel before it, that
+"shouldn't change the total amount" he contributes, nor what each deposit adds.
+
+Chosen while building it:
+
+- It's a fourth kind of funding and not a switch on "Reach the target".
+- Under the balance, the envelope says how much was saved of the target, as the balance is only what's left. For the
+  same reason, an income's page says "Its whole target is saved" and not that it has reached its target.
+- It counts spending from the day it was chosen. The form has that day, to include what was booked before. Once the
+  target's day is over, the form suggests today, so that the next vacation starts over.
+- Its target can't come again: every month, that would be a fixed amount.
 
 ## One income
 
