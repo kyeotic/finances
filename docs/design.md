@@ -65,6 +65,23 @@ was chosen for keeping them tight and lined up. Amounts use its equal-width digi
 A table row becomes a card, so that no page scrolls sideways, and a dialog becomes a sheet at the bottom
 of the screen. Text fields are at least 16px, because iOS zooms in on smaller ones.
 
+## Back and forward
+
+kyeotic found KyFy hard to navigate from his iPhone's home screen, where iOS shows no back or forward button. He
+asked for small ones, only in the installed app and only on iOS, in the empty space at the top right.
+
+- No setting brings the browser's buttons back. `"display": "minimal-ui"` in a web manifest asks for them, but iOS
+  doesn't support it. Android has its own way back.
+- `navigator.standalone` tells the installed app from Safari. The standard `display-mode` can't, because KyFy has
+  no manifest. A Mac has `standalone` too, but no touch screen.
+- They scroll away with the top of the page, so they never cover a transaction. A tap on the iPhone's status bar
+  scrolls back up. iOS's own swipe from the edge of the screen is reported to work in installed apps, but wasn't
+  tested here.
+- A button with nowhere to go is faded, and both are gone while neither has: on the home page of an app that was
+  just opened.
+- When the app was opened on another page, back leads to the page above it: `/budget` for an income, the home page for
+  the rest.
+
 ## New versions
 
 kyeotic asked that KyFy on his iPhone's home screen updates itself, because an app there has no way to

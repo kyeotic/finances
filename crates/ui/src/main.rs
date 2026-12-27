@@ -2,6 +2,7 @@ mod accounts;
 mod api;
 mod buckets;
 mod envelopes;
+mod history;
 mod home;
 mod labels;
 mod ledger;
@@ -30,6 +31,7 @@ fn App() -> impl IntoView {
     view! {
         <Router>
             <update::Updates />
+            <history::BackForward />
             <Routes fallback=|| view! { <Nav /> <main class="page"><h1>"Not found"</h1></main> }>
                 <Route path=path!("/") view=home::Home />
                 <Route path=path!("/accounts") view=accounts::Accounts />
