@@ -7,9 +7,6 @@ use time::{Date, Duration};
 /// A deposit may come this many days late. One expected closer to a bill's day isn't counted on.
 const LATE_DAYS: i64 = 3;
 
-/// A bill may be paid this many days before its day.
-const EARLY_DAYS: i64 = 10;
-
 /// So many of a payer's latest deposits say what's usual.
 pub const USUAL_OF: usize = 10;
 
@@ -47,28 +44,23 @@ pub fn next_deposit(deposits: &[Deposit]) -> Option<ExpectedDeposit> {
 }
 
 /// What a funding on the day `on` adds to an envelope that holds `balance`, or with `Rule::Total` to
-/// one that got that much. `spent` says what was spent from it after one day and until another. An
-/// amount is more than zero.
+/// one that got that much. An amount is more than zero.
 pub fn amount(
     rule: &Rule,
     target: Option<&Target>,
     frequency: Frequency,
     on: Date,
     balance: i64,
-    spent: impl Fn(Date, Date) -> i64,
 ) -> Result<i64, Nothing> {
-    let ready_by = || {
-        target.map_or(Err(Nothing::Over), |t| {
-            share(t, frequency, on, balance, spent)
-        })
-    };
+    let ready_by = || target.map_or(Err(Nothing::Over), |t| share(t, frequency, on, balance));
+    let each_time = || target.and_then(|t| t.each_time(frequency));
     let (add, stop) = match rule {
-        Rule::Fixed { cents, stop_cents } => (*cents, *stop_cents),
+        Rule::Fixed { stop_cents } => (each_time().ok_or(Nothing::Over)?, *stop_cents),
         Rule::ReadyBy | Rule::Total { .. } => (ready_by()?, None),
-        Rule::CatchUp { stop_cents } => {
-            let steady = target.and_then(|t| steady(t, frequency)).unwrap_or(0);
-            (ready_by().unwrap_or(0).max(steady), *stop_cents)
-        }
+        Rule::CatchUp { stop_cents } => (
+            ready_by().unwrap_or(0).max(each_time().unwrap_or(0)),
+            *stop_cents,
+        ),
     };
     let add = stop.map_or(add, |stop| add.min(stop - balance));
     if add > 0 {
@@ -79,14 +71,8 @@ pub fn amount(
 }
 
 /// The part of what's missing from the target that brings it there in time.
-fn share(
-    target: &Target,
-    frequency: Frequency,
-    on: Date,
-    balance: i64,
-    spent: impl Fn(Date, Date) -> i64,
-) -> Result<i64, Nothing> {
-    let due = saves_for(target, on, spent).ok_or(Nothing::Over)?;
+fn share(target: &Target, frequency: Frequency, on: Date, balance: i64) -> Result<i64, Nothing> {
+    let due = saves_for(target, on).ok_or(Nothing::Over)?;
     let missing = target.cents - balance;
     if missing <= 0 {
         return Err(Nothing::Reached);
@@ -96,25 +82,8 @@ fn share(
 }
 
 /// The target's day that a funding on `on` saves for. `None` if it was once, and is over.
-pub fn saves_for(target: &Target, on: Date, spent: impl Fn(Date, Date) -> i64) -> Option<Date> {
-    let due = parse(target.due.as_deref()?)?;
-    let next = due_from(due, target.repeat, on)?;
-    // Once the bill is paid, the envelope is low because it did its job: save for the next one.
-    let window = next - Duration::days(EARLY_DAYS);
-    if target.repeat.is_some() && window < on && spent(window, on) * 2 >= target.cents {
-        return due_from(due, target.repeat, next + Duration::DAY).or(Some(next));
-    }
-    Some(next)
-}
-
-/// What each deposit has to add for the target to be there each time it's due. `None` if that's once.
-pub fn steady(target: &Target, frequency: Frequency) -> Option<i64> {
-    let days = match target.repeat? {
-        Repeat::Weeks(n) => f64::from(n) * Frequency::Weekly.days(),
-        Repeat::Months(n) => f64::from(n) * Frequency::Monthly.days(),
-    };
-    // Rounded up, but not because of how a float is stored.
-    Some((target.cents as f64 * frequency.days() / days - 1e-6).ceil() as i64)
+pub fn saves_for(target: &Target, on: Date) -> Option<Date> {
+    due_from(parse(target.due.as_deref()?)?, target.repeat, on)
 }
 
 /// The deposits to count on from `on`, which is one, until `due`.
@@ -182,23 +151,25 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_amount_stops_at_its_balance() {
-        let add = |balance, stop_cents| {
-            let rule = Rule::Fixed {
-                cents: 5_000,
-                stop_cents,
-            };
-            amount(&rule, None, Monthly, date("2027-01-04"), balance, |_, _| 0)
+    fn a_fixed_amount_assumes_an_empty_envelope() {
+        let mortgage = by("2027-02-01", Some(Months(1)));
+        let add = |target: &Target, balance, stop_cents| {
+            let rule = Rule::Fixed { stop_cents };
+            let on = date("2027-01-29");
+            amount(&rule, Some(target), TwiceAMonth, on, balance)
         };
-        assert_eq!(add(99_000, None), Ok(5_000));
-        assert_eq!(add(98_000, Some(100_000)), Ok(2_000));
-        assert_eq!(add(100_000, Some(100_000)), Err(Nothing::Stopped));
+        // Paid early, not paid yet, paid with too little in it, or with more than enough.
+        for balance in [0, 60_000, -20_000, 90_000] {
+            assert_eq!(add(&mortgage, balance, None), Ok(30_000), "{balance}");
+        }
+        let quarterly = by("2027-02-01", Some(Months(3)));
+        assert_eq!(add(&quarterly, 0, None), Ok(10_000));
+        assert_eq!(add(&mortgage, 98_000, Some(100_000)), Ok(2_000));
         assert_eq!(
-            add(120_000, Some(100_000)),
+            add(&mortgage, 120_000, Some(100_000)),
             Err(Nothing::Stopped),
             "nothing is taken out"
         );
-        assert_eq!(add(-2_000, Some(100_000)), Ok(5_000));
     }
 
     #[test]
@@ -206,14 +177,7 @@ mod tests {
         let june = by("2027-06-01", None);
         let add = |frequency, on, balance| {
             let target = Some(&june);
-            amount(
-                &Rule::ReadyBy,
-                target,
-                frequency,
-                date(on),
-                balance,
-                |_, _| 0,
-            )
+            amount(&Rule::ReadyBy, target, frequency, date(on), balance)
         };
         // Jan 1, 15, 29, Feb 12, 26, Mar 12, 26, Apr 9, 23, May 7 and 21: $450 over 11, rounded up.
         assert_eq!(add(EveryTwoWeeks, "2027-01-01", 15_000), Ok(4_091));
@@ -224,6 +188,11 @@ mod tests {
         assert_eq!(add(Monthly, "2027-06-01", 0), Ok(60_000), "on its day");
         assert_eq!(add(Monthly, "2027-06-02", 0), Err(Nothing::Over));
         assert_eq!(add(Monthly, "2027-01-01", 70_000), Err(Nothing::Reached));
+        // Last week's bill was paid on its day. That says nothing about this week's.
+        let weekly = by("2027-01-08", Some(Weeks(1)));
+        let on = date("2027-01-11");
+        let next = amount(&Rule::ReadyBy, Some(&weekly), Frequency::Weekly, on, 0);
+        assert_eq!(next, Ok(60_000));
     }
 
     #[test]
@@ -231,14 +200,7 @@ mod tests {
         let groceries = by("2027-02-01", Some(Months(1)));
         let add = |on, balance, stop_cents| {
             let rule = Rule::CatchUp { stop_cents };
-            amount(
-                &rule,
-                Some(&groceries),
-                TwiceAMonth,
-                date(on),
-                balance,
-                |_, _| 0,
-            )
+            amount(&rule, Some(&groceries), TwiceAMonth, date(on), balance)
         };
         assert_eq!(add("2027-01-05", 0, None), Ok(30_000));
         assert_eq!(add("2027-01-05", 45_000, None), Ok(30_000), "ahead");
@@ -249,12 +211,13 @@ mod tests {
         );
         assert_eq!(add("2027-01-20", 30_000, None), Ok(30_000));
         assert_eq!(add("2027-01-20", 10_000, None), Ok(50_000), "spent early");
+        assert_eq!(add("2027-01-29", 25_000, None), Ok(35_000), "just before");
         assert_eq!(add("2027-01-05", 45_000, Some(60_000)), Ok(15_000));
         // Every other Friday, a little less than twice a month.
         let club = by("2027-01-08", Some(Weeks(2)));
-        assert_eq!(steady(&club, EveryTwoWeeks), Some(60_000));
-        assert_eq!(steady(&club, TwiceAMonth), Some(65_224));
-        assert_eq!(steady(&by("2027-01-08", None), Monthly), None);
+        assert_eq!(club.each_time(EveryTwoWeeks), Some(60_000));
+        assert_eq!(club.each_time(TwiceAMonth), Some(65_224));
+        assert_eq!(by("2027-01-08", None).each_time(Monthly), None);
     }
 
     #[test]
@@ -315,37 +278,5 @@ mod tests {
             next("2027-01-08", Weeks(2), "2027-01-23"),
             date("2027-02-05")
         );
-    }
-
-    #[test]
-    fn a_bill_paid_early_isnt_saved_for_again() {
-        let rent = by("2027-01-01", Some(Months(1)));
-        // Due February 1, paid January 28 or not yet.
-        let add = |paid: i64| {
-            let on = date("2027-01-29");
-            let left = 60_000 - paid;
-            amount(
-                &Rule::ReadyBy,
-                Some(&rent),
-                TwiceAMonth,
-                on,
-                left,
-                |from, to| {
-                    assert_eq!((from, to), (date("2027-01-22"), on));
-                    paid
-                },
-            )
-        };
-        assert_eq!(add(0), Err(Nothing::Reached));
-        assert_eq!(add(60_000), Ok(30_000), "half of March's");
-        assert_eq!(
-            add(10_000),
-            Ok(10_000),
-            "something small, so it's topped up"
-        );
-        // Paid late, it counts for the one that was due.
-        let on = date("2027-02-04");
-        let late = amount(&Rule::ReadyBy, Some(&rent), Monthly, on, 0, |_, _| 60_000);
-        assert_eq!(late, Ok(60_000));
     }
 }

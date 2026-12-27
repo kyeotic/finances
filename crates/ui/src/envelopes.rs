@@ -79,13 +79,13 @@ fn typed(cents: i64) -> String {
 /// What an envelope's rule does, in a few words.
 pub fn rule_name(rule: &Rule) -> String {
     let (what, stop) = match rule {
-        Rule::Fixed { cents, stop_cents } => (format!("{} each time", money(*cents)), stop_cents),
-        Rule::ReadyBy => ("Reaches the target".into(), &None),
-        Rule::CatchUp { stop_cents } => ("Flexible catch-up".into(), stop_cents),
-        Rule::Total { .. } => ("Total target".into(), &None),
+        Rule::Fixed { stop_cents } => ("Fixed amount", stop_cents),
+        Rule::ReadyBy => ("Reaches the target", &None),
+        Rule::CatchUp { stop_cents } => ("Flexible catch-up", stop_cents),
+        Rule::Total { .. } => ("Total target", &None),
     };
     let stop = stop.map(|s| format!(", up to {}", money(s)));
-    what + &stop.unwrap_or_default()
+    format!("{what}{}", stop.unwrap_or_default())
 }
 
 /// An envelope's target, and a bar for how much of it is there.
@@ -993,16 +993,15 @@ fn EditEnvelope(
     let schedules = everything.with_value(|(all, ..)| all.schedules.clone());
     let first = schedules.first().map(|s| s.id.clone()).unwrap_or_default();
     let schedule = RwSignal::new(e.funding.as_ref().map_or(first, |f| f.schedule_id.clone()));
-    let (was, amount, stop, from) = match e.funding.map(|f| f.rule) {
-        None => ("", None, None, None),
-        Some(Rule::Fixed { cents, stop_cents }) => ("fixed", Some(cents), stop_cents, None),
-        Some(Rule::ReadyBy) => ("ready_by", None, None, None),
-        Some(Rule::CatchUp { stop_cents }) => ("catch_up", None, stop_cents, None),
+    let (was, stop, from) = match e.funding.map(|f| f.rule) {
+        None => ("", None, None),
+        Some(Rule::Fixed { stop_cents }) => ("fixed", stop_cents, None),
+        Some(Rule::ReadyBy) => ("ready_by", None, None),
+        Some(Rule::CatchUp { stop_cents }) => ("catch_up", stop_cents, None),
         // Once its day is over, the next target starts over.
-        Some(Rule::Total { from }) => ("total", None, None, e.next_due.is_some().then_some(from)),
+        Some(Rule::Total { from }) => ("total", None, e.next_due.is_some().then_some(from)),
     };
     let kind = RwSignal::new(was.to_string());
-    let amount = RwSignal::new(amount.map(typed).unwrap_or_default());
     let stop = RwSignal::new(stop.map(typed).unwrap_or_default());
     let from = RwSignal::new(from.unwrap_or_else(when::today));
 
@@ -1024,7 +1023,6 @@ fn EditEnvelope(
             });
             let rule = match kind.get_untracked().as_str() {
                 "fixed" => Some(Rule::Fixed {
-                    cents: cents(&amount.get_untracked())?,
                     stop_cents: maybe(stop)?,
                 }),
                 "ready_by" => Some(Rule::ReadyBy),
@@ -1089,6 +1087,19 @@ fn EditEnvelope(
         view! { <label>{label} <input inputmode="decimal" placeholder=placeholder bind:value=value /></label> }
     };
     let no_schedule = schedules.is_empty();
+    let frequencies: HashMap<_, _> = schedules
+        .iter()
+        .map(|s| (s.id.clone(), s.frequency))
+        .collect();
+    // What a fixed amount is, with the target as it's typed now.
+    let each_time = Memo::new(move |_| {
+        let target = Target {
+            cents: cents(&target.read()).ok()?,
+            due: None,
+            repeat: repeat.get(),
+        };
+        target.each_time(*frequencies.get(&*schedule.read())?)
+    });
     let schedules: Vec<_> = schedules.into_iter().map(|s| (s.id, s.name)).collect();
     let funding = move || {
         let kind = kind.get();
@@ -1110,7 +1121,9 @@ fn EditEnvelope(
             </label>
         };
         let explain = match kind.as_str() {
-            "fixed" => "Adds the same each time, whatever is in it.",
+            "fixed" => {
+                "Splits the target evenly over the deposits until it's needed again, as if the envelope were empty every time."
+            }
             "ready_by" => {
                 "Spreads what's missing over the deposits before the target's day, and stops there."
             }
@@ -1123,12 +1136,18 @@ fn EditEnvelope(
         };
         Some(view! {
             {pick}
-            {(kind == "fixed").then(|| text("Add each time ($)", amount, "0.00"))}
             {matches!(kind.as_str(), "fixed" | "catch_up")
                 .then(|| text("Stop at a balance of ($)", stop, "No limit"))}
             {(kind == "total")
                 .then(|| view! { <label>"Count spending from" <input type="date" required bind:value=from /></label> })}
-            <small class="wide">{explain}</small>
+            <small class="wide">
+                {explain}
+                {(kind == "fixed")
+                    .then_some(move || match each_time.get() {
+                        Some(cents) => format!(" That's {} each time.", money(cents)),
+                        None => " It needs a target that comes again.".into(),
+                    })}
+            </small>
         })
     };
     // One that isn't in the list, such as every 5 months, stays possible.

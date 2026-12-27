@@ -192,8 +192,7 @@ async fn plan_buckets(
     Query(q): Query<SavedBuckets>,
     file: Bytes,
 ) -> Answer<BucketPlan> {
-    let frequency = s.db.frequency_of(&me.uid, &q.schedule).await?;
-    let buckets = buckets::read(&file, frequency, q.behind)
+    let buckets = buckets::read(&file, q.behind)
         .map_err(|e| Failed(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(
         s.db.plan_buckets(&me.uid, &q.schedule, &q.day, buckets)

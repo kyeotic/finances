@@ -1,9 +1,8 @@
 //! The buckets that `crates/ui/src/beacon-buckets.js` saves from Beacon Budget's web app
 //! (docs/envelopes.md). An error never says what's in the file.
 
-use crate::funding::steady;
 use anyhow::{Context, Result, ensure};
-use finances_api::envelopes::{Frequency, Repeat, Rule, Target};
+use finances_api::envelopes::{Repeat, Rule, Target};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -58,9 +57,8 @@ pub struct Bucket {
     pub problems: Vec<String>,
 }
 
-/// Read the file for a user whose income comes with this frequency, and whose clock is `behind`
-/// minutes behind UTC.
-pub fn read(file: &[u8], frequency: Frequency, behind: i64) -> Result<Vec<Bucket>> {
+/// Read the file for a user whose clock is `behind` minutes behind UTC.
+pub fn read(file: &[u8], behind: i64) -> Result<Vec<Bucket>> {
     let file: File =
         serde_json::from_slice(file).context("this isn't a file of buckets from Beacon")?;
     ensure!(!file.buckets.is_empty(), "this file has no buckets");
@@ -72,12 +70,12 @@ pub fn read(file: &[u8], frequency: Frequency, behind: i64) -> Result<Vec<Bucket
         .filter(|b| b.kind.as_deref() != Some("fts"))
         .map(|b| {
             let group = b.bucket_group_id.as_deref().and_then(|id| groups.get(id));
-            bucket(b, group.copied(), frequency, behind)
+            bucket(b, group.copied(), behind)
         })
         .collect())
 }
 
-fn bucket(b: &Raw, group: Option<&Group>, frequency: Frequency, behind: i64) -> Bucket {
+fn bucket(b: &Raw, group: Option<&Group>, behind: i64) -> Bucket {
     let mut problems = vec![];
     let vault = b.kind.as_deref() == Some("vault");
     let due = [&b.schedule_next_date, &b.schedule_date]
@@ -103,9 +101,8 @@ fn bucket(b: &Raw, group: Option<&Group>, frequency: Frequency, behind: i64) -> 
     let stop_cents = cents(&b.balance_cap).filter(|cents| *cents > 0);
     let rule = target.as_ref().filter(|_| funded && !paused).and_then(|t| {
         t.due.as_ref()?;
-        let steady = steady(t, frequency);
-        match (b.contribution.as_deref(), steady) {
-            (Some("static"), Some(cents)) => Some(Rule::Fixed { cents, stop_cents }),
+        match (b.contribution.as_deref(), t.repeat) {
+            (Some("static"), Some(_)) => Some(Rule::Fixed { stop_cents }),
             (Some("static"), None) => None,
             // Without a next time, there is nothing to go on for once the target is reached.
             (Some("reach"), _) | (_, None) => Some(Rule::ReadyBy),
@@ -234,7 +231,7 @@ pub mod tests {
             let more = more.as_object().unwrap().clone();
             fields.as_object_mut().unwrap().extend(more);
             let file = file(vec![saved("x", fields)]);
-            read(&file, Frequency::TwiceAMonth, 480).unwrap().remove(0)
+            read(&file, 480).unwrap().remove(0)
         };
         let monthly = "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=15";
         let b = on("reach", monthly, json!({}));
@@ -247,10 +244,10 @@ pub mod tests {
         assert_eq!(b.target, Some(target), "the evening before, for the user");
 
         let b = on("static", "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=15", json!({}));
-        let fixed = |cents, stop_cents| Some(Rule::Fixed { cents, stop_cents });
-        assert_eq!(b.rule, fixed(1_500, None), "six deposits");
+        let fixed = |stop_cents| Some(Rule::Fixed { stop_cents });
+        assert_eq!(b.rule, fixed(None));
         let b = on("static", monthly, json!({"balance_cap": "200.5"}));
-        assert_eq!(b.rule, fixed(4_500, Some(20_050)));
+        assert_eq!(b.rule, fixed(Some(20_050)));
         let b = on("overfund", "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=15", json!({}));
         assert_eq!(b.rule, Some(Rule::CatchUp { stop_cents: None }));
         assert_eq!(b.target.unwrap().repeat, Some(Repeat::Months(12)));
@@ -306,7 +303,7 @@ pub mod tests {
             json!({"bucket_group_id": "gone", "current_amount": -1.25}),
         );
         let free = saved("Free-to-Spend", json!({"kind": "fts"}));
-        let all = read(&file(vec![home, none, free]), Frequency::Monthly, 0).unwrap();
+        let all = read(&file(vec![home, none, free]), 0).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].group.as_deref(), Some("🏡 Home"));
         assert_eq!(all[0].color.as_deref(), Some("#aabb01"));
@@ -314,6 +311,6 @@ pub mod tests {
             (all[1].group.as_deref(), all[1].balance_cents),
             (None, -125)
         );
-        assert!(read(b"{}", Frequency::Monthly, 0).is_err());
+        assert!(read(b"{}", 0).is_err());
     }
 }

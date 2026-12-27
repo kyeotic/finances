@@ -55,6 +55,15 @@ Chosen while building it:
 - The first three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
   it. The form says in a sentence what the chosen one does.
 
+At first a fixed amount was a number one typed, and KyFy took a bill for paid if half of it was spent in the 10 days before
+its day. He asked for neither: "The way bills are counted or funded should depend only on the contribution type."
+
+- **A fixed amount** is worked out as if the envelope were empty every time. His mortgage has it, so paying early
+  changes nothing. The form says how much it is while one types the target.
+- **Flexible catch-up** adds more when the envelope is behind, and that's the point of it.
+- **Reach the target** is for bills that vary, such as water and electricity. After a low one there is less to save, and
+  he wants that.
+
 He asked later for a total target. When he saves for a vacation and books the flight and the hotel before it, that
 "shouldn't change the total amount" he contributes, nor what each deposit adds.
 

@@ -120,15 +120,16 @@ weeks or months. The list shows how much of it is there. An envelope without fun
 
 ## What a funding adds
 
-- **A fixed amount** is the same each time, whatever the envelope holds.
+- **A fixed amount** (`fixed`) is the target spread evenly over the deposits between two of its days
+  (`Target::each_time`), as if the envelope were empty every time. For $400 a month and two deposits a month that's
+  $200, whatever the envelope holds and whenever the bill is paid. The user doesn't type it, so it follows the target
+  and the schedule. The target has to come again.
 - **Reach the target** (`ready_by`) divides what's missing by the deposits still to count on, this one
   included. Their number comes from the schedule's frequency. One expected within 3 days of the target's day
   isn't counted on, as it may be late. Nothing is added once the target is there.
-- **Flexible catch-up** (`catch_up`) adds the target spread evenly over the deposits between two of its days,
-  or what the rule above adds if that's more, because spending or a missed deposit put the envelope behind. It
-  goes on past the target, so that what isn't spent stays. The target has to come again, or there would be
-  nothing to spread.
-
+- **Flexible catch-up** (`catch_up`) adds that fixed amount, or what reaching the target adds if that's more,
+  because spending or a missed deposit put the envelope behind. It goes on past the target, so that what isn't spent
+  stays. The target has to come again.
 - **A total target** (`total`) is like reaching the target, but what was spent since the start of
   `envelopes.total_from` counts as saved. With $10,000 for a vacation and $5,000 put in halfway, $3,000 of flights
   leave a balance of $2,000, and the deposits still to come add $5,000 and not $8,000. A refund changes nothing
@@ -139,8 +140,8 @@ weeks or months. The list shows how much of it is there. An envelope without fun
 A fixed amount and flexible catch-up can stop at a balance. The first three are Beacon's Fixed Contributions, Reach
 Target Balance and [Flexible Catch-Up](https://beaconbudget.com/help/funding-schedules-and-expenses).
 
-If at least half of the target was spent in the 10 days before its day, the bill was paid early, and the
-funding saves for the next one.
+Only the rule decides how a bill counts. KyFy doesn't guess whether one was paid early: if it was, reaching the target
+and flexible catch-up fill the envelope again by the same day, and a fixed amount stays the same.
 
 The balance that counts is the one on the deposit's day, so an import that brings two deposits funds for
 each as if they had come one by one.

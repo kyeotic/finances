@@ -61,12 +61,26 @@ pub struct Target {
     pub repeat: Option<Repeat>,
 }
 
+impl Target {
+    /// What each deposit has to add for an empty envelope to reach the target each time it's due. `None` if
+    /// that's once.
+    pub fn each_time(&self, frequency: Frequency) -> Option<i64> {
+        let days = match self.repeat? {
+            Repeat::Weeks(n) => f64::from(n) * Frequency::Weekly.days(),
+            Repeat::Months(n) => f64::from(n) * Frequency::Monthly.days(),
+        };
+        // Rounded up, but not because of how a float is stored.
+        Some((self.cents as f64 * frequency.days() / days - 1e-6).ceil() as i64)
+    }
+}
+
 /// What a funding adds to an envelope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
-    /// The same each time, up to a balance of `stop_cents`.
-    Fixed { cents: i64, stop_cents: Option<i64> },
+    /// [`Target::each_time`], whatever the envelope holds, up to a balance of `stop_cents`. The target has
+    /// to repeat.
+    Fixed { stop_cents: Option<i64> },
     /// A share of what's missing, so that the envelope reaches its target by the day it's due.
     ReadyBy,
     /// The same each time, or what `ReadyBy` adds if that's more. It doesn't stop at the target, only

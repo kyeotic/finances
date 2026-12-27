@@ -80,19 +80,7 @@ impl Held {
             return Err(Nothing::NoBalance);
         }
         let (target, saved) = (self.target.as_ref(), self.saved(Some(rule), Some(&date)));
-        funding::amount(rule, target, frequency, on, saved, |after, until| {
-            self.spent(after, until)
-        })
-    }
-
-    /// What was spent from it after one day and until another.
-    fn spent(&self, after: Date, until: Date) -> i64 {
-        let (after, until) = (after.to_string(), until.to_string());
-        self.transactions
-            .iter()
-            .filter(|(date, cents)| *cents < 0 && *date > after && *date <= until)
-            .map(|(_, cents)| -cents)
-            .sum()
+        funding::amount(rule, target, frequency, on, saved)
     }
 }
 
@@ -171,21 +159,18 @@ impl Now {
             None => (None, None),
         };
         let funding = settings.funding.as_ref();
-        let (rule, amount, stop, from_day) = match funding.map(|f| &f.rule) {
-            None => (None, None, None, None),
-            Some(Rule::Fixed { cents, stop_cents }) => {
-                (Some("fixed"), Some(*cents), *stop_cents, None)
-            }
-            Some(Rule::ReadyBy) => (Some("ready_by"), None, None, None),
-            Some(Rule::CatchUp { stop_cents }) => (Some("catch_up"), None, *stop_cents, None),
-            Some(Rule::Total { from }) => (Some("total"), None, None, Some(from)),
+        let (rule, stop, from_day) = match funding.map(|f| &f.rule) {
+            None => (None, None, None),
+            Some(Rule::Fixed { stop_cents }) => (Some("fixed"), *stop_cents, None),
+            Some(Rule::ReadyBy) => (Some("ready_by"), None, None),
+            Some(Rule::CatchUp { stop_cents }) => (Some("catch_up"), *stop_cents, None),
+            Some(Rule::Total { from }) => (Some("total"), None, Some(from)),
         };
         let mut stmts: Vec<_> = group.map(|g| make_group(user_id, g)).into_iter().collect();
         stmts.push(Stmt::new(
             format!(
                 "UPDATE envelopes SET group_name = {GROUP}, archived = ?, target_cents = ?, due = ?, \
-                   repeat_weeks = ?, repeat_months = ?, schedule_id = ?, rule = ?, amount_cents = ?, stop_cents = ?, \
-                   total_from = ? \
+                   repeat_weeks = ?, repeat_months = ?, schedule_id = ?, rule = ?, stop_cents = ?, total_from = ? \
                  WHERE id = ? AND user_id = ?"
             ),
             params![
@@ -198,7 +183,6 @@ impl Now {
                 months,
                 funding.map(|f| &f.schedule_id),
                 rule,
-                amount,
                 stop,
                 from_day,
                 &e.id,
@@ -315,7 +299,8 @@ fn frequency(name: &str) -> Frequency {
 }
 
 /// The columns of an envelope that [`target`] and [`rule`] read.
-const RULE: &str = "target_cents, due, repeat_weeks, repeat_months, schedule_id, rule, amount_cents, stop_cents, total_from";
+const RULE: &str =
+    "target_cents, due, repeat_weeks, repeat_months, schedule_id, rule, stop_cents, total_from";
 
 /// An envelope's target, from its [`RULE`] columns from `i` on.
 fn target(r: &Row, i: usize) -> Res<Option<Target>> {
@@ -336,29 +321,25 @@ fn rule(r: &Row, i: usize) -> Res<Option<EnvelopeFunding>> {
     let (Some(schedule_id), Some(rule)) = (r.opt_str(i + 4)?, r.opt_str(i + 5)?) else {
         return Ok(None);
     };
-    let stop_cents = r.opt_i64(i + 7)?;
+    let stop_cents = r.opt_i64(i + 6)?;
     let rule = match rule.as_str() {
         "ready_by" => Rule::ReadyBy,
         "catch_up" => Rule::CatchUp { stop_cents },
         "total" => Rule::Total {
-            from: r.str(i + 8)?,
+            from: r.str(i + 7)?,
         },
-        _ => Rule::Fixed {
-            cents: r.i64(i + 6)?,
-            stop_cents,
-        },
+        _ => Rule::Fixed { stop_cents },
     };
     Ok(Some(EnvelopeFunding { schedule_id, rule }))
 }
 
 /// Whether a target and a rule make sense, and the rule fits the target.
 fn check(target: Option<&Target>, rule: Option<&Rule>) -> Res<()> {
-    let (cents, stop) = match rule {
-        Some(Rule::Fixed { cents, stop_cents }) => (Some(*cents), *stop_cents),
-        Some(Rule::CatchUp { stop_cents }) => (None, *stop_cents),
-        Some(Rule::ReadyBy | Rule::Total { .. }) | None => (None, None),
+    let stop = match rule {
+        Some(Rule::Fixed { stop_cents } | Rule::CatchUp { stop_cents }) => *stop_cents,
+        Some(Rule::ReadyBy | Rule::Total { .. }) | None => None,
     };
-    let amounts = [cents, stop, target.map(|t| t.cents)];
+    let amounts = [stop, target.map(|t| t.cents)];
     if amounts.into_iter().flatten().any(|cents| cents <= 0) {
         return invalid("an amount has to be more than zero");
     }
@@ -374,11 +355,12 @@ fn check(target: Option<&Target>, rule: Option<&Rule>) -> Res<()> {
         need_day(from)?;
     }
     match rule {
-        Some(Rule::ReadyBy | Rule::CatchUp { .. } | Rule::Total { .. }) if due.is_none() => {
-            invalid("this funding needs a target and the day it's due")
-        }
+        Some(_) if due.is_none() => invalid("this funding needs a target and the day it's due"),
         Some(Rule::CatchUp { .. }) if repeat.is_none() => {
             invalid("flexible catch-up needs a target that comes again")
+        }
+        Some(Rule::Fixed { .. }) if repeat.is_none() => {
+            invalid("a fixed amount needs a target that comes again")
         }
         Some(Rule::Total { .. }) if repeat.is_some() => invalid("a total target can't come again"),
         _ => Ok(()),
@@ -593,7 +575,7 @@ impl Database {
                 });
                 let saves_for = its.and_then(|(_, (_, on, _))| {
                     let target = e.target.as_ref()?;
-                    funding::saves_for(target, *on, |after, until| e.spent(after, until))
+                    funding::saves_for(target, *on)
                 });
                 Envelope {
                     balance_cents: e.since.as_ref().map(|_| balance),
@@ -1254,7 +1236,7 @@ impl Database {
                     params![schedule_id, user_id],
                 ),
                 Stmt::new(
-                    "UPDATE envelopes SET schedule_id = NULL, rule = NULL, amount_cents = NULL, stop_cents = NULL, total_from = NULL WHERE schedule_id = ? AND user_id = ?",
+                    "UPDATE envelopes SET schedule_id = NULL, rule = NULL, stop_cents = NULL, total_from = NULL WHERE schedule_id = ? AND user_id = ?",
                     params![schedule_id, user_id],
                 ),
             ])
@@ -1496,6 +1478,15 @@ mod tests {
         }
     }
 
+    /// $100 a month, so a fixed amount adds $50 twice a month.
+    fn a_month() -> Target {
+        Target {
+            cents: 10_000,
+            due: Some("2026-04-01".into()),
+            repeat: Some(Repeat::Months(1)),
+        }
+    }
+
     async fn envelope(db: &Database, user: &str, name: &str) -> Envelope {
         let all = db
             .envelopes(user, "2026-06-01", None)
@@ -1545,9 +1536,8 @@ mod tests {
             (
                 "Fun",
                 1_000,
-                None,
+                Some(a_month()),
                 Rule::Fixed {
-                    cents: 5_000,
                     stop_cents: Some(12_000),
                 },
             ),
@@ -1620,7 +1610,6 @@ mod tests {
             repeat,
         };
         let fixed = Rule::Fixed {
-            cents: 5_000,
             stop_cents: Some(12_000),
         };
         let six = Some(Repeat::Months(6));
@@ -1631,13 +1620,13 @@ mod tests {
         let catch_up = Rule::CatchUp { stop_cents: None };
         let envelopes = [
             ("Bill", Some(0), bill.clone(), Rule::ReadyBy),
-            ("Blank", None, None, fixed.clone()),
+            ("Blank", None, Some(a_month()), fixed.clone()),
             ("Food", Some(2_000), food, catch_up),
-            ("Fun", Some(9_000), None, fixed.clone()),
-            ("Full", Some(12_000), None, fixed.clone()),
+            ("Fun", Some(9_000), Some(a_month()), fixed.clone()),
+            ("Full", Some(12_000), Some(a_month()), fixed.clone()),
             ("Once", Some(0), once, Rule::ReadyBy),
             ("Paid", Some(30_000), bill, Rule::ReadyBy),
-            ("Past", Some(0), None, fixed),
+            ("Past", Some(0), Some(a_month()), fixed),
         ];
         // The last deposit was on February 20, so the next is expected 15 days later. After that one, two more
         // are sure to come before the bill and one before Food's day. After one on the 30th, none is.
@@ -1826,11 +1815,9 @@ mod tests {
                 .await
                 .unwrap()
                 .id;
-            let rule = Rule::Fixed {
-                cents: 5_000,
-                stop_cents: None,
-            };
+            let rule = Rule::Fixed { stop_cents: None };
             let set = EnvelopeSettings {
+                target: Some(a_month()),
                 funding: Some(EnvelopeFunding {
                     schedule_id: schedule_id.clone(),
                     rule,
@@ -2189,7 +2176,7 @@ mod tests {
                 saved("Rainy day", monthly(json!({"kind": "vault"}))),
             ])
         };
-        let read = |file: &[u8]| buckets::read(file, Frequency::TwiceAMonth, 480).unwrap();
+        let read = |file: &[u8]| buckets::read(file, 480).unwrap();
         let day = "2026-03-04";
         let plan = db
             .plan_buckets(&user, &schedule, day, read(&file("120.50")))
@@ -2516,12 +2503,10 @@ mod tests {
         };
         assert!(db.move_money(&other, &money).await.is_err());
         let set = EnvelopeSettings {
+            target: Some(a_month()),
             funding: Some(EnvelopeFunding {
                 schedule_id: schedule,
-                rule: Rule::Fixed {
-                    cents: 1,
-                    stop_cents: None,
-                },
+                rule: Rule::Fixed { stop_cents: None },
             }),
             ..settings("Mine", day)
         };
