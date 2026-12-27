@@ -15,7 +15,8 @@ on it, so it's a funnel.
 
 - Search stays in sight, and so does the merchant that a click on a name chose, as neither is a drop-down.
 - The filters open by themselves when one is chosen, because links on other pages and in the list do that. Closed,
-  the funnel is outlined and has the number of those that are on, so that a short list explains itself.
+  the funnel is outlined and has the number of those that are on, so that a short list explains itself. An envelope
+  doesn't count, as it has [a panel](envelopes.md#one-envelope) above the list.
 - Old addresses under `/transactions` lead to `/` with their filters.
 
 ## Grouped by day

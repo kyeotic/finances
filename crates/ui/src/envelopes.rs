@@ -1,7 +1,7 @@
 //! `/envelopes`: what's in each envelope, how it's filled, and the income that does it.
 
 use crate::buckets::BeaconBuckets;
-use crate::ledger::{Choose, category_name};
+use crate::ledger::{Choices, Choose, Known, category_name};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames, EnvelopeSettings,
@@ -81,6 +81,18 @@ pub fn rule_name(rule: &Rule) -> String {
     };
     let stop = stop.map(|s| format!(", up to {}", money(s)));
     what + &stop.unwrap_or_default()
+}
+
+/// An envelope's target, and a bar for how much of it is there.
+fn target_view(e: &Envelope) -> Option<impl IntoView + use<>> {
+    let t = e.target.as_ref()?;
+    let due = e.next_due.as_deref();
+    let due = due.map(|due| format!(" by {}", when::short(due)));
+    let part = e.balance_cents.unwrap_or(0).clamp(0, t.cents) * 100 / t.cents.max(1);
+    Some(view! {
+        <small>{format!("of {}{}", money(t.cents), due.unwrap_or_default())}</small>
+        <span class="fill" style=format!("--part: {part}%")></span>
+    })
 }
 
 /// The page's envelopes and schedules, all categories and all merchants.
@@ -652,16 +664,7 @@ fn Table(
         let is_open = move || open.get() == Some(id.get_value());
         let labels = e.merchants.iter().chain(&e.categories);
         let labels: Vec<_> = labels.map(|l| l.name.clone()).collect();
-        let balance = e.balance_cents;
-        let target = e.target.as_ref().map(|t| {
-            let due = e.next_due.as_deref();
-            let due = due.map(|due| format!(" by {}", when::short(due)));
-            let part = balance.unwrap_or(0).clamp(0, t.cents) * 100 / t.cents.max(1);
-            view! {
-                <small>{format!("of {}{}", money(t.cents), due.unwrap_or_default())}</small>
-                <span class="fill" style=format!("--part: {part}%")></span>
-            }
-        });
+        let target = target_view(&e);
         let form = e.clone();
         view! {
             <tr class:dragged=move || dragged.with(|d| d.as_ref() == Some(&id.get_value()))>
@@ -854,6 +857,70 @@ fn Table(
             let Drag { envelope, at: (x, y), .. } = drag.get()?;
             Some(view! { <div class="ghost" style=format!("left: {x}px; top: {y}px")>{envelope.name}</div> })
         }}
+    }
+}
+
+/// A panel with all about one envelope, above its transactions on `/`.
+#[component]
+pub fn OneEnvelope(
+    e: Envelope,
+    all: Envelopes,
+    known: Known,
+    /// The id of the envelope whose form is open. The page has it, as a change makes a new panel.
+    editing: RwSignal<Option<String>>,
+    refresh: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let id = StoredValue::new(e.id.clone());
+    let is_open = move || editing.get() == Some(id.get_value());
+    let labels: Vec<_> = e.merchants.iter().chain(&e.categories).collect();
+    let labels: Vec<_> = labels.iter().map(|l| l.name.as_str()).collect();
+    let funding = e.funding.as_ref().map(|f| rule_name(&f.rule));
+    let next = (e.next_cents > 0).then(|| format!("+{} next", money(e.next_cents)));
+    let row = |name: &'static str, what: String| {
+        (!what.is_empty()).then(|| view! { <div><dt>{name}</dt><dd>{what}</dd></div> })
+    };
+    let form = e.clone();
+    view! {
+        <section class="one-envelope">
+            <p class="where">
+                <a href="/envelopes">"Envelopes"</a>
+                {e.group.as_ref().map(|group| format!(" · {group}"))}
+                {e.archived.then_some(" · Archived")}
+            </p>
+            <h1 class="what">{e.name.clone()}</h1>
+            <button
+                class="icon"
+                title="Edit"
+                aria-label=format!("Edit {}", e.name)
+                aria-expanded=move || is_open().to_string()
+                on:click=move |_| editing.set((!is_open()).then(|| id.get_value()))
+            >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M4 16l.7-3.3L13.4 4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
+                </svg>
+            </button>
+            <p class="safe" class:out=e.balance_cents.is_some_and(|b| b < 0) class:unsure=e.balance_cents.is_none()>
+                {e.balance_cents.map_or("Not set".into(), money)}
+            </p>
+            {target_view(&e)}
+            <dl>
+                {row("Funding", funding.into_iter().chain(next).collect::<Vec<_>>().join(", "))}
+                {row("Spending", labels.join(", "))}
+            </dl>
+            {move || {
+                (is_open() && known.loaded().get())
+                    .then(|| {
+                        let Choices { categories, merchants, .. } = untrack(move || known.choices());
+                        let everything = StoredValue::new((all.clone(), categories, merchants));
+                        let e = form.clone();
+                        view! {
+                            <div class="form">
+                                <EditEnvelope e everything refresh close=move || editing.set(None) />
+                            </div>
+                        }
+                    })
+            }}
+        </section>
     }
 }
 
@@ -1079,7 +1146,7 @@ fn EditEnvelope(
                 </select>
             </label>
             {funding}
-            {no_schedule.then(|| view! { <small class="wide">"To fund it, add income at the bottom of the page first."</small> })}
+            {no_schedule.then(|| view! { <small class="wide">"To fund it, first add income at the bottom of " <a href="/envelopes">"Envelopes"</a> "."</small> })}
             <div class="bar wide">
                 <button class="primary">"Save"</button>
                 <button

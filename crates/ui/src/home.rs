@@ -1,9 +1,11 @@
-//! `/`: what's safe to spend, and the ledger, filtered by the page's query, with the user's edits.
+//! `/`: what's safe to spend, or what's in the envelope it's filtered by, and the ledger, filtered by the page's query, with the user's edits.
 
+use crate::envelopes::OneEnvelope;
 use crate::ledger::{Choose, Known, Ledger, category_name};
 use crate::logo::Logo;
 use crate::spending::Spending;
 use crate::{Amount, Nav, api, when};
+use finances_api::envelopes::Envelopes;
 use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
 use finances_api::spending::SafeToSpend;
 use leptos::prelude::*;
@@ -48,9 +50,37 @@ pub fn Home() -> impl IntoView {
         async move { api::get::<Transactions>(&url).await }
     });
     let known = Known::load();
+    let envelope_id = Memo::new(move |_| filter("envelope"));
+    let by_envelope = Memo::new(move |_| envelope_id.with(|id| !id.is_empty() && id != "none"));
+    let envelopes = LocalResource::new(move || {
+        let wanted = by_envelope.get();
+        async move {
+            if !wanted {
+                return Ok(None);
+            }
+            let url = format!("/api/envelopes?day={}", when::today());
+            api::get::<Envelopes>(&url).await.map(Some)
+        }
+    });
+    // The envelope that the list is filtered by. `None`: it's loading. `Ok(None)`: there's none, or it's
+    // Beacon's Free-to-Spend, which holds nothing.
+    let envelope = Memo::new(move |_| {
+        if !by_envelope.get() {
+            return Some(Ok(None));
+        }
+        envelopes
+            .get()?
+            .map(|all| {
+                let id = envelope_id.read();
+                all.map(|all| all.envelopes.into_iter().find(|e| e.id == *id))
+            })
+            .transpose()
+    });
+    let editing = RwSignal::new(None::<String>);
     let duplicates = LocalResource::new(|| api::get::<Vec<Duplicate>>("/api/duplicates"));
     let refresh = move || {
         safe.refetch();
+        envelopes.refetch();
         list.refetch();
         known.refetch();
         duplicates.refetch();
@@ -60,7 +90,12 @@ pub fn Home() -> impl IntoView {
         navigate(&format!("/{}", with(&[(name, &value)])), Default::default());
     });
 
-    let chosen = Memo::new(move |_| FOLDED.iter().filter(|f| !filter(f).is_empty()).count());
+    let chosen = Memo::new(move |_| {
+        // An envelope with a panel is in plain sight.
+        let seen = envelope.with(|e| !matches!(e, Some(Ok(None))));
+        let hidden = FOLDED.iter().filter(|f| !(seen && **f == "envelope"));
+        hidden.filter(|f| !filter(f).is_empty()).count()
+    });
     // A link to some of the transactions shows what it chose.
     let open = RwSignal::new(false);
     Effect::new(move || {
@@ -72,7 +107,17 @@ pub fn Home() -> impl IntoView {
     view! {
         <Nav />
         <main class="page">
-            <Spending safe />
+            {move || match envelope.get() {
+                None => {
+                    view! { <section class="one-envelope"><p class="safe unsure">"…"</p></section> }.into_any()
+                }
+                Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+                Some(Ok(None)) => view! { <Spending safe /> }.into_any(),
+                Some(Ok(Some(e))) => {
+                    let all = envelopes.get_untracked().and_then(Result::ok).flatten();
+                    all.map(|all| view! { <OneEnvelope e all known editing refresh /> }).into_any()
+                }
+            }}
             {move || {
                 duplicates
                     .get()
@@ -165,6 +210,7 @@ pub fn Home() -> impl IntoView {
                 refresh
                 picked=move |_: &Transaction, _: &Transaction, others| {
                     safe.refetch();
+                    envelopes.refetch();
                     if others {
                         list.refetch();
                     }

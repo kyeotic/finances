@@ -117,6 +117,22 @@ Chosen while building it:
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
 - An archived envelope is folded away below the others, and isn't offered for transactions.
 
+## One envelope
+
+A click on an envelope's name leads to the [home page's list](transactions.md#the-home-page) with only its
+transactions. kyeotic found that confusing under safe to spend. He asked for the envelope's balance and target there,
+and for a way to edit it.
+
+Chosen while building it:
+
+- A panel for the envelope takes the place of safe to spend, wherever the filter was chosen. It looks the same, with
+  the balance as the large number, and has everything that the envelope's row has on `/envelopes`.
+- The pencil opens the same form as on `/envelopes`, in the panel. Moving money and the history are in it too.
+- The balance follows when a transaction in the list gets another envelope. The form then starts over, as the
+  transactions' [edit form](transactions.md#the-edit-form) does.
+- "Envelopes" above the name leads back to all of them.
+- "No envelope" and Beacon's Free-to-Spend keep safe to spend, because that's what the money in neither is.
+
 ## Credit cards
 
 kyeotic asked for Beacon's credit card integration: "there will be envelopes for the credit card debt." He

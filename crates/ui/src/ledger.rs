@@ -65,15 +65,18 @@ fn hues(categories: &[Label]) -> HashMap<Option<String>, u32> {
 pub struct Known {
     choices: LocalResource<Result<Choices, String>>,
     categories: LocalResource<Result<Vec<Label>, String>>,
+    loaded: Memo<bool>,
     hues: Memo<HashMap<String, u32>>,
 }
 
 impl Known {
     pub fn load() -> Self {
         let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
+        let choices = LocalResource::new(choices);
         Self {
-            choices: LocalResource::new(choices),
+            choices,
             categories,
+            loaded: Memo::new(move |_| choices.get().is_some() && categories.get().is_some()),
             hues: Memo::new(move |_| {
                 let categories = categories.get().and_then(Result::ok).unwrap_or_default();
                 let hues = hues(&categories);
@@ -100,6 +103,11 @@ impl Known {
     /// Each category's, by its id.
     pub fn hues(self) -> Memo<HashMap<String, u32>> {
         self.hues
+    }
+
+    /// For a form, which shouldn't start over whenever the choices are loaded again.
+    pub fn loaded(self) -> Memo<bool> {
+        self.loaded
     }
 
     pub fn choices(self) -> Choices {
@@ -149,9 +157,7 @@ pub fn Ledger(
         editing.set(None);
         refresh();
     };
-    // For what shouldn't start over when only the recent categories change.
-    let loaded =
-        Memo::new(move |_| known.choices.get().is_some() && known.categories.get().is_some());
+    let loaded = known.loaded();
 
     // Without any, there's nothing to pick.
     let has_envelopes = move || {

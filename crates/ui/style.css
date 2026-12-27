@@ -453,7 +453,7 @@ td.name > .logo {
 
 /* ---- safe to spend ---- */
 
-.spending {
+.spending, .one-envelope {
   position: relative;
   margin-bottom: 20px;
   padding: 20px 24px;
@@ -461,9 +461,9 @@ td.name > .logo {
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow);
-  cursor: pointer;
 }
-.fold {
+.spending { cursor: pointer; }
+.fold, .one-envelope > .icon {
   position: absolute;
   top: 14px;
   right: 16px;
@@ -508,6 +508,17 @@ td.name > .logo {
   margin: 6px 0 0;
   color: var(--muted);
 }
+/* The envelope that the list is filtered by. */
+.where { margin: 0 48px 2px 0; color: var(--muted); font-size: 14px; }
+.one-envelope > .what { margin-right: 48px; }
+.one-envelope > small { display: block; margin-top: 4px; font-size: 15px; }
+.one-envelope > .fill { max-width: 420px; height: 6px; margin-top: 8px; border-radius: 3px; }
+.one-envelope dl { display: grid; gap: 4px; margin: 16px 0 0; }
+.one-envelope dl:empty { display: none; }
+.one-envelope dl > div { display: flex; gap: 12px; }
+.one-envelope dt { flex: none; width: 68px; color: var(--muted); }
+.one-envelope dd { margin: 0; }
+.one-envelope .form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .notice {
   padding: 10px 14px;
   border: 1px solid var(--accent);
@@ -644,7 +655,7 @@ td.name > .logo {
 .envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
 /* A new envelope's form scrolls into view, with its name and group above it. */
 .envelopes .editing { scroll-margin-top: 150px; }
-.envelopes .editing .edit + .move { margin-top: 18px; }
+.envelopes .editing .edit + .move, .one-envelope .edit + .move { margin-top: 18px; }
 .archived { margin-top: 28px; }
 .archived summary {
   margin-bottom: 12px;
@@ -1384,7 +1395,7 @@ td.name > div {
     flex: 1 1 auto;
     max-width: none;
   }
-  .spending { padding: 16px 18px; }
+  .spending, .one-envelope { padding: 16px 18px; }
 
   /* A transaction is a card: name and amount, then its note, then where it's filed. */
   .ledger, .ledger tbody { display: block; }
