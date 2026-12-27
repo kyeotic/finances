@@ -1,6 +1,6 @@
 # Design: notifications
 
-Part of KyFy's [design](../design.md). When they come and how they're sent is in
+Part of Kyeeper's [design](../design.md). When they come and how they're sent is in
 [`docs/notifications.md`](../notifications.md).
 
 kyeotic asked for a notification for every charge, with its amount and what's left. "A charge should only show the amount
@@ -26,4 +26,4 @@ Chosen while building it:
 - Turning them on sends the first one at once, "Notifications are on". A real one may take a day, and until then nobody
   would know whether they arrive.
 - The page says that one is often hours late, so that a late one doesn't look broken.
-- Where they can't work, the page says what to do: open KyFy from the Home Screen, or allow them in the phone's settings.
+- Where they can't work, the page says what to do: open Kyeeper from the Home Screen, or allow them in the phone's settings.

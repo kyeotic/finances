@@ -110,7 +110,7 @@ struct Beacons {
 }
 
 impl Beacons {
-    /// The one label with this name in Beacon or in KyFy, that isn't `taken`. A `similar` one differs
+    /// The one label with this name in Beacon or in Kyeeper, that isn't `taken`. A `similar` one differs
     /// in emoji and punctuation, and only counts without another that has the name itself.
     fn find(&self, name: &str, similar: bool, taken: &HashSet<String>) -> Option<&LabelRef> {
         let name = name.trim();
@@ -856,7 +856,7 @@ impl Database {
                     match all.find(&name, true, &HashSet::new()) {
                         Some(label) => known.push(label.clone()),
                         None => problems.push(format!(
-                            "{:?} isn't in KyFy, or it's there twice, so it's left out.",
+                            "{:?} isn't in Kyeeper, or it's there twice, so it's left out.",
                             name.trim()
                         )),
                     }

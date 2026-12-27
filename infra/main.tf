@@ -33,5 +33,7 @@ locals {
   app                   = "finances"
   cloudflare_account_id = var.cloudflare_account_id
   hostname              = "${var.subdomain}.${var.root_domain}"
+  alias_hostname        = "kyeeper.${var.root_domain}"
+  hostnames             = [local.hostname, local.alias_hostname]
   public_url            = "https://${local.hostname}"
 }

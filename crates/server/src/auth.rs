@@ -164,17 +164,12 @@ pub struct OidcConfig {
     pub client_secret: Option<String>,
     /// e.g. `https://finances.example.com`; the callback is `{public_url}/auth/callback`.
     pub public_url: String,
+    pub public_alias_host: Option<String>,
     pub session_key: Key,
     /// Cloudflare Access in front of the public listener: its team domain
     /// (`team.cloudflareaccess.com`, the token issuer) and the app's AUD tag.
     pub access_team_domain: String,
     pub access_aud: String,
-}
-
-impl OidcConfig {
-    fn redirect_uri(&self) -> String {
-        format!("{}/auth/callback", self.public_url.trim_end_matches('/'))
-    }
 }
 
 #[derive(Clone)]
@@ -341,6 +336,25 @@ impl Oidc {
         &self.cfg.session_key
     }
 
+    /// Return to the host that set the login cookie. Host only selects between configured
+    /// addresses: never put a request header into a redirect.
+    pub fn public_url(&self, headers: &HeaderMap) -> String {
+        if let Some(alias) = &self.cfg.public_alias_host
+            && let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok())
+            && host
+                .strip_suffix(":443")
+                .unwrap_or(host)
+                .eq_ignore_ascii_case(alias)
+        {
+            return format!("https://{alias}");
+        }
+        self.cfg.public_url.trim_end_matches('/').to_owned()
+    }
+
+    fn redirect_uri(&self, headers: &HeaderMap) -> String {
+        format!("{}/auth/callback", self.public_url(headers))
+    }
+
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
         let resp = self.http.get(url).send().await?;
         anyhow::ensure!(resp.status().is_success(), "{url}: HTTP {}", resp.status());
@@ -383,7 +397,7 @@ impl Oidc {
 
     /// `/auth/login?to=<path>`: the redirect to the provider plus the login-state cookie, which
     /// keeps `to` for the callback.
-    pub async fn login(&self, to: &str) -> Result<Response> {
+    pub async fn login(&self, headers: &HeaderMap, to: &str) -> Result<Response> {
         let p = self.provider(false).await?;
         let st = LoginState {
             state: random_token(),
@@ -398,7 +412,7 @@ impl Oidc {
             &[
                 ("response_type", "code"),
                 ("client_id", self.cfg.client_id.as_str()),
-                ("redirect_uri", self.cfg.redirect_uri().as_str()),
+                ("redirect_uri", self.redirect_uri(headers).as_str()),
                 ("scope", "openid email profile"),
                 ("state", st.state.as_str()),
                 ("nonce", st.nonce.as_str()),
@@ -441,7 +455,7 @@ impl Oidc {
             .form(&[
                 ("grant_type", "authorization_code"),
                 ("code", code),
-                ("redirect_uri", self.cfg.redirect_uri().as_str()),
+                ("redirect_uri", self.redirect_uri(headers).as_str()),
                 ("code_verifier", st.verifier.as_str()),
                 ("client_id", self.cfg.client_id.as_str()),
             ])
@@ -712,6 +726,7 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             public_url: "https://finances.example.test".into(),
+            public_alias_host: None,
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: team.into(),
             access_aud: "app-aud".into(),
@@ -755,7 +770,7 @@ mod tests {
             !oidc.came_through_access(&access(c)).await.unwrap(),
             "expired"
         );
-        // KyFy's own ID token (right signer, wrong issuer and audience) isn't an Access token.
+        // Kyeeper's own ID token (right signer, wrong issuer and audience) isn't an Access token.
         assert!(!oidc.came_through_access(&access(claims())).await.unwrap());
     }
 
@@ -830,6 +845,7 @@ mod tests {
             issuer: String,
             nonce: String,
             challenge: String,
+            redirect_uri: String,
             sub: String,
             email: String,
             secret: Option<String>,
@@ -870,6 +886,7 @@ mod tests {
                     assert_eq!(form["code"], "the-code");
                     assert_eq!(form["grant_type"], "authorization_code");
                     assert_eq!(form["client_id"], "client");
+                    assert_eq!(form["redirect_uri"], f.redirect_uri);
                     // client_secret_basic, or nothing for a public client.
                     assert_eq!(
                         headers.get(header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_string()),
@@ -894,6 +911,7 @@ mod tests {
             client_id: "client".into(),
             client_secret: client_secret.map(String::from),
             public_url: "https://finances.example.test/".into(),
+            public_alias_host: Some("alias.example.test".into()),
             session_key: Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
             access_aud: "aud".into(),
@@ -901,10 +919,12 @@ mod tests {
         let oidc: &'static Oidc = Box::leak(Box::new(Oidc::new(config(Some("secret"))).unwrap()));
         let db = Database::in_memory().await;
 
-        let start = |oidc: &'static Oidc, sub: &'static str, email: &'static str| {
+        let start = |oidc: &'static Oidc, sub: &'static str, host: &'static str| {
             let fake = f1.clone();
             async move {
-                let resp = oidc.login("/items/42?x=1").await.unwrap();
+                let mut h = HeaderMap::new();
+                h.insert(header::HOST, host.parse().unwrap());
+                let resp = oidc.login(&h, "/items/42?x=1").await.unwrap();
                 let loc = resp.headers()[header::LOCATION]
                     .to_str()
                     .unwrap()
@@ -913,18 +933,20 @@ mod tests {
                 assert!(loc.starts_with(&format!("{}/authorize?", fake.lock().unwrap().issuer)));
                 let q: std::collections::HashMap<String, String> =
                     url.query_pairs().into_owned().collect();
-                assert_eq!(
-                    q["redirect_uri"],
-                    "https://finances.example.test/auth/callback"
-                );
+                let expected = match host {
+                    "alias.example.test" => "https://alias.example.test/auth/callback",
+                    _ => "https://finances.example.test/auth/callback",
+                };
+                assert_eq!(q["redirect_uri"], expected);
                 assert_eq!(q["code_challenge_method"], "S256");
                 assert_eq!(q["scope"], "openid email profile");
                 {
                     let mut f = fake.lock().unwrap();
                     f.nonce = q["nonce"].clone();
                     f.challenge = q["code_challenge"].clone();
+                    f.redirect_uri = q["redirect_uri"].clone();
                     f.sub = sub.into();
-                    f.email = email.into();
+                    f.email = "me@x.test".into();
                 }
                 let set = resp.headers()[header::SET_COOKIE].to_str().unwrap();
                 assert!(
@@ -932,7 +954,6 @@ mod tests {
                         && set.contains("Secure")
                         && set.contains("SameSite=Lax")
                 );
-                let mut h = HeaderMap::new();
                 h.insert(
                     header::COOKIE,
                     set.split(';').next().unwrap().parse().unwrap(),
@@ -941,7 +962,7 @@ mod tests {
             }
         };
 
-        let (h, state) = start(oidc, "sub-1", "me@x.test").await;
+        let (h, state) = start(oidc, "sub-1", "finances.example.test").await;
         assert!(
             oidc.callback(&db, &h, "the-code", "forged").await.is_err(),
             "state mismatch"
@@ -964,12 +985,12 @@ mod tests {
         );
 
         // Anyone else gets in too, as a user of their own, even with the same email.
-        let (h, state) = start(oidc, "sub-2", "me@x.test").await;
+        let (h, state) = start(oidc, "sub-2", "alias.example.test.evil.test").await;
         let (other, _) = oidc.callback(&db, &h, "the-code", &state).await.unwrap();
         assert_ne!(other.uid, session.uid);
 
         // Same sub on the next login: same user, and the browser's old session ends.
-        let (mut h, state) = start(oidc, "sub-1", "me@x.test").await;
+        let (mut h, state) = start(oidc, "sub-1", "finances.example.test").await;
         let old = format!(
             "finances_session={}",
             seal_session(oidc.session_key(), &session)
@@ -983,7 +1004,7 @@ mod tests {
         // A public client: PKCE only, no secret, so no Basic auth.
         let public: &'static Oidc = Box::leak(Box::new(Oidc::new(config(None)).unwrap()));
         fake.lock().unwrap().secret = None;
-        let (h, state) = start(public, "sub-1", "me@x.test").await;
+        let (h, state) = start(public, "sub-1", "alias.example.test").await;
         let (again, _) = public.callback(&db, &h, "the-code", &state).await.unwrap();
         assert_eq!(again.uid, session.uid);
     }
@@ -1004,6 +1025,7 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             public_url: "https://finances.example.test".into(),
+            public_alias_host: None,
             session_key: key.clone(),
             access_team_domain: "team.example.test".into(),
             access_aud: "app-aud".into(),
@@ -1153,6 +1175,7 @@ mod tests {
                 client_id: "client".into(),
                 client_secret: None,
                 public_url: "https://finances.example.test".into(),
+                public_alias_host: None,
                 session_key: Key::from_bytes(&[9; 32]),
                 access_team_domain: "team.example.test".into(),
                 access_aud: "aud".into(),

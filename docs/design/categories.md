@@ -1,6 +1,6 @@
 # Design: categories
 
-Part of KyFy's [design](../design.md).
+Part of Kyeeper's [design](../design.md).
 
 ## The category picker
 

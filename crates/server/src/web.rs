@@ -127,7 +127,7 @@ async fn get(url: Url) -> Result<(Url, Vec<u8>)> {
             }))
             .timeout(Duration::from_secs(10))
             // Wikipedia, for one, refuses a client that only pretends to be a browser.
-            .user_agent("Mozilla/5.0 (compatible; KyFy/0.1)")
+            .user_agent("Mozilla/5.0 (compatible; Kyeeper/0.1)")
             .build()
             .expect("the client's settings are fixed")
     });

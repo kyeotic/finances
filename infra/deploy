@@ -109,6 +109,7 @@ settings_from_terraform=(      # NAME=terraform output
   OIDC_ISSUER=oidc_issuer
   OIDC_CLIENT_ID=oidc_client_id
   PUBLIC_URL=public_url
+  PUBLIC_ALIAS_HOST=public_alias_host
   ACCESS_TEAM_DOMAIN=access_team_domain
   ACCESS_AUD=access_aud
 )

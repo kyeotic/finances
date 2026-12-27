@@ -12,7 +12,7 @@ use std::time::Duration;
 pub fn BackForward() -> impl IntoView {
     let navigator = window().navigator();
     // Only Safari has `standalone`. The standard `display-mode` says "browser" in an app that was installed
-    // without a manifest, as KyFy is.
+    // without a manifest, as Kyeeper is.
     let installed = flag(&navigator, "standalone") == Some(true);
     (installed && navigator.max_touch_points() > 0).then(|| view! { <Buttons /> })
 }
@@ -63,7 +63,7 @@ fn Buttons() -> impl IntoView {
     }
 }
 
-/// Whether KyFy has a page in that direction. iOS before 26.2 can't tell. The history's length is the best
+/// Whether Kyeeper has a page in that direction. iOS before 26.2 can't tell. The history's length is the best
 /// there is then, though it counts both directions and the login's pages.
 fn can(go: &str) -> bool {
     let navigation = Reflect::get(&window(), &"navigation".into()).unwrap_or_default();

@@ -83,6 +83,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         27,
         include_str!("../../../migrations/0027_pending_taken_out.sql"),
     ),
+    (28, include_str!("../../../migrations/0028_push_origin.sql")),
 ];
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

@@ -21,7 +21,7 @@ pub struct AccountBalance {
     pub institution: Option<String>,
     /// Its last digits.
     pub mask: Option<String>,
-    /// Without pending charges. `None` if KyFy doesn't know it.
+    /// Without pending charges. `None` if Kyeeper doesn't know it.
     pub cents: Option<i64>,
     /// When the bank gave the balance, in UTC.
     pub as_of: Option<String>,

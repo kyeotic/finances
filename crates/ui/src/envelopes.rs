@@ -1200,7 +1200,7 @@ fn EditEnvelope(
                 .then(|| {
                     view! {
                         <p class="wide">
-                            "Give it a balance, and KyFy funds it and counts its transactions from the next day on."
+                            "Give it a balance, and Kyeeper funds it and counts its transactions from the next day on."
                         </p>
                     }
                 })}

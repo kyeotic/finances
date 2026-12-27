@@ -44,7 +44,7 @@ pub fn read(file: &[u8]) -> Result<(Delivery<'static>, usize)> {
                 .trim()
         };
         if !get("Split").is_empty() {
-            bail!("row {line} is part of a split transaction, which KyFy can't import yet");
+            bail!("row {line} is part of a split transaction, which Kyeeper can't import yet");
         }
         if get("Pending") == "Yes" {
             pending += 1;

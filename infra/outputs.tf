@@ -12,6 +12,10 @@ output "public_url" {
   value = local.public_url
 }
 
+output "public_alias_host" {
+  value = local.alias_hostname
+}
+
 output "oidc_issuer" {
   value = var.oidc_issuer
 }

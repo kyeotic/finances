@@ -1,6 +1,6 @@
 # Design
 
-Why KyFy's UI looks and works the way it does, to keep new pages consistent with it. This page has what
+Why Kyeeper's UI looks and works the way it does, to keep new pages consistent with it. This page has what
 applies everywhere. Each area has a page of its own: read one only when you change that area.
 
 | Page | Read it when you change |
@@ -43,8 +43,8 @@ kyeotic asked for amounts in green when money comes in and red when it leaves th
 
 ## Logo
 
-kyeotic wanted a dragon asleep on its treasure and all three drawings in six colors. He picked Lagoon
-Coin Stack for light mode and Midnight Star Coin for dark mode.
+Kye is Kyeeper's dragon. kyeotic wanted a dragon asleep on its treasure and all three drawings in six
+colors. He picked Lagoon Coin Stack for light mode and Midnight Star Coin for dark mode.
 
 - Accounts → App icon shows the two choices. Open either one to see the same 18 icons in the same order.
   Changes apply at once. This browser remembers the two choices separately, like folded groups on Budget.
@@ -52,7 +52,7 @@ Coin Stack for light mode and Midnight Star Coin for dark mode.
   gold still show at 16px. Both follow the system when it switches modes.
 - `crates/ui/assets/icons/` holds each pair of SVGs. After editing them, run `just icons` and commit the
   PNGs too: a 32px fallback for the tab and a 180px square for iOS, which rounds its own corners.
-- KyFy offers the current mode's icon when added to the Home Screen. iOS keeps one image and makes its
+- Kyeeper offers the current mode's icon when added to the Home Screen. iOS keeps one image and makes its
   own dark treatment. Changing the setting later doesn't replace an installed icon.
 
 ## Font
@@ -68,12 +68,12 @@ of the screen. Text fields are at least 16px, because iOS zooms in on smaller on
 
 ## Back and forward
 
-kyeotic found KyFy hard to navigate from his iPhone's home screen, where iOS shows no back or forward button. He
+kyeotic found Kyeeper hard to navigate from his iPhone's home screen, where iOS shows no back or forward button. He
 asked for small ones, only in the installed app and only on iOS, in the empty space at the top right.
 
 - No setting brings the browser's buttons back. `"display": "minimal-ui"` in a web manifest asks for them, but iOS
   doesn't support it. Android has its own way back.
-- `navigator.standalone` tells the installed app from Safari. The standard `display-mode` can't, because KyFy has
+- `navigator.standalone` tells the installed app from Safari. The standard `display-mode` can't, because Kyeeper has
   no manifest. A Mac has `standalone` too, but no touch screen.
 - They scroll away with the top of the page, so they never cover a transaction. A tap on the iPhone's status bar
   scrolls back up. iOS's own swipe from the edge of the screen is reported to work in installed apps, but wasn't
@@ -85,7 +85,7 @@ asked for small ones, only in the installed app and only on iOS, in the empty sp
 
 ## New versions
 
-kyeotic asked that KyFy on his iPhone's home screen updates itself, because an app there has no way to
+kyeotic asked that Kyeeper on his iPhone's home screen updates itself, because an app there has no way to
 reload, and iOS keeps it in memory for days. An update must not lose anything he's in the middle of.
 
 - The app looks for a new version when it starts, when the user comes back to it and when they go to another
@@ -98,6 +98,6 @@ reload, and iOS keeps it in memory for days. An update must not lose anything he
   `EDITING` in `crates/ui/src/update.rs` says how it knows. A form that opens for editing has the class
   `edit`, and a text field that's always there has a placeholder. Something new that a reload would lose
   needs one of those, or a place in `EDITING`. `asking` is there for the phone's question about notifications.
-- There is no service worker. KyFy needs the server anyway, and Cloudflare Access's login gets in the way of one.
+- There is no service worker. Kyeeper needs the server anyway, and Cloudflare Access's login gets in the way of one.
   [Notifications](notifications.md#how-its-sent) work without one.
 - When Access's login has run out, the same reload leads to it, as nothing in the app works until then.

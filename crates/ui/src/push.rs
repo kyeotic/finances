@@ -142,7 +142,7 @@ pub fn Notifications() -> impl IntoView {
             <h2>"Notifications"</h2>
             <p>
                 "Get one for each new charge, with its amount and what's left in its envelope, or what's safe to spend \
-                if it has none. It comes when KyFy learns of the charge, which is often hours later."
+                if it has none. It comes when Kyeeper learns of the charge, which is often hours later."
             </p>
             {move || match state.get() {
                 None => view! { <p>"Loading…"</p> }.into_any(),
@@ -150,7 +150,7 @@ pub fn Notifications() -> impl IntoView {
                 Some(Ok(State::Unsupported)) => {
                     view! {
                         <p class="empty">
-                            "This browser can't show them. On an iPhone, open KyFy from the Home Screen to turn them on."
+                            "This browser can't show them. On an iPhone, open Kyeeper from the Home Screen to turn them on."
                         </p>
                     }
                         .into_any()
@@ -158,7 +158,7 @@ pub fn Notifications() -> impl IntoView {
                 Some(Ok(State::Blocked)) => {
                     view! {
                         <p class="notice">
-                            "This device blocks them. On an iPhone, allow them in Settings, under Notifications and KyFy, \
+                            "This device blocks them. On an iPhone, allow them in Settings, under Notifications and Kyeeper, \
                             and open this page again."
                         </p>
                     }

@@ -1,6 +1,6 @@
 # Notifications
 
-KyFy sends a push notification for each new charge, to every device where the user turned them on under
+Kyeeper sends a push notification for each new charge, to every device where the user turned them on under
 **Notifications** on `/accounts`. How they look and read is in [`design/notifications.md`](design/notifications.md).
 
 | Table | One row is |
@@ -20,12 +20,12 @@ envelope, or safe to spend if it has none or one without a balance. Several char
 the last of them.
 
 **It comes hours after the purchase.** The bank has to show the charge, then Plaid has to check the bank, one to four
-times a day, and then KyFy fetches, every hour. A few hours is usual, and a day happens. Only a paid
+times a day, and then Kyeeper fetches, every hour. A few hours is usual, and a day happens. Only a paid
 [hard refresh](plaid.md#fetching-transactions) is quicker.
 
 ## What counts as a new charge
 
-Money out that Plaid reports and that joins no transaction KyFy has. Not income, refunds,
+Money out that Plaid reports and that joins no transaction Kyeeper has. Not income, refunds,
 [internal transfers](transactions.md#internal-transfers) or payments to a card.
 
 - **One purchase notifies once.** A posted transaction that [joins its pending one](transactions.md#recognizing-the-same-transaction)
@@ -60,11 +60,13 @@ server's key (RFC 8292). Neither an Apple developer account nor a secret in `.en
 first time and keeps it in the database, which is encrypted. If it's lost, notifications have to be turned on again.
 
 The text is a [declarative message](https://webkit.org/blog/16535/meet-declarative-web-push/), which iOS shows without
-running anything from KyFy. So there is no service worker, and [updates](design.md#new-versions) work as before. It
-needs iOS 18.4, and KyFy on the Home Screen. Safari on a Mac can do it too, and other browsers can't.
+running anything from Kyeeper. So there is no service worker, and [updates](design.md#new-versions) work as before. It
+needs iOS 18.4, and Kyeeper on the Home Screen. Safari on a Mac can do it too, and other browsers can't.
 
 - The server only sends to `https://*.push.apple.com`. It's in the home network, so an address from a browser mustn't
   lead anywhere else.
 - When Apple says that a device is gone (404 or 410), its row is deleted.
-- Apple refuses a signature whose contact, `PUBLIC_URL`, isn't a real address: `BadJwtToken`.
+- Each subscription records which address opened the app, so tapping the notification returns to
+  that installation. Earlier subscriptions use `PUBLIC_URL`. Apple refuses a signature whose contact
+  isn't a real address: `BadJwtToken`.
 - A server on Plaid's sandbox sends none for charges, because a database from `just prod-sync` has the real devices.

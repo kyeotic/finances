@@ -1,7 +1,7 @@
 //! Notifications for new charges (docs/notifications.md), sent as web pushes: the text is encrypted for the
 //! device (RFC 8291) and signed with this server's key (RFC 8292), then Apple delivers it.
 //!
-//! The text is a "declarative" message, which Safari shows by itself. So KyFy needs no service worker, and
+//! The text is a "declarative" message, which Safari shows by itself. So Kyeeper needs no service worker, and
 //! its updates work as before.
 
 use crate::auth;
@@ -52,10 +52,11 @@ pub async fn tell_charges(db: &Database, user_id: &str, url: &str) -> Result<()>
     let key = key(db).await?;
     for charge in charges {
         let (title, body) = text(&charge, &safe, &envelopes, now);
-        let message = message(&title, &body, url);
         let mut failed = None;
         let mut sent = false;
-        for device in db.push_devices(user_id).await? {
+        for (device, origin) in db.push_devices(user_id).await? {
+            let url = origin.as_deref().unwrap_or(url);
+            let message = message(&title, &body, url);
             match send(&key, &device, &message, url).await {
                 Ok(true) => sent = true,
                 Ok(false) => db.remove_push_device(user_id, &device.endpoint).await?,
@@ -90,7 +91,7 @@ pub async fn turn_on(db: &Database, user_id: &str, device: &Device, url: &str) -
         send(&key(db).await?, device, &message, url).await?,
         "Apple doesn't know this device any more. Try again."
     );
-    db.add_push_device(user_id, device).await?;
+    db.add_push_device(user_id, device, Some(url)).await?;
     Ok(())
 }
 
@@ -304,13 +305,13 @@ pub mod tests {
         }
 
         /// The title and body of each notification since the last time, decrypted as a phone does.
-        pub fn shown(&self) -> Vec<(String, String)> {
+        pub fn shown(&self, navigate: &str) -> Vec<(String, String)> {
             let requests = std::mem::take(&mut self.got.lock().unwrap().requests);
             let read = |(_, body): (HeaderMap, Vec<u8>)| {
                 let message: Value = serde_json::from_slice(&self.decrypt(&body)).unwrap();
                 assert_eq!(message["web_push"], 8030);
                 let n = &message["notification"];
-                assert_eq!(n["navigate"], "https://app.test/");
+                assert_eq!(n["navigate"], navigate);
                 let part = |name: &str| n[name].as_str().unwrap().to_string();
                 (part("title"), part("body"))
             };

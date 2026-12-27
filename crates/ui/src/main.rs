@@ -80,7 +80,7 @@ pub fn Nav() -> impl IntoView {
         <header class="top">
             <A href="/" exact=true attr:class="brand">
                 <app_icon::Mark />
-                "KyFy"
+                "Kyeeper"
             </A>
             <nav>
                 <A href="/budget">"Budget"</A>

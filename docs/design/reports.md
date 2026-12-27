@@ -1,6 +1,6 @@
 # Design: reports
 
-Part of KyFy's [design](../design.md). What a report counts is in
+Part of Kyeeper's [design](../design.md). What a report counts is in
 [`transactions.md`](../transactions.md#reports).
 
 ## Money flow
@@ -28,7 +28,7 @@ Chosen while building it:
 ### The diagram
 
 - What came in and what went out are rarely equal. The difference is the **Surplus**, on the right, or the
-  **Shortfall**, on the left. It doesn't say "savings", as KyFy doesn't know where the money went or came
+  **Shortfall**, on the left. It doesn't say "savings", as Kyeeper doesn't know where the money went or came
   from. Its bar and amount are in the strong red or green of money, which no category has. It has no plus or
   minus, as its name says which it is, and it can't be opened.
 - A category is on one side, with its sum. A refund therefore makes its category smaller, and a category

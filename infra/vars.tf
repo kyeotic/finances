@@ -27,7 +27,7 @@ variable "access_idp_name" {
 
 # The login: one Auth0 application shared by every app, so signing in to one signs you in to all.
 # It's a public client (PKCE, no secret) and nothing here manages it: it must already allow the
-# callback https://<subdomain>.<root domain>/auth/callback.
+# callback https://<hostname>/auth/callback for both public names.
 variable "oidc_issuer" {
   description = "The tenant's custom domain, with a trailing slash: the same one Access's identity provider uses, so the session is shared"
   type        = string

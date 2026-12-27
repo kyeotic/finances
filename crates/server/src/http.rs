@@ -381,14 +381,18 @@ struct LoginQuery {
     to: Option<String>,
 }
 
-async fn login(State(s): State<AppState>, Query(q): Query<LoginQuery>) -> Response {
+async fn login(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LoginQuery>,
+) -> Response {
     let to = q.to.unwrap_or_default();
     match &s.auth {
         // `Key` only for exhaustiveness: `/auth` isn't mounted on the internal port.
         Auth::None { .. } | Auth::Key { .. } => {
             Redirect::to(&auth::local_path(&to)).into_response()
         }
-        Auth::Oidc(o) => match o.login(&to).await {
+        Auth::Oidc(o) => match o.login(&headers, &to).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "login: provider unavailable");
@@ -591,6 +595,7 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             public_url: "https://finances.example.test".into(),
+            public_alias_host: None,
             session_key: finances_crypto::Key::from_bytes(&[9; 32]),
             access_team_domain: "team.example.test".into(),
             access_aud: "aud".into(),

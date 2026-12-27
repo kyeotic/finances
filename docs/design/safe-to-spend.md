@@ -1,6 +1,6 @@
 # Design: safe to spend
 
-Part of KyFy's [design](../design.md). How it's worked out is in [`docs/safe-to-spend.md`](../safe-to-spend.md).
+Part of Kyeeper's [design](../design.md). How it's worked out is in [`docs/safe-to-spend.md`](../safe-to-spend.md).
 
 kyeotic asked for the number, and settled what's in it:
 
@@ -31,8 +31,8 @@ Chosen while building it:
   bank wants a new login.
 - A checking account without a balance is "Unknown" and left out, and the page says so. It also says how many
   envelopes have no balance, because the number is then too high.
-- It has no refresh button. kyeotic had it removed once KyFy fetched by itself. On a phone,
-  [pulling the page down](transactions.md#pulling-down-to-refresh) shows what KyFy has by now. The paid one is under each
+- It has no refresh button. kyeotic had it removed once Kyeeper fetched by itself. On a phone,
+  [pulling the page down](transactions.md#pulling-down-to-refresh) shows what Kyeeper has by now. The paid one is under each
   bank's times on `/accounts`, as those are what it changes, and he asked for a big warning. The bank's other
   two buttons stay side by side, so that going down the list never changes which one is under the pointer.
 - Whether the bank takes pending charges out of a balance is a checkbox under each checking account on `/accounts`.

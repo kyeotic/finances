@@ -2,7 +2,7 @@
 # connection is in ~/.stack-sync.toml). The env file is infra/stack.env, written by
 # infra/deploy. It has no secrets: stack-sync copies it into a folder other containers can read.
 #
-# Public at https://finance.kye.dev through the tunnel, behind Cloudflare Access (8080 has no host
+# Public at finance.kye.dev and kyeeper.kye.dev through the tunnel, behind Cloudflare Access (8080 has no host
 # port). Host port 8082 is the internal API: the same /api for scripts on the LAN
 # (`scripts/api prod`), only with `Authorization: Bearer $INTERNAL_API_KEY`, over TLS with a
 # pinned self-signed certificate from INTERNAL_TLS_KEY; never tunneled. Each app on the host needs
@@ -35,6 +35,7 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:?err}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?err}
       PUBLIC_URL: ${PUBLIC_URL:?err}
+      PUBLIC_ALIAS_HOST: ${PUBLIC_ALIAS_HOST:?err}
       ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:?err}
       ACCESS_AUD: ${ACCESS_AUD:?err}
       PLAID_ENV: production   # real banks; `just dev` uses the sandbox (docs/plaid.md)
@@ -42,7 +43,7 @@ services:
     # into the env var of its name in upper case.
     secrets: [session_key, internal_api_key, internal_tls_key, plaid_client_id, plaid_secret, plaid_token_key, database_encryption_key, anthropic_api_key]
     labels:
-      kyfy.secrets: ${SECRETS_VERSION:?err}   # changes with any secret, so that Compose recreates the container
+      finances.secrets: ${SECRETS_VERSION:?err}   # changes with any secret, so that Compose recreates the container
     networks:
       - default      # the tunnel reaches http://finances:8080 here
       # Uptime Kuma checks http://finances:8080/readyz, and Pigeon posts to /webhooks/… (no port, no
@@ -61,7 +62,7 @@ services:
       TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
     secrets: [tunnel_token]
     labels:
-      kyfy.secrets: ${SECRETS_VERSION:?err}
+      finances.secrets: ${SECRETS_VERSION:?err}
     logging:
       driver: json-file
       options: { max-size: "1m", max-file: "3" }

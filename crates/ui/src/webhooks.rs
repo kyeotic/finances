@@ -1,4 +1,4 @@
-//! The webhooks on `/accounts`: addresses where other services send something, and what KyFy does with it.
+//! The webhooks on `/accounts`: addresses where other services send something, and what Kyeeper does with it.
 
 use crate::{api, when};
 use finances_api::webhooks::{Failure, Kept, Receiver, Webhook, WebhookInput, WebhookSecret};
@@ -13,7 +13,7 @@ fn about(receiver: Receiver) -> (&'static str, &'static str) {
         ),
         Receiver::Debug => (
             "Debug",
-            "Keeps the last 50 requests exactly as they were sent, to see what a service sends before KyFy has a receiver for it. Nothing else happens with them.",
+            "Keeps the last 50 requests exactly as they were sent, to see what a service sends before Kyeeper has a receiver for it. Nothing else happens with them.",
         ),
     }
 }
@@ -70,7 +70,7 @@ pub fn Webhooks() -> impl IntoView {
     };
     view! {
         <h2>"Webhooks"</h2>
-        <p>"A webhook is an address where another service sends something to KyFy. Its receiver decides what happens with it."</p>
+        <p>"A webhook is an address where another service sends something to Kyeeper. Its receiver decides what happens with it."</p>
         {move || match webhooks.get() {
             None => view! { <p>"Loading…"</p> }.into_any(),
             Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),

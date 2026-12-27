@@ -12,8 +12,8 @@ The app links bank logins through [Plaid](https://plaid.com/docs/). Each linked 
    Plaid for the result, exchanges the public token for an access token and stores it.
 
 Hosted Link was chosen over Plaid's script so that the UI still loads nothing from another origin.
-Its return address comes from `PUBLIC_URL` and isn't registered with Plaid, so changing the app's
-address needs no change there.
+It returns to `/accounts` on the original host (`PUBLIC_URL` or `PUBLIC_ALIAS_HOST`). Neither
+address needs to be registered with Plaid.
 
 Plaid's webhooks can't reach the app through Cloudflare Access, so the server asks Plaid instead. If
 the user closes the tab before returning, opening `/accounts` within the hour still picks up the

@@ -1,12 +1,11 @@
-# KyFy
+# Kyeeper
 
 A self-hosted personal finance app: one Rust server binary that serves a JSON API and a Leptos UI,
 keeps its state in one encrypted SQLite file, and runs as a Docker Compose stack in the homelab behind a
-Cloudflare tunnel, at `https://finance.kye.dev`.
+Cloudflare tunnel, at `https://finance.kye.dev` and `https://kyeeper.kye.dev`.
 
-KyFy is the product name, for anything people read. Identifiers (crates, binary, image, database,
-Terraform state key, paths on the host) use the repo's name, `finances`. The address is the singular
-`finance`.
+Kyeeper is the product name. Kye is the dragon guarding the coins. Identifiers (crates, binary,
+image, database, Terraform state key, paths on the host) use the repo's name, `finances`.
 
 ## Getting started
 

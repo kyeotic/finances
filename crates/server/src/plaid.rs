@@ -99,7 +99,7 @@ pub struct Plaid {
     http: reqwest::Client,
     environment: &'static str,
     base_url: String,
-    /// Where users open KyFy, without a slash at the end.
+    /// Where users open Kyeeper, without a slash at the end.
     public_url: String,
     token_keys: Keyring,
     /// Held while collecting, so two page loads don't exchange the same public token.
@@ -452,14 +452,15 @@ impl Plaid {
         db: &Database,
         user_id: &str,
         item: Option<&str>,
+        return_url: &str,
     ) -> Result<String> {
         let mut request = json!({
-            "client_name": "KyFy",
+            "client_name": "Kyeeper",
             "language": "en",
             "country_codes": ["US"],
             "user": { "client_user_id": user_id },
             "hosted_link": {
-                "completion_redirect_uri": format!("{}/accounts", self.public_url),
+                "completion_redirect_uri": format!("{return_url}/accounts"),
                 "url_lifetime_seconds": LINK_URL_SECS,
             },
         });
@@ -582,7 +583,7 @@ impl Plaid {
         db.finish_plaid_link(user_id, &link.id).await?;
         match refused {
             Some(account) => Err(anyhow!(
-                "{account} is linked already, so KyFy didn't link it again. If its bank stops working, \
+                "{account} is linked already, so Kyeeper didn't link it again. If its bank stops working, \
                  choose \"Log in again\" next to it."
             )),
             None => Ok(linked),
@@ -985,7 +986,10 @@ mod tests {
     #[tokio::test]
     async fn a_linked_bank_is_stored_once_with_its_token_sealed() {
         let (fake, plaid, raw, db, user) = setup("secret").await;
-        let url = plaid.start_link(&db, &user, None).await.unwrap();
+        let url = plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         assert_eq!(url, "https://secure.plaid.test/hl/1");
         let sent = fake.lock().unwrap().created.clone().unwrap();
         assert_eq!(
@@ -1051,7 +1055,10 @@ mod tests {
     #[tokio::test]
     async fn a_sync_waits_for_the_accounts_then_stores_every_page_once() {
         let (fake, plaid, _, db, user) = setup("secret").await;
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         fake.lock().unwrap().done = true;
         plaid.collect_links(&db, &user).await.unwrap();
 
@@ -1113,7 +1120,10 @@ mod tests {
     #[tokio::test]
     async fn an_expired_login_is_renewed_for_the_same_item() {
         let (fake, plaid, _, db, user) = setup("secret").await;
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         fake.lock().unwrap().done = true;
         plaid.collect_links(&db, &user).await.unwrap();
         fake.lock().unwrap().expired = true;
@@ -1123,27 +1133,45 @@ mod tests {
         assert_eq!(failed, Some("the bank wants you to log in again"));
 
         let item = item.id;
-        plaid.start_link(&db, &user, Some(&item)).await.unwrap();
+        plaid
+            .start_link(&db, &user, Some(&item), "https://alias.test")
+            .await
+            .unwrap();
         assert_eq!(plaid.collect_links(&db, &user).await.unwrap(), 0);
         let sent = fake.lock().unwrap().created.clone().unwrap();
+        assert_eq!(
+            sent["hosted_link"]["completion_redirect_uri"],
+            "https://alias.test/accounts"
+        );
         assert_eq!(sent["access_token"], TOKEN);
         assert!(sent.get("products").is_none(), "the item has them");
 
         db.upsert_oidc_user("a", None, None).await.unwrap();
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
-        assert!(plaid.start_link(&db, &other, Some(&item)).await.is_err());
+        assert!(
+            plaid
+                .start_link(&db, &other, Some(&item), plaid.public_url())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn an_account_is_linked_once_until_its_bank_is_removed() {
         let (fake, plaid, _, db, user) = setup("secret").await;
         fake.lock().unwrap().done = true;
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         plaid.collect_links(&db, &user).await.unwrap();
         plaid.sync(&db, &user).await.unwrap();
 
         fake.lock().unwrap().exchanged = false;
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         let refused = plaid.collect_links(&db, &user).await.unwrap_err();
         assert!(
             refused
@@ -1167,7 +1195,10 @@ mod tests {
         let waiting = db.unassigned_accounts(&user, true).await.unwrap();
         assert!(waiting.is_empty(), "nobody can assign them anymore");
 
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         assert_eq!(plaid.collect_links(&db, &user).await.unwrap(), 1);
         // The user removed this one at my.plaid.com.
         let item = db.plaid_items(&user, "sandbox").await.unwrap().remove(0);
@@ -1179,7 +1210,10 @@ mod tests {
     async fn plaid_checks_a_bank_only_when_its_user_asks() {
         let (fake, plaid, _, db, user) = setup("secret").await;
         fake.lock().unwrap().done = true;
-        plaid.start_link(&db, &user, None).await.unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         plaid.collect_links(&db, &user).await.unwrap();
         plaid.sync_everyone(&db).await;
         assert_eq!(fake.lock().unwrap().refreshes, 0, "each one costs money");
@@ -1219,8 +1253,13 @@ mod tests {
     async fn with_phone() -> (Shared, Plaid, Database, String, Phone) {
         let (fake, plaid, _, db, user) = setup_in("production", "secret").await;
         let phone = Phone::new().await;
-        db.add_push_device(&user, &phone.device).await.unwrap();
-        plaid.start_link(&db, &user, None).await.unwrap();
+        db.add_push_device(&user, &phone.device, None)
+            .await
+            .unwrap();
+        plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap();
         fake.lock().unwrap().done = true;
         plaid.collect_links(&db, &user).await.unwrap();
         plaid.sync(&db, &user).await.unwrap();
@@ -1233,7 +1272,11 @@ mod tests {
         let first = charge("old", 1, 9.0, "Corner Market", false);
         fake.lock().unwrap().news.push_back((vec![first], vec![]));
         assert_eq!(plaid.sync(&db, &user).await.unwrap().added, 1);
-        assert_eq!(phone.shown(), [], "a new bank's history isn't news");
+        assert_eq!(
+            phone.shown("https://app.test/"),
+            [],
+            "a new bank's history isn't news"
+        );
 
         let shops = db.labels(&user, LabelKind::Merchants, false).await.unwrap();
         let day = (OffsetDateTime::now_utc() - time::Duration::days(1)).date();
@@ -1266,11 +1309,17 @@ mod tests {
     #[tokio::test]
     async fn each_new_charge_notifies_once_with_what_the_app_shows() {
         let (fake, plaid, db, user, phone) = with_phone().await;
+        let second = Phone::new().await;
+        db.add_push_device(&user, &second.device, Some("https://alias.test"))
+            .await
+            .unwrap();
         let sync = async |added: Vec<Value>, removed: Vec<&'static str>, available: f64| {
             fake.lock().unwrap().news.push_back((added, removed));
             fake.lock().unwrap().available = Some(available);
             plaid.sync(&db, &user).await.unwrap();
-            phone.shown()
+            let told = phone.shown("https://app.test/");
+            assert_eq!(second.shown("https://alias.test/"), told);
+            told
         };
         let market = |id, amount, pending| charge(id, 0, amount, "Corner Market", pending);
         let told = sync(
@@ -1322,7 +1371,9 @@ mod tests {
         db.upsert_oidc_user("a", None, None).await.unwrap();
         let other = db.upsert_oidc_user("b", None, None).await.unwrap();
         let theirs = Phone::new().await;
-        db.add_push_device(&other, &theirs.device).await.unwrap();
+        db.add_push_device(&other, &theirs.device, None)
+            .await
+            .unwrap();
         let buy = |id| {
             let coffee = charge(id, 0, 4.5, "Coffee Shop", true);
             fake.lock().unwrap().news.push_back((vec![coffee], vec![]));
@@ -1331,19 +1382,19 @@ mod tests {
         buy("a");
         phone.answer(503);
         plaid.sync(&db, &user).await.unwrap();
-        assert_eq!(phone.shown().len(), 1, "it was tried");
+        assert_eq!(phone.shown("https://app.test/").len(), 1, "it was tried");
         phone.answer(201);
         plaid.sync(&db, &user).await.unwrap();
-        assert_eq!(phone.shown().len(), 1);
+        assert_eq!(phone.shown("https://app.test/").len(), 1);
         plaid.sync(&db, &user).await.unwrap();
-        assert_eq!(phone.shown().len(), 0);
+        assert_eq!(phone.shown("https://app.test/").len(), 0);
 
         buy("b");
         phone.answer(410);
         plaid.sync(&db, &user).await.unwrap();
         assert!(db.push_devices(&user).await.unwrap().is_empty());
         assert_eq!(db.push_devices(&other).await.unwrap().len(), 1);
-        assert_eq!(theirs.shown(), []);
+        assert_eq!(theirs.shown("https://app.test/"), []);
     }
 
     #[test]
@@ -1429,7 +1480,10 @@ mod tests {
     #[tokio::test]
     async fn plaids_refusal_is_reported_without_the_secret() {
         let (_, plaid, _, db, user) = setup("wrong-secret").await;
-        let e = plaid.start_link(&db, &user, None).await.unwrap_err();
+        let e = plaid
+            .start_link(&db, &user, None, plaid.public_url())
+            .await
+            .unwrap_err();
         let msg = format!("{e:#}");
         assert_eq!(msg, "Plaid: no good (INVALID_API_KEYS, request r1)");
     }

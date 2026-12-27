@@ -1,6 +1,6 @@
 # Transactions
 
-KyFy keeps one row per real transaction, and under it what each source reported about it. Plaid and
+Kyeeper keeps one row per real transaction, and under it what each source reported about it. Plaid and
 Beacon Budget are the sources so far, and both may report the same purchase.
 
 | Table | One row is |
@@ -22,14 +22,14 @@ Amounts are whole cents, and money out is negative. Plaid's sign is the other wa
 kyeotic asked for the day he used the card, not the day the bank settled it. So a transaction's day is the
 earliest that any of its reports gave, also a pending one that has posted since. Beacon exports that day.
 Plaid has it for some banks. For others, such as SoFi, a posted transaction only has the day it posted, so
-one that KyFy never saw pending is dated a few days late.
+one that Kyeeper never saw pending is dated a few days late.
 
 The day is never converted between time zones. Most transactions have no time of day: Beacon exports
 none, and Plaid passes one on for some banks only. `time` holds it in UTC when it belongs to the date we
 use. A bank's midnight means it doesn't know, so it's dropped, and the hour a transaction posted isn't
 taken for the hour of the purchase.
 
-Chase's times are US Eastern, but Plaid passes them on as UTC, so KyFy converts them (`time_of_day` in
+Chase's times are US Eastern, but Plaid passes them on as UTC, so Kyeeper converts them (`time_of_day` in
 `crates/server/src/plaid.rs`). Emails that confirmed orders showed it. Chase sends no time for the hours
 before 10:00 Eastern, so a purchase from about 9 PM to 7 AM Pacific has none. Another bank's times need such a
 check too.
@@ -92,7 +92,7 @@ older transactions too. The bank's text and Plaid's category say how likely one 
 
 | Clue | Examples | A transfer |
 |---|---|---|
-| sure | a card's bill, "to savings", the user's brokerage | always, even if the other account isn't in KyFy |
+| sure | a card's bill, "to savings", the user's brokerage | always, even if the other account isn't in Kyeeper |
 | possible | "transfer", "payment", "deposit" | with another side that is possible or sure too |
 | none | anything else | as the only match of a sure one |
 | within | a brokerage's cash going in or out of its money market fund | always, without another side |
@@ -108,8 +108,8 @@ sets `user_transfer`, which wins and survives imports. It decides about the othe
 marks counts as sure, and one the user clears is nobody's other side. **Undo my edits** goes back to
 what was found.
 
-A transfer whose other account isn't in KyFy is one-sided (`transfer_with` is null). The purchases on a
-card that isn't in KyFy are then in no report, and neither is income that went to such an account first.
+A transfer whose other account isn't in Kyeeper is one-sided (`transfer_with` is null). The purchases on a
+card that isn't in Kyeeper are then in no report, and neither is income that went to such an account first.
 
 ## Reports
 
@@ -178,7 +178,7 @@ be noticed while the others still do. If none has them, the email is listed as f
 **The items are categories.** Since July 2026 Amazon's emails don't name products. The subject says
 "Ordered 3 items: Office, Pantry, and more", and the note is that text without its first word, or only
 "Office" for a single item. Amazon has no setting that brings the names back. The note doesn't choose a
-category in KyFy: kyeotic does that himself.
+category in Kyeeper: kyeotic does that himself.
 
 **An email is a row of `purchases`**, which waits until its transaction is there. After every email and
 every import, `match_purchases` in `store/purchases.rs` looks for transactions of exactly that amount at
@@ -194,7 +194,7 @@ by itself and doesn't mention in the email. If no single charge has the purchase
 the same days and on the same account share its note, but only if nothing else is possible: no other two add
 up to it, and neither fits another purchase. It's a guess that every import checks again, so a charge of the
 whole amount replaces it. In a year of kyeotic's charges, about 1 in 100 orders would have found two wrong
-ones if its own charge had been missing. Three would be wrong much more often, so KyFy doesn't try.
+ones if its own charge had been missing. Three would be wrong much more often, so Kyeeper doesn't try.
 
 **The note is shown only if there is no other.** The user's wins, also an empty one, and then a source's
 (`NOTE` in `store/ledger.rs`). It's worked out on every read and never copied, so **Undo my edits** brings
@@ -212,14 +212,14 @@ recognizes its transactions.
 `take_in` in `crates/server/src/store/ledger.rs` stores what a source delivers. Then it works out each
 transaction again from its reports: Plaid decides the amount and whether it's pending, and Beacon
 decides the description, note, merchant, category and envelope, which it calls a bucket. The
-[earliest date](#days-and-times) counts, whoever gave it. An edit in KyFy is stored apart from both and
+[earliest date](#days-and-times) counts, whoever gave it. An edit in Kyeeper is stored apart from both and
 wins, and so does a category's envelope ([`envelopes.md`](envelopes.md#a-transactions-envelope)).
 
-A source's name for a merchant, category or envelope is looked up in `aliases`. Renaming one in KyFy
+A source's name for a merchant, category or envelope is looked up in `aliases`. Renaming one in Kyeeper
 changes only our name, so the next import still finds it.
 
 Plaid has its own merchants and categories, and no envelopes. From the transactions that Beacon reported
-too, KyFy learns which merchant and category Plaid's names mean, if more than half agree. Until then
+too, Kyeeper learns which merchant and category Plaid's names mean, if more than half agree. Until then
 the Plaid merchant keeps its own name and the page shows Plaid's category.
 
 ## Recognizing the same transaction

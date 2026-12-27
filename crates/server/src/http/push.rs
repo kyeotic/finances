@@ -1,11 +1,11 @@
 //! `/api/push`: turn notifications for new charges on and off for a device.
 
-use super::plaid::configured;
+use super::plaid::{configured, return_url};
 use super::{AppState, Failed, Sess};
 use crate::push;
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
 use axum::routing::{get, post};
 use finances_api::push::{Device, DeviceOff, Push};
@@ -26,18 +26,19 @@ async fn devices(State(s): State<AppState>, Sess(me): Sess) -> Result<Json<Push>
     let devices = s.db.push_devices(&me.uid).await?;
     Ok(Json(Push {
         public_key: push::public_key(&s.db).await.map_err(failed)?,
-        devices: devices.into_iter().map(|d| d.endpoint).collect(),
+        devices: devices.into_iter().map(|(d, _)| d.endpoint).collect(),
     }))
 }
 
 async fn turn_on(
     State(s): State<AppState>,
     Sess(me): Sess,
+    headers: HeaderMap,
     Json(device): Json<Device>,
 ) -> Result<Json<()>, Failed> {
     // Charges only come from Plaid.
     let plaid = configured(&s)?;
-    push::turn_on(&s.db, &me.uid, &device, plaid.public_url())
+    push::turn_on(&s.db, &me.uid, &device, &return_url(&s, &plaid, &headers))
         .await
         .map_err(failed)?;
     Ok(Json(()))

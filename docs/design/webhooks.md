@@ -1,6 +1,6 @@
 # Design: webhooks
 
-Part of KyFy's [design](../design.md). How they work is in
+Part of Kyeeper's [design](../design.md). How they work is in
 [`docs/deployment.md`](../deployment.md#webhooks).
 
 kyeotic asked for a Webhooks section on the Accounts page, where webhooks are created and managed. Each has a

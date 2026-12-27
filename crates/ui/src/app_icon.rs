@@ -126,7 +126,7 @@ pub fn Picker() -> impl IntoView {
                 }
             })}
             <p role="alert" hidden=move || !unsaved.get()>"This browser couldn't save your choice. It lasts until you reload."</p>
-            <p><small>"Light and dark follow your device. On iPhone, add KyFy to the Home Screen from Safari in the mode you want. The installed icon won’t switch."</small></p>
+            <p><small>"Kye the dragon follows your device’s light and dark modes. On iPhone, add Kyeeper to the Home Screen from Safari in the mode you want. The installed icon won’t switch."</small></p>
         </section>
     }
 }

@@ -62,36 +62,44 @@ impl Database {
         Ok(r.str(0)?)
     }
 
-    pub async fn push_devices(&self, user_id: &str) -> Res<Vec<Device>> {
+    pub async fn push_devices(&self, user_id: &str) -> Res<Vec<(Device, Option<String>)>> {
         self.db
             .query(Stmt::new(
-                "SELECT endpoint, p256dh, auth FROM push_devices WHERE user_id = ? ORDER BY created_at",
+                "SELECT endpoint, p256dh, auth, origin FROM push_devices WHERE user_id = ? ORDER BY created_at",
                 params![user_id],
             ))
             .await?
             .iter()
             .map(|r| {
-                Ok(Device {
+                let device = Device {
                     endpoint: r.str(0)?,
                     keys: DeviceKeys {
                         p256dh: r.str(1)?,
                         auth: r.str(2)?,
                     },
-                })
+                };
+                Ok((device, r.opt_str(3)?))
             })
             .collect()
     }
 
     /// A device belongs to whoever turned notifications on last.
-    pub async fn add_push_device(&self, user_id: &str, device: &Device) -> Res<()> {
+    pub async fn add_push_device(
+        &self,
+        user_id: &str,
+        device: &Device,
+        origin: Option<&str>,
+    ) -> Res<()> {
         self.exec(vec![Stmt::new(
-            "INSERT INTO push_devices (endpoint, user_id, p256dh, auth) VALUES (?, ?, ?, ?) \
-             ON CONFLICT DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth",
+            "INSERT INTO push_devices (endpoint, user_id, p256dh, auth, origin) VALUES (?, ?, ?, ?, ?) \
+             ON CONFLICT DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, \
+             auth = excluded.auth, origin = excluded.origin",
             params![
                 &device.endpoint,
                 user_id,
                 &device.keys.p256dh,
-                &device.keys.auth
+                &device.keys.auth,
+                origin
             ],
         )])
         .await?;

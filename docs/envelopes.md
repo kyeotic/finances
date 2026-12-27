@@ -36,7 +36,7 @@ The user chooses the first with a right-click on the transaction's envelope, or 
 ends it.
 
 An envelope can have several categories and merchants. Each of those has one envelope at most, and a change
-holds from the day it's made. Beacon's Free-to-Spend is the money that is in no envelope, which KyFy calls
+holds from the day it's made. Beacon's Free-to-Spend is the money that is in no envelope, which Kyeeper calls
 [safe to spend](safe-to-spend.md). It's a row in `envelopes`, so that a transaction can be put there, but it
 has no balance and isn't on `/budget`.
 
@@ -85,7 +85,7 @@ $30 in no envelope makes it $770. Paying the $80 changes nothing more: $920 − 
   payments of rule 2. `cards=none` leaves the card's out.
 - **A card's balance at the bank isn't used.** It changes on other days than checking does.
 - **If checking shows a payment before the card does**, the envelope holds too much until the card has it.
-- **A payment from an account that isn't in KyFy** never comes out. The user corrects the balance.
+- **A payment from an account that isn't in Kyeeper** never comes out. The user corrects the balance.
 - **Importing Beacon's buckets again** sets the envelope back to what Beacon has in it.
 
 ## A deposit triggers the funding
@@ -98,7 +98,7 @@ There can be several incomes, and each envelope is funded by one of them. `fund`
 - and the schedule hasn't funded within a few days of it (`Frequency::min_days_apart`), so that a bonus or
   the other half of a split deposit doesn't fund again.
 
-A deposit is judged by the day it had when KyFy first saw it (`funding_deposits`). Its date can still move
+A deposit is judged by the day it had when Kyeeper first saw it (`funding_deposits`). Its date can still move
 [to an earlier one](transactions.md#days-and-times), and one that was too close to another funding would
 otherwise fund after all.
 
@@ -112,7 +112,7 @@ gives the payer's transactions to another merchant, the schedule follows, like a
 The user can also fund without a deposit, and one that comes a few days later then doesn't. A funding
 that is undone keeps its row, so that its deposit doesn't fund again, nor another of the same day.
 
-A deposit funds as soon as KyFy has it. That's within minutes of Plaid seeing it
+A deposit funds as soon as Kyeeper has it. That's within minutes of Plaid seeing it
 ([`plaid.md`](plaid.md#fetching-transactions)).
 
 ## The target
@@ -142,7 +142,7 @@ weeks or months. The list shows how much of it is there. An envelope without fun
 A fixed amount and flexible catch-up can stop at a balance. The first three are Beacon's Fixed Contributions, Reach
 Target Balance and [Flexible Catch-Up](https://beaconbudget.com/help/funding-schedules-and-expenses).
 
-Only the rule decides how a bill counts. KyFy doesn't guess whether one was paid early: if it was, reaching the target
+Only the rule decides how a bill counts. Kyeeper doesn't guess whether one was paid early: if it was, reaching the target
 and flexible catch-up fill the envelope again by the same day, and a fixed amount stays the same.
 
 The balance that counts is the one on the deposit's day, so an import that brings two deposits funds for

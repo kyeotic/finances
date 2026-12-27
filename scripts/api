@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Call KyFy's internal API: the same /api the UI uses, on the LAN-only port, as the
+# Call Kyeeper's internal API: the same /api the UI uses, on the LAN-only port, as the
 # owner, authorized by INTERNAL_API_KEY.
 #
 #   scripts/api prod|dev METHOD PATH [JSON-FILE|-]

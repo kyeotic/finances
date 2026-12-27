@@ -1,7 +1,7 @@
 # Deployment
 
-One Docker image holds KyFy's server binary and the built UI. It runs as a Compose stack on the
-homelab Docker host, public at `https://finance.kye.dev` through a Cloudflare tunnel:
+One Docker image holds Kyeeper's server binary and the built UI. It runs as a Compose stack on the
+homelab Docker host, public at `https://finance.kye.dev` and `https://kyeeper.kye.dev` through one Cloudflare tunnel:
 
 ```
 browser → Cloudflare Access (Auth0) → tunnel → finances:8080 (its own Auth0 login) → SQLite, encrypted
@@ -11,6 +11,10 @@ SQLite → hourly snapshot → the homelab's restic run
 
 The server checks Cloudflare Access's token on every request, so reaching port 8080 some other way
 gets nothing but the health checks and the [webhooks](#webhooks), which check a signature instead.
+
+Both names use the same Access application, login provider and database. Login and Plaid return to
+the address where the user started. The browser keeps sessions, icon choices and notification
+permissions separately for each address. Existing bookmarks and Home Screen installs keep working.
 
 ## Before the first deploy
 
@@ -27,7 +31,7 @@ gets nothing but the health checks and the [webhooks](#webhooks), which check a 
 5. **The Docker host** needs the external network `monitoring` (homelab's uptime-kuma stack creates
    it) and host port 8082 free.
 6. **Deploy.** `just deploy`.
-7. **Log in** at `https://finance.kye.dev`. Access sends you to Auth0 if you aren't signed in. The
+7. **Log in** at either address. Access sends you to Auth0 if you aren't signed in. The
    server then sends any page opened without a session through the app's own login, which goes
    through silently.
 
@@ -40,7 +44,7 @@ secret in `.env`. `just redeploy` skips the image build.
 Open copies of the app, also on a phone's home screen, load the new version by themselves:
 see [New versions](design.md#new-versions). An iPhone keeps the [Home Screen icon](design.md#logo)
 from installation. To change it, choose the icon in Safari under Accounts → App icon for the current
-mode and add KyFy to the Home Screen again.
+mode and add Kyeeper to the Home Screen again.
 
 **Infrastructure changes are a step of their own, before the deploy.** `aws-login`, `just infra-plan`
 and `just infra-deploy` are needed only:
@@ -113,6 +117,7 @@ Environment variables, or files in `/run/secrets` named after them in lower case
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID` | required (oidc) | the login provider |
 | `OIDC_CLIENT_SECRET` | optional | unset: a public client (PKCE only) |
 | `PUBLIC_URL` | required (oidc) | the callback is `${PUBLIC_URL}/auth/callback` |
+| `PUBLIC_ALIAS_HOST` | unset | second HTTPS hostname, e.g. `kyeeper.kye.dev`, also with `/auth/callback` |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | required (oidc) | whose Cloudflare Access tokens to accept |
 | `SESSION_KEY` | required (oidc) | seals the session cookie |
 | `INTERNAL_BIND` | unset (off) | the internal API's listener |
@@ -149,7 +154,7 @@ To turn it off, blank the line and do the same.
 
 ## Webhooks
 
-A webhook is an address where another service sends something to KyFy. The user makes them on `/accounts`,
+A webhook is an address where another service sends something to Kyeeper. The user makes them on `/accounts`,
 under **Webhooks**, and picks a **receiver** for each, which decides what happens with what arrives:
 
 | Receiver | What it does |
@@ -163,7 +168,7 @@ under **Webhooks**, and picks a **receiver** for each, which decides what happen
    `monitoring` network (`WEBHOOK_ORIGIN` in the compose file), so the emails never leave the host.
 2. In Pigeon, under Settings > Webhooks, add one with that address and "Full email (HTML)". The HTML is what
    the receiver falls back to when Amazon changes the subject or the text.
-3. Pigeon shows its secret once. Paste it into the webhook's form in KyFy and save.
+3. Pigeon shows its secret once. Paste it into the webhook's form in Kyeeper and save.
 4. Send a test from Pigeon. It should be answered with 204.
 5. Only then switch the webhook on in the rule that matches Amazon's emails. Order confirmations and
    shipments are the ones that count, and deliveries, refunds and the rest are skipped.
@@ -193,7 +198,7 @@ Pigeon shows them as failed on its side.
 
 Pigeon tries again after any answer but a 2xx, for about 21 hours, and then notifies its user. The server's
 log has the reason, without anything from the email. Its guide suggests a 2xx for an email that can't be
-used. KyFy answers 422 on purpose, so that Pigeon keeps it and can send it again once the receiver is fixed.
+used. Kyeeper answers 422 on purpose, so that Pigeon keeps it and can send it again once the receiver is fixed.
 A past email that can't be read gets 204, and is listed too.
 
 **The debug receiver shows what a service sends** before there is a receiver for it. It takes any signed

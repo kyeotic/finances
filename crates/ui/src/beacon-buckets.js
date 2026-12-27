@@ -1,4 +1,4 @@
-// Saves your buckets from Beacon Budget's web app, for KyFy to import. Paste it into the browser's console
+// Saves your buckets from Beacon Budget's web app, for Kyeeper to import. Paste it into the browser's console
 // at https://app.dasbudget.com. It only reads the copy of your budget that Beacon keeps in this browser, and
 // sends nothing anywhere. The file has the names, balances and rules of your buckets. The summary in the
 // console has only counts.
@@ -72,7 +72,7 @@
   const lost = (field, ids) => buckets.filter((b) => b[field] && !ids.has(b[field])).length;
   console.log(
     [
-      "KyFy summary, only counts:",
+      "Kyeeper summary, only counts:",
       `${buckets.length} buckets: ${count(buckets, (b) => b.kind)}`,
       `budgets: ${new Set(buckets.map((b) => b.context_id)).size}`,
       `contribution: ${count(buckets, (b) => (b.funding_schedule_id ? b.contribution : "not funded"))}`,

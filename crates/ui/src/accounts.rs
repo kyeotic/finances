@@ -184,7 +184,7 @@ pub fn Accounts() -> impl IntoView {
                         <p>
                             <small>
                                 "Only money in checking counts as safe to spend. If your bank leaves pending charges in \
-                                the balance, clear that box, and KyFy takes them out."
+                                the balance, clear that box, and Kyeeper takes them out."
                                 {cards
                                     .then_some(
                                         " A card's envelope holds the money for its bill. When you choose one, \
@@ -457,7 +457,7 @@ fn row(
     };
     let bank = item.institution.unwrap_or_else(|| "Unnamed bank".into());
     let question = format!(
-        "Remove {bank}?\n\nKyFy stops fetching from it, and Plaid stops charging for it after this month. Its transactions stay. \
+        "Remove {bank}?\n\nKyeeper stops fetching from it, and Plaid stops charging for it after this month. Its transactions stay. \
          Linking it again later adds the fee again."
     );
     let id = item.id.clone();
@@ -505,7 +505,7 @@ fn row(
                 <strong>"This costs money every time"</strong>
                 <p>
                     "Plaid charges a fee for each hard refresh, on top of the monthly one, even if there's nothing new. \
-                    It makes Plaid check the bank now for transactions and balances. KyFy already gets what Plaid has \
+                    It makes Plaid check the bank now for transactions and balances. Kyeeper already gets what Plaid has \
                     by itself."
                 </p>
                 <div class="bar">

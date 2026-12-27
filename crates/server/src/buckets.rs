@@ -43,7 +43,7 @@ struct Raw {
     categories: Vec<String>,
 }
 
-/// A bucket in KyFy's terms. Merchants and categories are Beacon's names.
+/// A bucket in Kyeeper's terms. Merchants and categories are Beacon's names.
 pub struct Bucket {
     pub name: String,
     pub group: Option<String>,
@@ -85,7 +85,7 @@ fn bucket(b: &Raw, group: Option<&Group>, behind: i64) -> Bucket {
     let repeat = repeat(rule);
     if due.is_some() && repeat.is_none() && !rule.contains("FREQ=ONCE") {
         problems.push(
-            "KyFy can't repeat its day the way Beacon does. Set the one after this yourself."
+            "Kyeeper can't repeat its day the way Beacon does. Set the one after this yourself."
                 .into(),
         );
     }
@@ -112,7 +112,7 @@ fn bucket(b: &Raw, group: Option<&Group>, behind: i64) -> Bucket {
     if funded && paused {
         problems.push("It's paused in Beacon, so nothing funds it.".into());
     } else if funded && rule.is_none() {
-        problems.push("KyFy can't tell how much to add. Set its funding yourself.".into());
+        problems.push("Kyeeper can't tell how much to add. Set its funding yourself.".into());
     }
     let named = group.and_then(|g| Some((g, g.name.as_deref()?.trim())));
     Bucket {

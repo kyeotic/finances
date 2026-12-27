@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run KyFy locally on http://127.0.0.1:18080, against the local database target/local/finances.db:
+# Run Kyeeper locally on http://127.0.0.1:18080, against the local database target/local/finances.db:
 # empty until you run `just prod-sync`, which replaces it with production's data.
 #
 # Rebuilds the UI and the server and restarts the server whenever their sources, the migrations or

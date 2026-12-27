@@ -2,7 +2,7 @@
 
 Guidance for agents working in this repository.
 
-KyFy, a self-hosted personal finance web app in Rust: an axum server (`crates/server`) serves a JSON
+Kyeeper, a self-hosted personal finance web app in Rust: an axum server (`crates/server`) serves a JSON
 API and a Leptos UI (`crates/ui`), keeps all state in one encrypted SQLite file, and runs as a Compose stack
 in the homelab behind a Cloudflare tunnel, Cloudflare Access and its own OIDC login. The layout is
 in `README.md`; deployment, configuration and backups are in `docs/deployment.md`. Update both when
@@ -47,8 +47,8 @@ you change what they describe.
   part of shipping and needs its own yes.
 - **Read `docs/design.md` before changing the UI**, and of the pages it lists, only those for the area
   you change. Update them when a design choice changes.
-- **The product is "KyFy" wherever users see a name; identifiers use `finances`** (crates, binary,
-  image, database, state key, cookies, host paths). The address is `finance.kye.dev`, singular.
+- **The product is "Kyeeper" and the dragon is Kye. Identifiers use `finances`** (crates, binary,
+  image, database, state key, cookies, host paths). Both `finance.kye.dev` and `kyeeper.kye.dev` serve it.
 - **Never read or print a secret.** Not `.env`, not `infra/secrets.env`, not `/etc/finances/secrets` on
   the Docker host, not a container's environment.
   List names with `sed 's/=.*//' FILE`.

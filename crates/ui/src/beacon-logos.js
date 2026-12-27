@@ -1,4 +1,4 @@
-// Saves the logos of your merchants from Beacon Budget's web app, for KyFy to import. Paste it into the
+// Saves the logos of your merchants from Beacon Budget's web app, for Kyeeper to import. Paste it into the
 // browser's console at https://app.dasbudget.com. It reads the copy of your transactions that Beacon
 // keeps in this browser, and downloads the logos the way Beacon does. The file has merchants' names and
 // logos, and nothing else.

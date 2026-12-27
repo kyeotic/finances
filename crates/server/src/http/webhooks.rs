@@ -138,7 +138,7 @@ async fn receive(
         )
     })?;
     let secret = secret.ok_or_else(|| {
-        let why = "KyFy doesn't have this webhook's secret yet";
+        let why = "Kyeeper doesn't have this webhook's secret yet";
         refused(StatusCode::UNAUTHORIZED, why)
     })?;
     let delivery = secret

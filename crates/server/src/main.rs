@@ -25,7 +25,7 @@ use std::time::Duration;
 use store::Database;
 
 #[derive(Parser)]
-#[command(name = "finances", version, about = "The KyFy server")]
+#[command(name = "finances", version, about = "The Kyeeper server")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -180,6 +180,9 @@ pub struct AuthArgs {
     /// The URL users open, e.g. https://finances.example.com (callback: {PUBLIC_URL}/auth/callback).
     #[arg(long, env = "PUBLIC_URL")]
     pub public_url: Option<String>,
+    /// A second HTTPS hostname served by the same Cloudflare Access application.
+    #[arg(long, env = "PUBLIC_ALIAS_HOST")]
+    pub public_alias_host: Option<String>,
     /// The Cloudflare Access team domain, e.g. team.cloudflareaccess.com.
     #[arg(long, env = "ACCESS_TEAM_DOMAIN")]
     pub access_team_domain: Option<String>,
@@ -229,6 +232,7 @@ impl AuthArgs {
                 .clone()
                 .filter(|s| !s.trim().is_empty()),
             public_url,
+            public_alias_host: self.public_alias_host.clone(),
             session_key: finances_crypto::Key::from_hex(&session_key).context("SESSION_KEY")?,
             access_team_domain: access_team_domain
                 .trim()

@@ -1,11 +1,11 @@
 //! `/api/plaid`: link bank logins, list and remove them, and fetch their transactions.
 
-use super::{AppState, Failed, Sess};
+use super::{AppState, Auth, Failed, Sess};
 use crate::logos;
 use crate::plaid::Plaid;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Json;
 use axum::routing::{delete, get, post};
 use finances_api::ledger::Imported;
@@ -32,6 +32,14 @@ pub fn configured(s: &AppState) -> Result<Arc<Plaid>, Failed> {
     })
 }
 
+/// Where to reopen the app after leaving for Plaid or tapping a notification.
+pub fn return_url(s: &AppState, plaid: &Plaid, headers: &HeaderMap) -> String {
+    match &s.auth {
+        Auth::Oidc(o) => o.public_url(headers),
+        Auth::None { .. } | Auth::Key { .. } => plaid.public_url().to_owned(),
+    }
+}
+
 /// Plaid's own error text goes to the user: it says what to fix, and holds no token.
 fn plaid_failed(e: anyhow::Error) -> Failed {
     let msg = format!("{e:#}");
@@ -52,9 +60,11 @@ async fn items(
 async fn start(
     State(s): State<AppState>,
     Sess(session): Sess,
+    headers: HeaderMap,
 ) -> Result<Json<LinkStarted>, Failed> {
-    let url = configured(&s)?
-        .start_link(&s.db, &session.uid, None)
+    let plaid = configured(&s)?;
+    let url = plaid
+        .start_link(&s.db, &session.uid, None, &return_url(&s, &plaid, &headers))
         .await
         .map_err(plaid_failed)?;
     Ok(Json(LinkStarted { url }))
@@ -64,9 +74,16 @@ async fn start_again(
     State(s): State<AppState>,
     Sess(session): Sess,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<LinkStarted>, Failed> {
-    let url = configured(&s)?
-        .start_link(&s.db, &session.uid, Some(&id))
+    let plaid = configured(&s)?;
+    let url = plaid
+        .start_link(
+            &s.db,
+            &session.uid,
+            Some(&id),
+            &return_url(&s, &plaid, &headers),
+        )
         .await
         .map_err(plaid_failed)?;
     Ok(Json(LinkStarted { url }))

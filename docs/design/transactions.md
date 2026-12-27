@@ -1,6 +1,6 @@
 # Design: the transaction list and edit form
 
-Part of KyFy's [design](../design.md). How the data works is in
+Part of Kyeeper's [design](../design.md). How the data works is in
 [`docs/transactions.md`](../transactions.md).
 
 kyeotic asked for the list in a [report](reports.md) to be the same one, so that editing works
@@ -25,7 +25,7 @@ kyeotic asked for a pull-down on the home page, because an app on an iPhone's ho
 what he changed on another device. In a thread about new versions, he turned down polling in the background, so
 nothing loads by itself.
 
-- It loads what KyFy already has: the list, safe to spend, the envelope's panel, the filters' choices and the possible
+- It loads what Kyeeper already has: the list, safe to spend, the envelope's panel, the filters' choices and the possible
   duplicates. It never asks Plaid for a [paid refresh](safe-to-spend.md).
 - A disc with an arrow comes down beside the name on top. It turns marigold once letting go will load, and spins until
   everything is there. Until then the page stays as it was, and so do its filters, search and open panels afterwards.

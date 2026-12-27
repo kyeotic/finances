@@ -1,6 +1,6 @@
 # Design: the budget
 
-Part of KyFy's [design](../design.md). How they work is in [`docs/envelopes.md`](../envelopes.md).
+Part of Kyeeper's [design](../design.md). How they work is in [`docs/envelopes.md`](../envelopes.md).
 
 kyeotic asked for Beacon's buckets to be called envelopes and to be more than read-only: he wants to edit
 them, assign categories to them and set funding rules. They still match Beacon's buckets.
@@ -66,7 +66,7 @@ is below the last three, and not below Target.
 Chosen while building it: the page of an income, an envelope's panel and the import use the same short names. The panel
 and the income's page say what's next for Target too.
 
-At first a fixed amount was a number one typed, and KyFy took a bill for paid if half of it was spent in the 10 days before
+At first a fixed amount was a number one typed, and Kyeeper took a bill for paid if half of it was spent in the 10 days before
 its day. He asked for neither: "The way bills are counted or funded should depend only on the contribution type."
 
 - **A fixed amount** is worked out as if the envelope were empty every time. His mortgage has it, so paying early
@@ -85,7 +85,7 @@ Chosen while building it:
   same reason, an income's page says "Its whole target is saved" and not that it has reached its target.
 - It counts spending from the day it was chosen. The form has that day, to include what was booked before. Once the
   target's day is over, the form suggests today, so that the next vacation starts over.
-  That day also works when it's before KyFy knew the envelope's balance. It had no effect at first, and he expected it to.
+  That day also works when it's before Kyeeper knew the envelope's balance. It had no effect at first, and he expected it to.
 - Its target can't come again: every month, that would be a fixed amount.
 
 ## One income
@@ -149,7 +149,7 @@ Chosen while building it:
 - Groups are in alphabetical order. Envelopes without one are last, under "No group". Without any group,
   there are no headings.
 - Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
-  compete with the amounts. The color can't be changed in KyFy yet.
+  compete with the amounts. The color can't be changed in Kyeeper yet.
 - Every group starts open. The browser remembers which are folded, so another device doesn't know.
 - The arrow is the one of [safe to spend](safe-to-spend.md).
 - An overspent envelope lowers its group's total, as it does the page's. The other sum says "Targets" and not "of",
@@ -177,7 +177,7 @@ Chosen while building it:
 
 - An overspent envelope is below zero and red, as he confirmed. Other balances are in ink, not green:
   green is for money that comes in.
-- He settled that KyFy's rule wins over Beacon's bucket. What is in no envelope is
+- He settled that Kyeeper's rule wins over Beacon's bucket. What is in no envelope is
   [safe to spend](safe-to-spend.md), on the home page.
 - Beacon's envelopes say "Not set" until he gives them a balance or imports it.
 - One Save button covers everything about an envelope. Moving money is apart from it, as it changes two.
