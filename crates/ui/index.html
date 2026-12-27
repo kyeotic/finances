@@ -10,8 +10,11 @@
     <link id="tab-png" rel="icon" type="image/png" sizes="32x32" href="/icons/stack-lagoon-tab.png" />
     <link id="tab-svg" rel="icon" type="image/svg+xml" sizes="any" href="/icons/stack-lagoon-tab.svg" />
     <link id="touch-icon" rel="apple-touch-icon" href="/icons/stack-lagoon.png" />
+    <!-- Without the cookies, Cloudflare Access answers with its login instead. -->
+    <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/instrument-sans.woff2" />
     <link data-trunk rel="copy-dir" href="assets/icons" />
+    <link data-trunk rel="copy-file" href="assets/app.webmanifest" />
     <link data-trunk rel="copy-file" href="assets/instrument-sans.woff2" />
     <link data-trunk rel="css" href="style.css" />
     <link data-trunk rel="rust" data-wasm-opt="z" />

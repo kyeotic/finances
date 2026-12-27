@@ -1,0 +1,8 @@
+{
+  "name": "Kyeeper",
+  "short_name": "Kyeeper",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone"
+}

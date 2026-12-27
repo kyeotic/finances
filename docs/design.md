@@ -70,6 +70,19 @@ was chosen for keeping them tight and lined up. Amounts use its equal-width digi
 A table row becomes a card, so that no page scrolls sideways, and a dialog becomes a sheet at the bottom
 of the screen. Text fields are at least 16px, because iOS zooms in on smaller ones.
 
+## The installed app
+
+kyeotic wants Kyeeper on his iPhone's home screen to stay an app: no link inside it may bring up Safari's bars.
+
+- `crates/ui/assets/app.webmanifest` says that every page belongs to the app (`"scope": "/"`). Without it, iOS
+  goes by the page the icon was added from. An icon added from the home page was fine, but one added from
+  `/accounts`, where the app icon is chosen, showed Safari's bars on Budget and Reports.
+- An icon also opens the home page now, wherever it was added from. One from before the manifest keeps opening its
+  own page. iOS saves the manifest when it next starts the app, so the bars can show once more in that start and are
+  gone from the one after.
+- The link to the manifest needs `crossorigin="use-credentials"`. Browsers fetch a manifest without cookies
+  otherwise, and Cloudflare Access would answer with its login.
+
 ## Back and forward
 
 kyeotic found Kyeeper hard to navigate from his iPhone's home screen, where iOS shows no back or forward button. He
@@ -77,8 +90,8 @@ asked for small ones, only in the installed app and only on iOS, in the empty sp
 
 - No setting brings the browser's buttons back. `"display": "minimal-ui"` in a web manifest asks for them, but iOS
   doesn't support it. Android has its own way back.
-- `navigator.standalone` tells the installed app from Safari. The standard `display-mode` can't, because Kyeeper has
-  no manifest. A Mac has `standalone` too, but no touch screen.
+- `navigator.standalone` tells the installed app from Safari, and only Safari has it. The standard `display-mode`
+  would match an app on Android too. A Mac has `standalone` too, but no touch screen.
 - They scroll away with the top of the page, so they never cover a transaction. A tap on the iPhone's status bar
   scrolls back up. iOS's own swipe from the edge of the screen is reported to work in installed apps, but wasn't
   tested here.

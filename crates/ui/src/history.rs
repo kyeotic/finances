@@ -11,8 +11,7 @@ use std::time::Duration;
 #[component]
 pub fn BackForward() -> impl IntoView {
     let navigator = window().navigator();
-    // Only Safari has `standalone`. The standard `display-mode` says "browser" in an app that was installed
-    // without a manifest, as Kyeeper is.
+    // Only Safari has `standalone`. The standard `display-mode` would match an app on Android too.
     let installed = flag(&navigator, "standalone") == Some(true);
     (installed && navigator.max_touch_points() > 0).then(|| view! { <Buttons /> })
 }
