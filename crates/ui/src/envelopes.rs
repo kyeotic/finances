@@ -724,6 +724,18 @@ fn Table(
             let group_id = group.map(|g| g.id).unwrap_or_default();
             let id = StoredValue::new(group_id.clone());
             let empty = rows.is_empty();
+            let sum = |cents: fn(&Envelope) -> Option<i64>| rows.iter().filter_map(cents).reduce(|a, b| a + b);
+            let balance = sum(|e| e.balance_cents);
+            let targets = sum(|e| e.target.as_ref().map(|t| t.cents));
+            // Not "$580 of $500", as an envelope without a target is only in the first.
+            let totals = move || {
+                view! {
+                    <span class="totals">
+                        {balance.map(|b| view! { <b class="amount" class:out=b < 0>{money(b)}</b> })}
+                        {targets.map(|t| view! { <small>{format!("Targets {}", money(t))}</small> })}
+                    </span>
+                }
+            };
             let key = StoredValue::new((archived, its.clone()));
             let is_folded = move || key.with_value(|key| folded.read().contains(key));
             let fold = move |e: MouseEvent| {
@@ -760,7 +772,9 @@ fn Table(
                                                     view! {
                                                         <div>
                                                             <NameField names was=was.clone() of=Named::Group(was) />
-                                                            <button aria-label=label aria-expanded=expanded on:click=fold></button>
+                                                            <button aria-label=label aria-expanded=expanded on:click=fold>
+                                                                {totals()}
+                                                            </button>
                                                         </div>
                                                     }
                                                         .into_any()
@@ -770,6 +784,7 @@ fn Table(
                                                     view! {
                                                         <button aria-expanded=expanded on:click=fold>
                                                             {name}
+                                                            {totals()}
                                                         </button>
                                                     }
                                                         .into_any()

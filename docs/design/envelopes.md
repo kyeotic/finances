@@ -64,9 +64,10 @@ Chosen while building it:
 ## Groups
 
 kyeotic asked for groups, such as Utilities for electric, gas, garbage and water, that look like the days in the
-[transaction list](transactions.md#grouped-by-day). They use the same heading.
+[transaction list](transactions.md#grouped-by-day). They use the same heading, but larger: he found a group's name smaller than those of its envelopes.
 
 He also asked that a click on a group's heading folds its envelopes away, and to drag envelopes between groups.
+The heading has the group's total balance and the total of its targets, which he asked for too.
 
 Chosen while building it:
 
@@ -84,7 +85,10 @@ Chosen while building it:
 - Beacon's color is a stripe on the heading, and its emoji is part of the name. A strongly colored heading would
   compete with the amounts. The color can't be changed in KyFy yet.
 - Every group starts open. The browser remembers which are folded, so another device doesn't know.
-- The arrow is the one of [safe to spend](safe-to-spend.md). A folded heading doesn't say what its envelopes hold.
+- The arrow is the one of [safe to spend](safe-to-spend.md).
+- An overspent envelope lowers its group's total, as it does the page's. The other sum says "Targets" and not "of",
+  and has no bar: an envelope without a target is only in the balance, so the two can't be compared. A sum that no
+  envelope has a part in is left out.
 - Envelopes with and without a balance are in one list. They were two at first, which would have torn groups
   apart. What a missing balance means is explained in the form.
 
