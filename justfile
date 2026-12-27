@@ -22,10 +22,22 @@ ui:
 icons:
     #!/usr/bin/env bash
     set -euo pipefail
+    # iOS darkens light Star Coin tiles without lightening the dragon. Recolor
+    # Midnight's outlined coin drawing so the gold stays distinct from Kye.
+    star_coin() {
+        local tile=$1 dragon=$2 gold=$3
+        sed "s/#151836/#$tile/g; s/#b6a1ff/#$dragon/g; s/#ffd44e/#$gold/g" crates/ui/assets/icons/star-midnight.svg
+    }
     for tab in crates/ui/assets/icons/*-tab.svg; do
         icon=${tab%-tab.svg}
         rsvg-convert -w 32 "$tab" -o "$icon-tab.png"
-        sed 's/ rx="56"//' "$icon.svg" | rsvg-convert -w 180 -o "$icon.png"
+        case ${icon##*/} in
+            star-marigold) star_coin 16203a f2b233 ffdf46 ;;
+            star-lilac)    star_coin 452885 e6dcff ffa62d ;;
+            star-peach)    star_coin 64213e ffb18f fff09b ;;
+            star-jade)     star_coin 07504c cdf2d6 ffb12d ;;
+            *) cat "$icon.svg" ;;
+        esac | sed 's/ rx="56"//' | rsvg-convert -w 180 -o "$icon.png"
     done
 
 # Run locally on http://127.0.0.1:18080 (local database, no login), rebuilding and restarting on changes
