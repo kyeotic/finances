@@ -90,6 +90,7 @@ pub struct Filter {
     pub merchant: Option<String>,
     pub category: Option<String>,
     pub envelope: Option<String>,
+    pub cards: Option<String>,
     pub account: Option<String>,
     pub transfer: Option<String>,
     pub q: Option<String>,
@@ -177,8 +178,14 @@ macro_rules! card_envelope {
         )
     };
 }
-/// That of the card that `t` was made with.
-pub(super) const CARD_ENVELOPE: &str = card_envelope!("t.account_id");
+/// That of the card that `t` was made with. A payment to the card has none: it comes out on the paying side.
+pub(super) const CARD_ENVELOPE: &str = concat!(
+    "CASE WHEN NOT (",
+    transfer!(),
+    " AND t.amount_cents > 0) THEN ",
+    card_envelope!("t.account_id"),
+    " END"
+);
 
 /// The envelope of a transaction `t`: the user's choice for it alone, else its merchant's on its day,
 /// else its category's, else Beacon's bucket. Merchants and categories have no say in transfers: a
@@ -1203,11 +1210,12 @@ impl Database {
     ) -> Res<Transactions> {
         let mut conditions = String::new();
         let mut p = params![user_id, sandbox];
-        for (column, value) in [
-            ("m.id", &filter.merchant),
-            ("c.id", &filter.category),
-            ("e.id", &filter.envelope),
-            ("acc.id", &filter.account),
+        let cards = filter.cards.as_deref() != Some("none");
+        for (column, value, or) in [
+            ("m.id", &filter.merchant, None),
+            ("c.id", &filter.category, None),
+            ("e.id", &filter.envelope, cards.then_some(CARD_ENVELOPE)),
+            ("acc.id", &filter.account, None),
         ] {
             match value.as_deref() {
                 None | Some("") => {}
@@ -1215,8 +1223,13 @@ impl Database {
                 Some(ids) => {
                     let ids: Vec<_> = ids.split(',').collect();
                     let marks = vec!["?"; ids.len()].join(", ");
-                    conditions.push_str(&format!(" AND {column} IN ({marks})"));
-                    p.extend(ids.into_iter().map(SqlValue::from));
+                    let columns: Vec<_> = [Some(column), or].into_iter().flatten().collect();
+                    let any = columns.iter().map(|c| format!("{c} IN ({marks})"));
+                    conditions
+                        .push_str(&format!(" AND ({})", any.collect::<Vec<_>>().join(" OR ")));
+                    for _ in columns {
+                        p.extend(ids.iter().copied().map(SqlValue::from));
+                    }
                 }
             }
         }

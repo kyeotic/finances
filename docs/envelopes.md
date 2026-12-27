@@ -81,6 +81,8 @@ $30 in no envelope makes it $770. Paying the $80 changes nothing more: $920 − 
   envelope below zero, and purchases would make safe to spend go up again until it's back.
 - **It counts from the day after it was chosen**, not from the envelope's first day: the balance may have been
   corrected since. A card that gets another envelope leaves what it charged before in the old one.
+- **The envelope's list of transactions** has the card's that rule 1 counts, by the same `CARD_ENVELOPE`, and the
+  payments of rule 2. `cards=none` leaves the card's out.
 - **A card's balance at the bank isn't used.** It changes on other days than checking does.
 - **If checking shows a payment before the card does**, the envelope holds too much until the card has it.
 - **A payment from an account that isn't in KyFy** never comes out. The user corrects the balance.

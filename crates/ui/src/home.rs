@@ -12,8 +12,8 @@ use futures_util::future::try_join5;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
 
-const FILTERS: [&str; 6] = [
-    "merchant", "category", "envelope", "account", "transfer", "q",
+const FILTERS: [&str; 7] = [
+    "merchant", "category", "envelope", "cards", "account", "transfer", "q",
 ];
 /// Those behind the button with the funnel.
 const FOLDED: [&str; 4] = ["category", "envelope", "account", "transfer"];
@@ -22,14 +22,17 @@ const FOLDED: [&str; 4] = ["category", "envelope", "account", "transfer"];
 pub fn Home() -> impl IntoView {
     let query = use_query_map();
     let filter = move |name: &str| query.read().get(name).unwrap_or_default();
-    // The page's query with some of it changed. Changing a filter goes back to the first page.
+    // The page's query with some of it changed. Changing a filter goes back to the first page, and another
+    // envelope lists its card's transactions again.
     let with = move |changes: &[(&str, &str)]| {
         let mut params = leptos_router::params::ParamsMap::new();
         for name in FILTERS {
-            let value = changes
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map_or_else(|| filter(name), |(_, v)| v.to_string());
+            let change = |name| changes.iter().find(|(n, _)| *n == name);
+            let value = match change(name) {
+                Some((_, v)) => v.to_string(),
+                None if name == "cards" && change("envelope").is_some() => String::new(),
+                None => filter(name),
+            };
             if !value.is_empty() {
                 params.insert(name, value);
             }
@@ -141,7 +144,22 @@ pub fn Home() -> impl IntoView {
                 Some(Ok(None)) => view! { <Spending safe /> }.into_any(),
                 Some(Ok(Some(e))) => {
                     let all = envelopes.get_untracked().and_then(Result::ok).flatten();
-                    all.map(|all| view! { <OneEnvelope e all known editing refresh /> }).into_any()
+                    all.map(|all| {
+                            view! {
+                                <OneEnvelope
+                                    e
+                                    all
+                                    known
+                                    editing
+                                    refresh
+                                    cards=Signal::derive(move || filter("cards") != "none")
+                                    show_cards=move |on| {
+                                        go.run(("cards", if on { "" } else { "none" }.into()))
+                                    }
+                                />
+                            }
+                        })
+                        .into_any()
                 }
             }}
             {move || {

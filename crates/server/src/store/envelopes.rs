@@ -451,8 +451,7 @@ impl Database {
                          SELECT e.id, t.date, -t.amount_cents FROM transactions t \
                          JOIN accounts a ON a.id = t.account_id AND a.sandbox = 0 \
                          JOIN envelopes e ON e.id = {CARD_ENVELOPE} \
-                         WHERE t.user_id = ?1 AND t.live = 1 AND (t.date > e.since OR t.date >= e.total_from) \
-                           AND NOT ({TRANSFER} AND t.amount_cents > 0)"
+                         WHERE t.user_id = ?1 AND t.live = 1 AND (t.date > e.since OR t.date >= e.total_from)"
                     ),
                     params![user_id],
                 ))

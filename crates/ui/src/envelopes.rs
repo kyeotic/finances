@@ -918,9 +918,17 @@ pub fn OneEnvelope(
     /// The id of the envelope whose form is open. The page has it, as a change makes a new panel.
     editing: RwSignal<Option<String>>,
     refresh: impl Fn() + Copy + Send + Sync + 'static,
+    /// Whether the list has the transactions of the cards whose bill this envelope is for.
+    cards: Signal<bool>,
+    show_cards: impl Fn(bool) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let id = StoredValue::new(e.id.clone());
     let is_open = move || editing.get() == Some(id.get_value());
+    let has_card = Memo::new(move |_| {
+        let accounts = known.choices().accounts;
+        let mut held = accounts.iter().filter_map(|a| a.envelope.as_ref());
+        held.any(|e| id.with_value(|id| e.id == *id))
+    });
     let labels: Vec<_> = e.merchants.iter().chain(&e.categories).collect();
     let labels: Vec<_> = labels.iter().map(|l| l.name.as_str()).collect();
     let funding = e.funding.as_ref().map(|f| rule_name(&f.rule));
@@ -959,6 +967,22 @@ pub fn OneEnvelope(
                 {row("Funding", funding.into_iter().chain(next).collect::<Vec<_>>().join(", "))}
                 {row("Spending", labels.join(", "))}
             </dl>
+            {move || {
+                has_card
+                    .get()
+                    .then(|| {
+                        view! {
+                            <label class="check">
+                                <input
+                                    type="checkbox"
+                                    prop:checked=cards
+                                    on:change=move |e| show_cards(event_target_checked(&e))
+                                />
+                                "Include linked credit card transactions"
+                            </label>
+                        }
+                    })
+            }}
             {move || {
                 (is_open() && known.loaded().get())
                     .then(|| {

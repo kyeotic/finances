@@ -220,6 +220,15 @@ agreed to these:
 Chosen while building it: the envelope is chosen beside the card on `/accounts`, where other accounts are marked
 as checking or savings. The envelope looks like any other on `/budget`.
 
+New charges seemed not to reach the envelope, because its [page](#one-envelope) listed only the payments. He asked for
+the card's transactions there too, with a toggle that's on by default and that only these envelopes have: "Include
+linked credit card transactions". Chosen while building it:
+
+- Only what changed the envelope is listed, so nothing from before the card was linked. A payment is there once, as it
+  left checking, and not again as it reached the card.
+- A row is the same as in every list: the amount is red, as it's spending, and the envelope is the one it was spent from.
+- The toggle is in the address, as the filters are, so it's on again the next time the envelope is opened.
+
 ## Bringing buckets over from Beacon
 
 He asked whether a script could collect his buckets, instead of a screenshot of each. He agreed that vaults

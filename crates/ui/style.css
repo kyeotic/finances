@@ -633,6 +633,7 @@ html:has(.pull) { overscroll-behavior-y: contain; }
 .one-envelope .parts > .sum { border-top: 2px solid var(--ink); font-weight: 700; }
 .one-envelope .parts > .sum dd { font-weight: 700; }
 .one-envelope .parts > .sum small { font-weight: 400; }
+.one-envelope > .check { width: fit-content; margin-top: 16px; }
 .one-envelope .form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .notice {
   padding: 10px 14px;
@@ -1204,13 +1205,13 @@ td.name > div {
   font-size: 15px;
   font-weight: 400;
 }
-.edit .check, .pick .check {
+.edit .check, .pick .check, .one-envelope > .check {
   display: flex;
   gap: 9px;
   align-items: center;
   cursor: pointer;
 }
-.edit .check input, .pick .check input {
+.edit .check input, .pick .check input, .one-envelope > .check input {
   width: 18px;
   height: 18px;
   margin: 0;

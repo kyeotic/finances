@@ -160,7 +160,7 @@ impl Database {
 mod tests {
     use super::super::NewItem;
     use super::super::ledger::tests::report;
-    use super::super::ledger::{BEACON, Delivery, Named, NewReport, PLAID, SourceAccount};
+    use super::super::ledger::{BEACON, Delivery, Filter, Named, NewReport, PLAID, SourceAccount};
     use super::*;
     use finances_api::envelopes::{CardEnvelope, EnvelopeSettings};
     use finances_api::ledger::AssignAccount;
@@ -345,7 +345,7 @@ mod tests {
     async fn a_cards_envelope_holds_the_money_for_its_bill() {
         let (db, user, item) = setup().await;
         bank_says(&db, &user, &item, 100_000).await;
-        envelope(&db, &user, "Groceries", 20_000).await;
+        let groceries = envelope(&db, &user, "Groceries", 20_000).await;
         let bill = envelope(&db, &user, "The bill", 0).await;
         link(&db, &user, "Card", Some(&bill), 1).await.unwrap();
         assert_eq!(safe(&db, &user).await, Some(80_000));
@@ -408,6 +408,24 @@ mod tests {
             bank_says(&db, &user, &item, checking).await;
             assert_eq!(held(&db, &user).await, [groceries, bill], "{what}");
             assert_eq!(safe(&db, &user).await, Some(expected), "{what}");
+        }
+
+        // Its list has what changed it. A payment is there once, from the paying side.
+        let on_card = ["gift back", "store 2", "gift", "store 1"];
+        for (envelope, cards, expected) in [
+            (&bill, None, [&[BILL], &on_card[..]].concat()),
+            (&bill, Some("none"), vec![BILL]),
+            (&groceries, None, vec!["store 2", "store 1", "old"]),
+        ] {
+            let filter = Filter {
+                envelope: Some(envelope.clone()),
+                cards: cards.map(Into::into),
+                ..Default::default()
+            };
+            let list = db.transactions(&user, false, &filter).await.unwrap();
+            let texts: Vec<_> = list.transactions.iter().map(|t| &t.description).collect();
+            assert_eq!(texts, expected, "{cards:?}");
+            assert_eq!(list.count, expected.len() as u64);
         }
     }
 

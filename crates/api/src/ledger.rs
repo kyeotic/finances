@@ -240,9 +240,10 @@ pub struct Transaction {
 
 /// `GET /api/transactions`, newest first, or with the largest amounts first if `sort` is `amount`. The
 /// query's `merchant`, `category`, `envelope` and `account` take an id, or several with commas in
-/// between (`none` for transactions without a merchant, category or envelope), `transfer` takes `none`
-/// or `only`, `q` searches, and `offset` pages. For the transactions behind a [`Flow`], `counted=true`
-/// leaves out what reports leave out, `period` is the report's, and `flow` takes `in` or `out`.
+/// between (`none` for transactions without a merchant, category or envelope). An envelope that holds the
+/// money for a card's bill also lists what the card added to it, unless `cards` is `none`. `transfer` takes
+/// `none` or `only`, `q` searches, and `offset` pages. For the transactions behind a [`Flow`],
+/// `counted=true` leaves out what reports leave out, `period` is the report's, and `flow` takes `in` or `out`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transactions {
     pub transactions: Vec<Transaction>,
