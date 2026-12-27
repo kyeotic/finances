@@ -2,6 +2,7 @@
 
 use crate::logo::{Logo, MerchantLogo, place};
 use crate::{Amount, api, count, money, source_name, when};
+use finances_api::envelopes::group_order;
 use finances_api::ledger::{
     Account, Edits, Label, LabelName, LabelRef, MerchantCategories, MerchantDefault, Reach, Report,
     Transaction, Transactions,
@@ -118,7 +119,8 @@ fn transfer_text(t: &Transaction) -> Option<String> {
     })
 }
 
-/// A list of transactions, each to be edited in place: its note, its category and, in a form, the rest.
+/// A list of transactions, each to be edited in place: its note, its category, its envelope and, in a
+/// form, the rest.
 #[component]
 pub fn Ledger(
     list: LocalResource<Result<Transactions, String>>,
@@ -129,7 +131,7 @@ pub fn Ledger(
     page: impl Fn(u64) -> String + Copy + Send + 'static,
     /// The edit form changed a transaction: load everything again.
     refresh: impl Fn() + Copy + Send + Sync + 'static,
-    /// The category picker closed: what the transaction was before, and is now, and whether other
+    /// The picker of categories or of envelopes closed: what the transaction was before, and is now, and whether other
     /// transactions may have changed with it.
     picked: impl Fn(&Transaction, &Transaction, bool) + Copy + Send + 'static,
     /// The largest amounts come first, instead of the latest days. Then each row has its date.
@@ -151,12 +153,15 @@ pub fn Ledger(
     let loaded =
         Memo::new(move |_| known.choices.get().is_some() && known.categories.get().is_some());
 
+    // Without any, there's nothing to pick.
+    let has_envelopes = move || {
+        let choices = known.choices.read();
+        matches!(&*choices, Some(Ok(c)) if c.envelopes.iter().any(|e| !e.archived))
+    };
+
     let row = move |t: Transaction| {
         let id = t.id.clone();
         let open_id = t.id.clone();
-        let link = |kind: &str, l: &LabelRef| {
-            view! { <a href=format!("/?{kind}={}", l.id)>{l.name.clone()}</a> }
-        };
         let logo = match t.merchant.clone() {
             Some(merchant) => {
                 view! { <MerchantLogo name=t.description.clone() merchant logo=t.logo.clone() /> }
@@ -180,17 +185,25 @@ pub fn Ledger(
             .collect();
             (!details.is_empty()).then(|| view! { <small>{details.join(" · ")}</small> })
         };
-        // Where the category picker opens, while it's open.
+        // Where the picker of categories or of envelopes opens, while it's open.
         let picking = RwSignal::new(None::<(i32, i32)>);
+        let picking_envelope = RwSignal::new(None::<(i32, i32)>);
         let before_picking = StoredValue::new(t.clone());
         let done_picking = move |others| {
             picking.set(None);
+            picking_envelope.set(None);
             before_picking.with_value(|was| current.with_untracked(|now| picked(was, now, others)));
         };
-        let pick = move |e: leptos::ev::MouseEvent| {
+        let open = move |e: leptos::ev::MouseEvent, picking: RwSignal<Option<(i32, i32)>>| {
             e.prevent_default();
             before_picking.set_value(current.get_untracked());
             picking.set(Some((e.client_x(), e.client_y())));
+        };
+        let pick = move |e| open(e, picking);
+        let pick_envelope = move |e| {
+            if untrack(has_envelopes) {
+                open(e, picking_envelope);
+            }
         };
         let category = move || {
             let t = current.get();
@@ -232,6 +245,31 @@ pub fn Ledger(
                 .into_any(),
             }
         };
+        let envelope = move || match current.get().envelope {
+            Some(e) => view! {
+                <a
+                    href=format!("/?envelope={}", e.id)
+                    title="Right-click to change"
+                    on:click=move |e| {
+                        if touch() {
+                            pick_envelope(e);
+                        }
+                    }
+                >
+                    {e.name}
+                </a>
+            }
+            .into_any(),
+            None => has_envelopes()
+                .then(|| {
+                    view! {
+                        <button class="add" on:click=pick_envelope>
+                            "Add envelope"
+                        </button>
+                    }
+                })
+                .into_any(),
+        };
         view! {
             <tr class="row" class:pending=t.pending>
                 <td class="name">
@@ -266,7 +304,23 @@ pub fn Ledger(
                             })
                     }}
                 </td>
-                <td class="envelope">{t.envelope.as_ref().map(|b| link("envelope", b))}</td>
+                <td class="envelope" on:contextmenu=pick_envelope>
+                    {envelope}
+                    {move || {
+                        picking_envelope
+                            .get()
+                            .map(|at| {
+                                view! {
+                                    <PickEnvelope
+                                        t=current
+                                        envelopes=untrack(move || known.choices()).envelopes
+                                        at
+                                        close=move || done_picking(false)
+                                    />
+                                }
+                            })
+                    }}
+                </td>
                 <td class="account">{t.account.clone()}</td>
                 <td class="number"><Amount cents=t.amount_cents /></td>
                 <td class="tools">
@@ -477,18 +531,8 @@ fn Pick(
     /// Called with whether other transactions may have changed too.
     close: impl Fn(bool) + Copy + 'static,
 ) -> impl IntoView {
-    let dialog = NodeRef::<leptos::html::Dialog>::new();
-    Effect::new(move || {
-        let Some(d) = dialog.get() else { return };
-        let _ = d.show_modal();
-        place(&d, at);
-    });
-    // Closing the dialog puts the focus back, then `on:close` takes it off the page.
-    let shut = move || {
-        if let Some(d) = dialog.get_untracked() {
-            d.close();
-        }
-    };
+    let dialog = NodeRef::new();
+    let shut = move || shut(dialog);
     let exempt = RwSignal::new(t.with_untracked(|t| t.edits.exempt));
     let transfer = RwSignal::new(t.with_untracked(|t| t.transfer));
     let others = StoredValue::new(false);
@@ -645,24 +689,12 @@ fn Pick(
     let title = t.with_untracked(|t| t.description.clone());
     let cents = t.with_untracked(|t| t.amount_cents);
     view! {
-        <dialog
-            node_ref=dialog
+        <Sheet
+            dialog
             class="sheet pick"
-            aria-label=format!("Category of {title}")
-            on:close=move |_| close(others.get_value())
-            on:click=move |e| {
-                // On the dialog itself, not in it: that's the backdrop, as it has no padding.
-                if e.target() == e.current_target() {
-                    shut();
-                }
-            }
-            on:contextmenu=move |e| {
-                e.prevent_default();
-                e.stop_propagation();
-                if e.target() == e.current_target() {
-                    shut();
-                }
-            }
+            label=format!("Category of {title}")
+            at
+            close=move || close(others.get_value())
         >
             <header>
                 <strong>{title.clone()}</strong>
@@ -700,6 +732,129 @@ fn Pick(
             {merchant}
             {recent}
             <div class="tree">{folders}</div>
+        </Sheet>
+    }
+}
+
+/// Every envelope at once, by group, so that one click puts the transaction in it.
+#[component]
+fn PickEnvelope(
+    t: RwSignal<Transaction>,
+    mut envelopes: Vec<Label>,
+    at: (i32, i32),
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoView {
+    let dialog = NodeRef::new();
+    let current = t.with_untracked(|t| t.envelope.as_ref().map(|e| e.id.clone()));
+    let save = Action::new_local(move |id: &String| {
+        let was = t.get_untracked();
+        let edits = Edits {
+            envelope_id: Some(id.clone()),
+            ..was.edits
+        };
+        async move {
+            t.set(api::put(&format!("/api/transactions/{}/edits", was.id), &edits).await?);
+            shut(dialog);
+            Ok::<_, String>(())
+        }
+    });
+    envelopes.retain(|e| !e.archived || Some(&e.id) == current.as_ref());
+    // As on the Envelopes page.
+    envelopes.sort_by_cached_key(|e| (e.folder.is_none(), e.folder.as_deref().map(group_order)));
+    let grouped = envelopes.iter().any(|e| e.folder.is_some());
+    let choice = |e: &Label| {
+        let id = e.id.clone();
+        let is_current = Some(&id) == current.as_ref();
+        view! {
+            <button
+                aria-current=is_current.then_some("true")
+                disabled=move || save.pending().get()
+                on:click=move |_| {
+                    if is_current {
+                        return shut(dialog);
+                    }
+                    save.dispatch_local(id.clone());
+                }
+            >
+                {e.name.clone()}
+            </button>
+        }
+    };
+    let groups = envelopes
+        .chunk_by(|a, b| a.folder == b.folder)
+        .map(|group| {
+            let name = group[0].folder.clone().unwrap_or("No group".into());
+            view! {
+                <section>
+                    {grouped.then(|| view! { <h3>{name}</h3> })}
+                    {group.iter().map(choice).collect_view()}
+                </section>
+            }
+        })
+        .collect_view();
+    let title = t.with_untracked(|t| t.description.clone());
+    let cents = t.with_untracked(|t| t.amount_cents);
+    view! {
+        <Sheet
+            dialog
+            class="sheet pick pick-envelope"
+            label=format!("Envelope of {title}")
+            at
+            close
+        >
+            <header>
+                <strong>{title.clone()}</strong>
+                <Amount cents />
+            </header>
+            {move || save.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            <div class="tree">{groups}</div>
+        </Sheet>
+    }
+}
+
+/// Closing the dialog puts the focus back, then its `on:close` takes it off the page.
+fn shut(dialog: NodeRef<leptos::html::Dialog>) {
+    if let Some(d) = dialog.get_untracked() {
+        d.close();
+    }
+}
+
+/// A picker's dialog, at the pointer. A click outside closes it.
+#[component]
+fn Sheet(
+    dialog: NodeRef<leptos::html::Dialog>,
+    class: &'static str,
+    label: String,
+    at: (i32, i32),
+    close: impl Fn() + 'static,
+    children: Children,
+) -> impl IntoView {
+    Effect::new(move || {
+        let Some(d) = dialog.get() else { return };
+        let _ = d.show_modal();
+        place(&d, at);
+    });
+    view! {
+        <dialog
+            node_ref=dialog
+            class=class
+            aria-label=label
+            on:close=move |_| close()
+            on:click=move |e| {
+                // On the dialog itself, not in it: that's the backdrop, as it has no padding.
+                if e.target() == e.current_target() {
+                    shut(dialog);
+                }
+            }
+            on:contextmenu=move |e| {
+                e.prevent_default();
+                e.stop_propagation();
+                if e.target() == e.current_target() {
+                    shut(dialog);
+                }
+            }
+        >
+            {children()}
         </dialog>
     }
 }

@@ -740,12 +740,12 @@ td.name > div {
   color: var(--muted);
   font-size: 14px;
 }
-.category > :not(dialog), .envelope > *, .account {
+.category > :not(dialog), .envelope > :not(dialog), .account {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.category > :not(dialog), .envelope > * {
+.category > :not(dialog), .envelope > :not(dialog) {
   display: inline-block;
   max-width: 100%;
   vertical-align: middle;
@@ -766,7 +766,7 @@ td.name > div {
   color: oklch(var(--tint-ink) var(--hue));
 }
 .category a.tinted:hover { box-shadow: 0 0 0 2px oklch(var(--tint-ink) var(--hue) / 45%); }
-.category > button {
+.category > button, .envelope > button {
   height: auto;
   min-height: 32px;
   margin-left: -9px;
@@ -778,7 +778,7 @@ td.name > div {
   font-weight: 400;
   text-align: left;
 }
-.category > button:hover { border-color: var(--line); }
+.category > button:hover, .envelope > button:hover { border-color: var(--line); }
 .pending td.name, .pending .amount { font-weight: 400; }
 .pending .logo { opacity: 0.6; }
 
@@ -959,6 +959,18 @@ td.name > div {
     line-height: 20px;
   }
   .tree section { margin-bottom: 6px; }
+}
+
+/* The envelopes' picker has no colors: a group's own is only a stripe on its page. */
+.pick-envelope { width: min(620px, 100vw - 16px); }
+.pick-envelope .tree { padding-top: 2px; columns: 3 150px; }
+.pick-envelope section:only-child { break-inside: auto; }
+.pick-envelope h3 { color: var(--muted); }
+.pick-envelope .tree button { border-left: 2px solid var(--line); }
+.pick-envelope button:hover, .pick-envelope button[aria-current] {
+  background: var(--band);
+  box-shadow: none;
+  color: var(--ink);
 }
 
 /* The dialog that chooses a merchant's logo. */
@@ -1417,7 +1429,7 @@ td.name > div {
   }
   .ledger .row .category, .ledger .row .envelope, .ledger .row .account { order: 3; }
   /* An empty one would take up a line: the edit form can add it. */
-  .ledger .row td:empty, .ledger .row .note:has(.add) { display: none; }
+  .ledger .row td:empty, .ledger .row .note:has(.add), .ledger .row .envelope:has(.add) { display: none; }
 
   /* A dialog is a sheet, with room for a thumb. */
   .sheet {

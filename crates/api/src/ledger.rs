@@ -125,7 +125,7 @@ pub enum LabelKind {
 pub struct Label {
     pub id: String,
     pub name: String,
-    /// The group a category is in. `None` for the others.
+    /// The folder a category is in, or an envelope's group. `None` for merchants.
     pub folder: Option<String>,
     /// A merchant's, if it has one.
     pub logo: Option<Logo>,

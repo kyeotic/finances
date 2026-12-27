@@ -298,3 +298,14 @@ pub struct Deposit {
     pub date: String,
     pub cents: i64,
 }
+
+/// A name without case, emoji and punctuation, to compare and sort by.
+pub fn plain(name: &str) -> String {
+    let letters = name.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// Where a group's name puts it. An emoji before it doesn't change its place.
+pub fn group_order(name: &str) -> (String, String) {
+    (plain(name), name.into())
+}

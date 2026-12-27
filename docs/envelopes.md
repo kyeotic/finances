@@ -32,6 +32,9 @@ It's the first of these that there is (`envelope!` in `store/ledger.rs`), worked
 Merchants and categories have no say in transfers because purchases on a card count on the day they were
 made, so paying the card's bill would count them twice.
 
+The user chooses the first with a right-click on the transaction's envelope, or under **Edit**, where **Default**
+ends it.
+
 An envelope can have several categories and merchants. Each of those has one envelope at most, and a change
 holds from the day it's made. Beacon's Free-to-Spend is the money that is in no envelope, which KyFy calls
 [safe to spend](safe-to-spend.md). It's a row in `envelopes`, so that a transaction can be put there, but it

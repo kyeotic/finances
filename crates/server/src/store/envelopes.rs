@@ -9,7 +9,7 @@ use crate::matching::PENDING_DAYS;
 use finances_api::envelopes::{
     BucketPlan, CardEnvelope, Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames,
     EnvelopeSettings, Envelopes, Frequency, Funding, Group, Move, Payer, PlannedBucket, Repeat,
-    Rule, Schedule, ScheduleSettings, Target,
+    Rule, Schedule, ScheduleSettings, Target, group_order, plain,
 };
 use finances_api::ledger::{LabelKind, LabelName, LabelRef};
 use finances_sql::{Row, Sql, Stmt, params};
@@ -337,12 +337,6 @@ fn check(target: Option<&Target>, rule: Option<&Rule>) -> Res<()> {
     }
 }
 
-/// A name without case, emoji and punctuation, to compare and sort by.
-fn plain(name: &str) -> String {
-    let letters = name.chars().filter(|c| c.is_alphanumeric());
-    letters.flat_map(char::to_lowercase).collect()
-}
-
 /// A group's name as it's written in the others in it: `?` is the user, and then the name.
 const GROUP: &str = "(SELECT name FROM envelope_groups WHERE user_id = ? AND name = ?)";
 
@@ -357,11 +351,6 @@ fn make_group(user_id: &str, name: &str) -> Stmt {
         "INSERT INTO envelope_groups (id, user_id, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         params![id(), user_id, name],
     )
-}
-
-/// Where a group's name puts it. An emoji before it doesn't change its place.
-fn group_order(name: &str) -> (String, String) {
-    (plain(name), name.into())
 }
 
 /// Put new names in `all`, by the same keys. No two can have the same one.
@@ -2055,6 +2044,14 @@ mod tests {
             };
             all.envelopes.into_iter().map(one).collect::<Vec<_>>()
         };
+
+        // What a transaction's envelope is chosen from: by name, each with its group.
+        let labels = db.labels(&user, LabelKind::Envelopes, false).await.unwrap();
+        let labels: Vec<_> = labels
+            .iter()
+            .map(|l| (l.name.as_str(), l.folder.as_deref()))
+            .collect();
+        assert_eq!(labels[..2], [("Books", None), ("Cinema", Some("Fun"))]);
 
         let before = list().await;
         for wrong in [

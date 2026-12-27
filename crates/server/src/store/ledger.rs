@@ -948,10 +948,10 @@ impl Database {
 
     pub async fn labels(&self, user_id: &str, kind: LabelKind, sandbox: bool) -> Res<Vec<Label>> {
         let (table, _, column) = table(kind);
-        let (folder, last_set_at) = if kind == LabelKind::Categories {
-            ("l.folder", "l.last_set_at")
-        } else {
-            ("NULL", "NULL")
+        let (folder, last_set_at, order) = match kind {
+            LabelKind::Categories => ("l.folder", "l.last_set_at", "l.folder, l.name"),
+            LabelKind::Envelopes => ("l.group_name", "NULL", "l.name"),
+            LabelKind::Merchants => ("NULL", "NULL", "l.name"),
         };
         let label = match kind {
             LabelKind::Merchants => format!("COALESCE(t.user_{column}, t.{column})"),
@@ -975,7 +975,7 @@ impl Database {
                      LEFT JOIN (SELECT {label} AS label, COUNT(*) AS n, SUM(t.amount_cents) AS total \
                        FROM transactions t JOIN accounts a ON a.id = t.account_id \
                        WHERE t.user_id = ?1 AND t.live = 1 AND a.sandbox <= ?2 GROUP BY 1) s ON s.label = l.id \
-                     WHERE l.user_id = ?1 ORDER BY {folder}, l.name"
+                     WHERE l.user_id = ?1 ORDER BY {order}"
                 ),
                 params![user_id, sandbox],
             ))

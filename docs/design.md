@@ -5,7 +5,7 @@ applies everywhere. Each area has a page of its own: read one only when you chan
 
 | Page | Read it when you change |
 |---|---|
-| [`design/transactions.md`](design/transactions.md) | the transaction list, its filters, day groups, names, notes and logos, or the edit form |
+| [`design/transactions.md`](design/transactions.md) | the transaction list, its filters, day groups, names, notes, envelope picker and logos, or the edit form |
 | [`design/categories.md`](design/categories.md) | the category picker, folder colors or recent categories |
 | [`design/transfers.md`](design/transfers.md) | how internal transfers are shown, marked or filtered |
 | [`design/webhooks.md`](design/webhooks.md) | the webhooks on `/accounts` |
