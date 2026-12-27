@@ -45,10 +45,10 @@ Its balances are forgotten, so they no longer count as safe to spend.
 ## Fetching transactions
 
 The server asks Plaid for what changed at each bank since the last time (`/transactions/sync`), when it
-starts and then every 5 minutes, for every user. **Get new transactions** on `/accounts` (`POST
-/api/plaid/sync`) does it right away. `/accounts` shows when each bank was last fetched, when Plaid itself
-last heard from it, and why a fetch failed. A fetch whose [balances](safe-to-spend.md#balances) fail still
-counts, as the transactions are in.
+starts and then on a timer, for every user. `FETCH_EVERY` in `crates/server/src/plaid.rs` is the only place
+that says how often. **Get new transactions** on `/accounts` (`POST /api/plaid/sync`) does it right away.
+`/accounts` shows when each bank was last fetched, when Plaid itself last heard from it, and why a fetch
+failed. A fetch whose [balances](safe-to-spend.md#balances) fail still counts, as the transactions are in.
 
 Fetching is part of the monthly fee. It only collects what Plaid has: Plaid checks a bank by itself, usually
 one to four times a day. Each fetch makes three requests for a bank, and Plaid allows

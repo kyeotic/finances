@@ -3,7 +3,7 @@
 //! It uses Hosted Link: the browser goes to a page on Plaid's site and comes back to `/accounts`, so
 //! the UI loads nothing from another origin. The server then asks Plaid for the session's result and
 //! exchanges its public token. Plaid's webhook would deliver it too, but Cloudflare Access is in the
-//! way. For the same reason the server fetches transactions every few minutes, instead of when Plaid has
+//! way. For the same reason the server fetches transactions on a timer, instead of when Plaid has
 //! new ones.
 //!
 //! The access token never leaves the server, and the database only holds it sealed with
@@ -35,7 +35,7 @@ const PUBLIC_TOKEN_SECS: i64 = 30 * 60;
 /// The most history Plaid gives. It can't be raised once an item is linked.
 const HISTORY_DAYS: u32 = 730;
 /// Fetching is part of the monthly fee, and far below Plaid's limit of 15 requests a minute for each bank.
-const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
+const FETCH_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Plaid. Off unless `PLAID_ENV` is set.
 #[derive(Args, Clone)]

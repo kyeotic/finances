@@ -475,7 +475,7 @@ fn row(
                 <p>
                     "Plaid charges a fee for each hard refresh, on top of the monthly one, even if there's nothing new. \
                     It makes Plaid check the bank now for transactions and balances. KyFy already gets what Plaid has \
-                    every 5 minutes, for free."
+                    by itself."
                 </p>
                 <div class="bar">
                     <button
