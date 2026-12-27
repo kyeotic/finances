@@ -13,6 +13,9 @@ over, which is green, or red below zero. He wants them smaller than what's safe 
 income's own page only there. Income and envelopes have a header each, because income isn't an envelope: when the
 page's title was "Envelopes", income under it was misleading, and it moved to the bottom for a day.
 
+He asked for safe to spend here too: "when adjusting budgets, it's important to see the safe to spend change". It's a
+small card between the title and the income, and not the panel of the [home page](safe-to-spend.md).
+
 He had asked for the money in all envelopes right under the title, without a label, and for a button to edit and one
 to add on the far right. They are at the header of the envelopes now, as they say nothing about income. The second
 button is a plus without a word. It opens a dialog with two tabs, for an envelope and for a group. An envelope's
@@ -22,6 +25,8 @@ didn't like.
 Chosen while building it:
 
 - The address is `/budget`. The old one, `/envelopes`, leads there, also to an income's page.
+- The card with safe to spend stays at the top of the screen as the page scrolls, because the envelope one edits may be
+  far down. It has the number alone, red or gray as on the home page, which says why.
 - Income has a plus as well. Without any income, a button with words takes its place.
 - Under an income's name is only the day its next deposit is expected.
 - What was typed as the name stays when one changes tabs, and the dialog keeps its height, so that the tabs stay

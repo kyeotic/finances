@@ -1,7 +1,7 @@
-//! How much money is safe to spend, and what that's made of: the top of `/`.
+//! How much money is safe to spend, and what that's made of: the top of `/`, and a card on `/budget`.
 
 use crate::accounts::full_name;
-use crate::{money, when};
+use crate::{api, money, when};
 use finances_api::spending::{AccountBalance, SafeToSpend};
 use leptos::prelude::*;
 
@@ -16,6 +16,41 @@ fn is_old(a: &AccountBalance) -> bool {
 
 fn name(a: &AccountBalance) -> String {
     full_name(&a.name, &a.institution, &a.mask)
+}
+
+pub async fn load() -> Result<SafeToSpend, String> {
+    api::get(&format!("/api/safe-to-spend?day={}", when::today())).await
+}
+
+/// The number itself.
+fn number(safe: &SafeToSpend) -> impl IntoView + use<> {
+    let old = safe.checking.iter().any(is_old);
+    view! {
+        <p
+            class="safe"
+            class:out=safe.cents.is_some_and(|c| c < 0)
+            class:unsure=old || safe.cents.is_none()
+        >
+            {safe.cents.map_or("Not known yet".into(), money)}
+        </p>
+    }
+}
+
+/// A small card with only the number, to watch while the envelopes change.
+#[component]
+pub fn SafeNow(safe: LocalResource<Result<SafeToSpend, String>>) -> impl IntoView {
+    view! {
+        <div class="safe-now">
+            <div role="status">
+                <span>"Safe to spend"</span>
+                {move || match safe.get() {
+                    None => view! { <p class="safe unsure">"…"</p> }.into_any(),
+                    Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
+                    Some(Ok(safe)) => number(&safe).into_any(),
+                }}
+            </div>
+        </div>
+    }
 }
 
 /// A panel with the number, and what it's made of folded away under it.
@@ -34,15 +69,8 @@ pub fn Spending(safe: LocalResource<Result<SafeToSpend, String>>) -> impl IntoVi
                 Some(Ok(safe)) => {
                     // The number is as old as the oldest balance in it.
                     let as_of = safe.checking.iter().filter_map(|a| a.as_of.as_deref()).min().map(when::lately);
-                    let old = safe.checking.iter().any(is_old);
                     view! {
-                        <p
-                            class="safe"
-                            class:out=safe.cents.is_some_and(|c| c < 0)
-                            class:unsure=old || safe.cents.is_none()
-                        >
-                            {safe.cents.map_or("Not known yet".into(), money)}
-                        </p>
+                        {number(&safe)}
                         <button
                             class="icon fold"
                             title="What it's made of"

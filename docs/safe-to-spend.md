@@ -1,7 +1,8 @@
 # Safe to spend
 
-The number on top of the home page is what's in checking, less what's in envelopes. `safe_to_spend` in
-`crates/server/src/store/spending.rs` works it out on every read, and nothing stores it.
+The number on top of the home page, and in a small card on `/budget`, is what's in checking, less what's in
+envelopes. `safe_to_spend` in `crates/server/src/store/spending.rs` works it out on every read, and nothing
+stores it.
 
 With made-up amounts: $2,400 in checking, and envelopes of $700, $250, $200 and one that is $20 overspent.
 2,400 − 700 − 250 − 200 − 0 = $1,250.

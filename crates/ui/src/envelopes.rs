@@ -2,6 +2,7 @@
 
 use crate::buckets::BeaconBuckets;
 use crate::ledger::{Choices, Choose, Known, category_name};
+use crate::spending::{self, SafeNow};
 use crate::{Amount, Nav, api, money, when};
 use finances_api::envelopes::{
     Deposit, Entry, EntryKind, Envelope, EnvelopeFunding, EnvelopeNames, EnvelopeSettings,
@@ -208,7 +209,11 @@ pub fn BudgetPage() -> impl IntoView {
     });
     let categories = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/categories"));
     let merchants = LocalResource::new(|| api::get::<Vec<Label>>("/api/labels/merchants"));
-    let refresh = move || list.refetch();
+    let safe = LocalResource::new(spending::load);
+    let refresh = move || {
+        list.refetch();
+        safe.refetch();
+    };
     let open = RwSignal::new(None::<String>);
     let folded = folded_groups();
     let adding = RwSignal::new(false);
@@ -274,10 +279,12 @@ pub fn BudgetPage() -> impl IntoView {
 
     view! {
         <Nav />
-        <main class="page">
+        <main class="page budget">
+            <h1>"Budget"</h1>
+            <SafeNow safe />
             {move || match list.get() {
-                None => view! { <h1>"Budget"</h1> <p class="empty">"Loading…"</p> }.into_any(),
-                Some(Err(e)) => view! { <h1>"Budget"</h1> <p role="alert">{e}</p> }.into_any(),
+                None => view! { <p class="empty">"Loading…"</p> }.into_any(),
+                Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
                 Some(Ok(all)) => {
                     let held: i64 = all.envelopes.iter().filter(|e| !e.archived).filter_map(|e| e.balance_cents).sum();
                     let categories = categories.get().and_then(Result::ok).unwrap_or_default();
@@ -318,7 +325,6 @@ pub fn BudgetPage() -> impl IntoView {
                             })
                     };
                     view! {
-                        <h1>"Budget"</h1>
                         <Schedules schedules adds refresh />
                         <div class="head section">
                             <div>

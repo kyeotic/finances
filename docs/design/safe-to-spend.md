@@ -20,6 +20,7 @@ kyeotic asked for the number, and settled what's in it:
 Chosen while building it:
 
 - The name at the top of every page leads to it.
+- A small card on [`/budget`](envelopes.md#the-page) has the number as well.
 - A list with only one envelope's transactions has [that envelope](envelopes.md#one-envelope) in its place.
 - The panel is as white as the others.
 - The toggle starts closed. When an envelope is overspent, it says that it counts as zero, because the total

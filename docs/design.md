@@ -10,7 +10,7 @@ applies everywhere. Each area has a page of its own: read one only when you chan
 | [`design/transfers.md`](design/transfers.md) | how internal transfers are shown, marked or filtered |
 | [`design/webhooks.md`](design/webhooks.md) | the webhooks on `/accounts` |
 | [`design/envelopes.md`](design/envelopes.md) | the Budget page, envelopes, income or funding rules |
-| [`design/safe-to-spend.md`](design/safe-to-spend.md) | the number on top of the home page, or how accounts are marked as checking or savings |
+| [`design/safe-to-spend.md`](design/safe-to-spend.md) | the number on top of the home page and on the Budget page, or how accounts are marked as checking or savings |
 | [`design/reports.md`](design/reports.md) | a report, or the list of transactions it opens |
 
 Each section starts with what kyeotic asked for. The rest was chosen while building it, and is easier to

@@ -4,11 +4,10 @@ use crate::envelopes::OneEnvelope;
 use crate::ledger::{Choose, Known, Ledger, category_name};
 use crate::logo::Logo;
 use crate::pull::Pull;
-use crate::spending::Spending;
+use crate::spending::{self, Spending};
 use crate::{Amount, Nav, api, update, when};
 use finances_api::envelopes::Envelopes;
 use finances_api::ledger::{Duplicate, Pair, Transaction, Transactions};
-use finances_api::spending::SafeToSpend;
 use futures_util::future::try_join5;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_query_map};
@@ -40,10 +39,7 @@ pub fn Home() -> impl IntoView {
         }
         params.to_query_string()
     };
-    let load_safe = || async {
-        api::get::<SafeToSpend>(&format!("/api/safe-to-spend?day={}", when::today())).await
-    };
-    let safe = LocalResource::new(load_safe);
+    let safe = LocalResource::new(spending::load);
     let list_url = move || {
         let offset = filter("offset");
         format!(
@@ -93,7 +89,7 @@ pub fn Home() -> impl IntoView {
         let url = untrack(list_url);
         let saved = api::saved();
         let (new_safe, new_list, new_known, new_envelopes, new_duplicates) = try_join5(
-            load_safe(),
+            spending::load(),
             load_list(url.clone()),
             Known::fetch(),
             load_envelopes(by_envelope.get_untracked()),

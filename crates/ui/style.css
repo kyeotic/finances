@@ -173,6 +173,33 @@ nav a[aria-current="page"] {
 /* Income and envelopes, each under a header of its own. */
 .head.section { align-items: center; margin: 28px 0 12px; }
 .head.section h2 { margin: 0; font-size: 22px; }
+/* What's safe to spend stays in view on the Budget page, above the headings of the groups. The paper around the card
+   hides what scrolls under it. */
+.budget { --card: 66px; }
+.safe-now {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: var(--card);
+  margin: 8px -24px -8px;
+  padding: 8px 24px;
+  background: var(--paper);
+}
+.safe-now > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 100%;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-weight: 600;
+}
+.safe-now p { margin: 0; }
+.safe-now .safe { font-size: 22px; letter-spacing: -0.02em; }
 /* What is in all envelopes, under their header. */
 .held {
   margin: 4px 0 0;
@@ -722,7 +749,8 @@ html:has(.pull) { overscroll-behavior-y: contain; }
 }
 :root:has(.ghost) { cursor: grabbing; }
 .nothing button { margin-left: 8px; }
-.envelopes tbody { scroll-margin-top: 16px; }
+.envelopes tbody { scroll-margin-top: calc(var(--card, 0px) + 16px); }
+.budget .heading th { top: var(--card); }
 .envelopes .folded:last-child .heading th {
   border-end-start-radius: 13px;
   border-end-end-radius: 13px;
@@ -742,7 +770,7 @@ html:has(.pull) { overscroll-behavior-y: contain; }
 .beacon .plan { margin-top: 12px; }
 .envelopes tr:has(+ .editing) td { border-bottom-color: transparent; }
 /* A new envelope's form scrolls into view, with its name and group above it. */
-.envelopes .editing { scroll-margin-top: 150px; }
+.envelopes .editing { scroll-margin-top: calc(var(--card, 0px) + 150px); }
 .envelopes .editing .edit + .move, .one-envelope .edit + .move { margin-top: 18px; }
 .archived { margin-top: 28px; }
 .archived summary {
@@ -1494,6 +1522,7 @@ td.name > div {
     scroll-margin-inline: 16px;
   }
   .page { padding: 20px 16px 48px; }
+  .safe-now { margin-inline: -16px; padding-inline: 16px; }
   h1 { font-size: 27px; }
   .summary { gap: 8px 24px; }
   .summary dd { font-size: 16px; }
