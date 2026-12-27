@@ -58,9 +58,9 @@ pub fn Accounts() -> impl IntoView {
     });
     let link_failed = move || link.value().get().and_then(Result::err);
 
-    let set_kind = Action::new_local(move |(id, kind): &(String, AccountKind)| {
+    let set_account = Action::new_local(move |(id, settings): &(String, AccountSettings)| {
         let url = format!("/api/accounts/{id}");
-        let settings = AccountSettings { kind: *kind };
+        let settings = settings.clone();
         async move {
             let done = api::put::<_, ()>(&url, &settings).await;
             accounts.refetch();
@@ -174,7 +174,7 @@ pub fn Accounts() -> impl IntoView {
                                                 let envelopes = envelopes.get().and_then(Result::ok).unwrap_or_default();
                                                 card_envelope(a, envelopes, set_envelope)
                                             } else {
-                                                kind(a.id, a.kind, set_kind)
+                                                settings(a, set_account)
                                             }}
                                         </li>
                                     }
@@ -183,7 +183,8 @@ pub fn Accounts() -> impl IntoView {
                         </ul>
                         <p>
                             <small>
-                                "Only money in checking counts as safe to spend."
+                                "Only money in checking counts as safe to spend. If your bank leaves pending charges in \
+                                the balance, clear that box, and KyFy takes them out."
                                 {cards
                                     .then_some(
                                         " A card's envelope holds the money for its bill. When you choose one, \
@@ -195,7 +196,7 @@ pub fn Accounts() -> impl IntoView {
                         .into_any()
                 }
             }}
-            {move || set_kind.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
+            {move || set_account.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || envelopes.get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || set_envelope.value().get().and_then(Result::err).map(|e| view! { <p role="alert">{e}</p> })}
             {move || {
@@ -373,20 +374,33 @@ fn card_envelope(
     .into_any()
 }
 
-/// Whether an account's money is there to spend.
-fn kind(
-    id: String,
-    kind: AccountKind,
-    set: Action<(String, AccountKind), Result<(), String>>,
+/// Whether an account's money is there to spend, and if so, whether its balance needs pending charges taken out.
+fn settings(
+    account: Account,
+    set: Action<(String, AccountSettings), Result<(), String>>,
 ) -> AnyView {
+    let Account {
+        id,
+        kind,
+        pending_taken_out,
+        ..
+    } = account;
     let savings = kind == AccountKind::Savings;
+    let save = move |kind, pending_taken_out| {
+        let to = AccountSettings {
+            kind,
+            pending_taken_out,
+        };
+        set.dispatch_local((id.clone(), to));
+    };
+    let save_kind = save.clone();
     view! {
         <select
             class="kind"
             aria-label="Checking or savings"
             on:change=move |e| {
                 let to = if event_target_value(&e) == "savings" { AccountKind::Savings } else { AccountKind::Checking };
-                set.dispatch_local((id.clone(), to));
+                save_kind(to, pending_taken_out);
             }
         >
             <option value="checking" selected=!savings>
@@ -396,6 +410,19 @@ fn kind(
                 "Savings"
             </option>
         </select>
+        {(!savings)
+            .then(|| {
+                view! {
+                    <label class="check">
+                        <input
+                            type="checkbox"
+                            prop:checked=pending_taken_out
+                            on:change=move |e| save(kind, event_target_checked(&e))
+                        />
+                        "Bank takes pending charges out"
+                    </label>
+                }
+            })}
     }
     .into_any()
 }

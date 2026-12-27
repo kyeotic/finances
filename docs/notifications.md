@@ -44,9 +44,8 @@ the next syncs try again for a day.
 
 This matters for charges from no envelope: the others don't show it.
 
-- **The bank's balance may leave pending charges in.** Most banks take them off `available`. With one that doesn't, or
-  that only gives `current`, a purchase from checking lowers the balance only when it posts, so
-  safe to spend is too high until then.
+- **The bank's balance may leave pending charges in.** Then a purchase from checking lowers it only when it posts, and
+  safe to spend is too high until then, unless the user [says so](safe-to-spend.md#balances) on `/accounts`.
 - **The balance may be old**, if the bank wants a new login or its balances couldn't be fetched. After 2 days, when the app
   grays the number out, the notification says "(old balance)".
 - **A card without an [envelope](envelopes.md#credit-cards)** makes the number too high until its bill is paid: until

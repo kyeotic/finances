@@ -35,5 +35,7 @@ Chosen while building it:
   [pulling the page down](transactions.md#pulling-down-to-refresh) shows what KyFy has by now. The paid one is under each
   bank's times on `/accounts`, as those are what it changes, and he asked for a big warning. The bank's other
   two buttons stay side by side, so that going down the list never changes which one is under the pointer.
+- Whether the bank takes pending charges out of a balance is a checkbox under each checking account on `/accounts`.
+  kyeotic asked for it, and for it to be on by default. Savings and cards don't have it, as their balance isn't used.
 - The choice of checking or savings is beside each account on `/accounts`. A card has its
   [envelope](envelopes.md#credit-cards) there.

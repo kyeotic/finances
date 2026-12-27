@@ -27,5 +27,10 @@ Each sync also saves what Plaid has for the bank's accounts, after its transacti
 - `/accounts/get` has the balances. `/accounts/balance/get` would ask the bank itself, but each call costs
   money. So does a [hard refresh](plaid.md#fetching-transactions), which renews these too.
 
-`available` counts, or `current` if the bank gives no other. `available` normally has pending charges taken
-off, as the envelopes do. The balances of cards, loans and investments aren't kept.
+`available` counts, or `current` if the bank gives no other. The balances of cards, loans and investments
+aren't kept.
+
+`available` normally has pending charges taken out, as the envelopes do. If a bank leaves them in, the user clears
+**Bank takes pending charges out** at that account on `/accounts` (`accounts.pending_taken_out`), and
+`safe_to_spend` takes them out: all money that leaves the account and is pending, also transfers and payments to
+cards. Pending deposits aren't added.

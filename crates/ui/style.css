@@ -1205,13 +1205,13 @@ td.name > div {
   font-size: 15px;
   font-weight: 400;
 }
-.edit .check, .pick .check, .one-envelope > .check {
+.edit .check, .pick .check, .one-envelope > .check, .accounts .check {
   display: flex;
   gap: 9px;
   align-items: center;
   cursor: pointer;
 }
-.edit .check input, .pick .check input, .one-envelope > .check input {
+.edit .check input, .pick .check input, .one-envelope > .check input, .accounts .check input {
   width: 18px;
   height: 18px;
   margin: 0;
@@ -1468,6 +1468,16 @@ td.name > div {
   align-items: center;
 }
 .list label select { margin-left: auto; }
+.accounts li { flex-wrap: wrap; }
+.accounts li > a { flex: 1; }
+/* A line of its own, under the account's name. */
+.accounts .check {
+  flex: 1 0 100%;
+  flex-wrap: nowrap;
+  order: 2;
+  font-size: 14px;
+  font-weight: 400;
+}
 
 /* A webhook's form opens under it. */
 .webhooks li { flex-wrap: wrap; }
@@ -1690,8 +1700,7 @@ td.name > div {
   .filters form.bar { flex: 1 1 100%; }
   .filters form.bar input { flex: 1 1 110px; min-width: 0; }
   .list label select { width: 100%; }
-  .accounts li { flex-wrap: wrap; gap: 6px 12px; }
-  .accounts li > a { flex: 1; }
+  .accounts li { gap: 6px 12px; }
   .kind { width: 160px; }
   .accounts li > small { order: 1; }
   .banks li { gap: 14px 8px; padding: 18px 16px; }

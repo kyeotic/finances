@@ -11,6 +11,8 @@ pub struct Account {
     /// Its last digits.
     pub mask: Option<String>,
     pub kind: AccountKind,
+    /// The balance that the bank gives already has pending charges taken out.
+    pub pending_taken_out: bool,
     /// The one that holds the money for its bill, if it's a card.
     pub envelope: Option<LabelRef>,
     pub transactions: u64,
@@ -26,10 +28,13 @@ pub enum AccountKind {
     Card,
 }
 
-/// `PUT /api/accounts/{id}`: whether it's checking or savings.
+/// `PUT /api/accounts/{id}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountSettings {
+    /// Checking or savings.
     pub kind: AccountKind,
+    /// See [`Account::pending_taken_out`].
+    pub pending_taken_out: bool,
 }
 
 /// An account at a source that isn't matched to one of ours yet. `GET /api/accounts/unassigned`

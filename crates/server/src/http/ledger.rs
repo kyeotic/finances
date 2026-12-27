@@ -86,9 +86,7 @@ async fn set_account(
     Path(id): Path<String>,
     Json(settings): Json<AccountSettings>,
 ) -> Answer<()> {
-    Ok(Json(
-        s.db.set_account_kind(&me.uid, &id, settings.kind).await?,
-    ))
+    Ok(Json(s.db.set_account(&me.uid, &id, &settings).await?))
 }
 
 async fn safe_to_spend(

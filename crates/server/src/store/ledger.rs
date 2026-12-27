@@ -886,7 +886,7 @@ impl Database {
                 format!(
                     "SELECT a.id, a.name, a.institution, a.mask, \
                      (SELECT COUNT(*) FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.live = 1), {KIND}, \
-                     e.id, e.name FROM accounts a LEFT JOIN envelopes e ON e.id = \
+                     e.id, e.name, a.pending_taken_out FROM accounts a LEFT JOIN envelopes e ON e.id = \
                        (SELECT cd.envelope_id FROM card_envelopes cd WHERE cd.account_id = a.id ORDER BY cd.since DESC LIMIT 1) \
                      WHERE a.user_id = ? AND a.sandbox <= ? ORDER BY a.institution, a.name, a.id"
                 ),
@@ -901,6 +901,7 @@ impl Database {
                     institution: r.opt_str(2)?,
                     mask: r.opt_str(3)?,
                     kind: kind(&r.str(5)?),
+                    pending_taken_out: r.bool(8)?,
                     envelope: label(r, 6)?,
                     transactions: r.u64(4)?,
                 })

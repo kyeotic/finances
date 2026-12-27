@@ -1,7 +1,7 @@
 //! What's in the accounts, and how much of it is safe to spend (docs/safe-to-spend.md).
 
 use super::{Database, Res, StoreError};
-use finances_api::ledger::AccountKind;
+use finances_api::ledger::{AccountKind, AccountSettings};
 use finances_api::spending::{AccountBalance, EnvelopeBalance, SafeToSpend};
 use finances_sql::{Sql, Stmt, params};
 
@@ -36,21 +36,26 @@ fn kind_name(kind: AccountKind) -> &'static str {
 }
 
 impl Database {
-    pub async fn set_account_kind(
+    pub async fn set_account(
         &self,
         user_id: &str,
         account_id: &str,
-        to: AccountKind,
+        to: &AccountSettings,
     ) -> Res<()> {
-        if to == AccountKind::Card {
+        if to.kind == AccountKind::Card {
             return Err(StoreError::Invalid(
                 "an account is either checking or savings".into(),
             ));
         }
         let changed = self
             .exec(vec![Stmt::new(
-                "UPDATE accounts SET user_kind = ? WHERE id = ? AND user_id = ?",
-                params![kind_name(to), account_id, user_id],
+                "UPDATE accounts SET user_kind = ?, pending_taken_out = ? WHERE id = ? AND user_id = ?",
+                params![
+                    kind_name(to.kind),
+                    to.pending_taken_out,
+                    account_id,
+                    user_id
+                ],
             )])
             .await?;
         if changed == [0] {
@@ -120,7 +125,10 @@ impl Database {
             .db
             .query(Stmt::new(
                 format!(
-                    "SELECT a.id, a.name, a.institution, a.mask, s.balance_cents, \
+                    "SELECT a.id, a.name, a.institution, a.mask, \
+                       s.balance_cents + CASE WHEN a.pending_taken_out THEN 0 ELSE \
+                         (SELECT COALESCE(SUM(t.amount_cents), 0) FROM transactions t WHERE t.user_id = a.user_id \
+                            AND t.account_id = a.id AND t.live = 1 AND t.pending = 1 AND t.amount_cents < 0) END, \
                        COALESCE(i.last_successful_update, i.created_at), COALESCE(i.needs_login, 0) \
                      FROM accounts a \
                      LEFT JOIN account_sources s ON s.id = (SELECT b.id FROM account_sources b \
@@ -489,6 +497,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_charges_are_taken_out_if_the_bank_doesnt() {
+        let (db, user, item) = setup().await;
+        bank_says(&db, &user, &item, 100_000).await;
+        envelope(&db, &user, "Groceries", 20_000).await;
+        let pending = |account, cents, text, envelope| NewReport {
+            pending: true,
+            ..on(account, 9, cents, text, envelope)
+        };
+        for r in [
+            pending("Checking", -3_000, "store", Some("Groceries")),
+            pending("Checking", -500, "cafe", None),
+            pending("Checking", 40_000, "refund", None),
+            pending("Savings", -7_000, "fee", None),
+            on("Checking", 8, -900, "posted", None),
+        ] {
+            take_in(&db, &user, r).await;
+        }
+        assert_eq!(safe(&db, &user).await, Some(83_000), "the bank did");
+
+        let all = db.accounts(&user, false).await.unwrap();
+        let checking = all.iter().find(|a| a.name == "Checking").unwrap();
+        assert!(checking.pending_taken_out);
+        let to = AccountSettings {
+            kind: AccountKind::Checking,
+            pending_taken_out: false,
+        };
+        db.set_account(&user, &checking.id, &to).await.unwrap();
+        assert_eq!(safe(&db, &user).await, Some(79_500));
+
+        // It posts, and now the balance is without it.
+        let posted = NewReport {
+            replaces: Some("store".into()),
+            ..on("Checking", 9, -3_000, "store posted", Some("Groceries"))
+        };
+        take_in(&db, &user, posted).await;
+        bank_says(&db, &user, &item, 97_000).await;
+        assert_eq!(safe(&db, &user).await, Some(79_500));
+    }
+
+    #[tokio::test]
     async fn a_removed_banks_balance_no_longer_counts() {
         let (db, user, item) = setup().await;
         bank_says(&db, &user, &item, 100_000).await;
@@ -524,7 +572,13 @@ mod tests {
         assert_eq!(kinds().await, expect(Checking, Savings));
 
         let all = db.accounts(&user, false).await.unwrap();
-        let set = async |user: &str, i: usize, to| db.set_account_kind(user, &all[i].id, to).await;
+        let set = async |user: &str, i: usize, kind| {
+            let to = AccountSettings {
+                kind,
+                pending_taken_out: true,
+            };
+            db.set_account(user, &all[i].id, &to).await
+        };
         set(&user, 0, Savings).await.unwrap();
         set(&user, 3, Checking).await.unwrap();
         bank_says(&db, &user, &item, 100_000).await;
