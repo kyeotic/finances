@@ -52,8 +52,14 @@ Chosen while building it:
   too, so a smallest amount is filled in: half of the payer's usual deposit.
 - "Expected around" is all that the page says about the calendar, because nothing happens on that day.
 - Each income says what its next deposit adds. There is no sum of these, as they come on different days.
-- The first three kinds of rules are Beacon's. He uses them all, and "Flexible catch-up" keeps its name because he knows
-  it. The form says in a sentence what the chosen one does.
+- The first three kinds of rules are Beacon's. He uses them all, and in the form "Flexible catch-up" keeps its name because he
+  knows it. The form says in a sentence what the chosen one does.
+
+He asked for shorter names in the table's Funding column: Target, Catch up, Total and Fixed. What the next deposit adds
+is below the last three, and not below Target.
+
+Chosen while building it: the page of an income, an envelope's panel and the import use the same short names. The panel
+and the income's page say what's next for Target too.
 
 At first a fixed amount was a number one typed, and KyFy took a bill for paid if half of it was spent in the 10 days before
 its day. He asked for neither: "The way bills are counted or funded should depend only on the contribution type."

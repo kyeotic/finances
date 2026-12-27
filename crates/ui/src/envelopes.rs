@@ -76,15 +76,15 @@ fn typed(cents: i64) -> String {
     money(cents).replace('$', "")
 }
 
-/// What an envelope's rule does, in a few words.
+/// An envelope's rule, as short as it can be. The form has the full names.
 pub fn rule_name(rule: &Rule) -> String {
     let (what, stop) = match rule {
-        Rule::Fixed { stop_cents } => ("Fixed amount", stop_cents),
-        Rule::ReadyBy => ("Reaches the target", &None),
-        Rule::CatchUp { stop_cents } => ("Flexible catch-up", stop_cents),
-        Rule::Total { .. } => ("Total target", &None),
+        Rule::Fixed { stop_cents } => ("Fixed", stop_cents),
+        Rule::ReadyBy => ("Target", &None),
+        Rule::CatchUp { stop_cents } => ("Catch up", stop_cents),
+        Rule::Total { .. } => ("Total", &None),
     };
-    let stop = stop.map(|s| format!(", up to {}", money(s)));
+    let stop = stop.map(|s| format!(", max {}", money(s)));
     format!("{what}{}", stop.unwrap_or_default())
 }
 
@@ -707,6 +707,7 @@ fn Table(
         let labels = e.merchants.iter().chain(&e.categories);
         let labels: Vec<_> = labels.map(|l| l.name.clone()).collect();
         let target = target_view(&e);
+        let reaches = matches!(&e.funding, Some(f) if f.rule == Rule::ReadyBy);
         let form = e.clone();
         view! {
             <tr class:dragged=move || dragged.with(|d| d.as_ref() == Some(&id.get_value()))>
@@ -724,7 +725,7 @@ fn Table(
                 <td class="holds">{labels.join(", ")}</td>
                 <td class="how">
                     {e.funding.map(|f| rule_name(&f.rule))}
-                    {(e.next_cents > 0).then(|| view! { <small>{format!("+{} next", money(e.next_cents))}</small> })}
+                    {(e.next_cents > 0 && !reaches).then(|| view! { <small>{format!("+{} next", money(e.next_cents))}</small> })}
                 </td>
                 <td class="number">
                     {match e.balance_cents {
