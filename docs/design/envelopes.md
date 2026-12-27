@@ -66,10 +66,18 @@ Chosen while building it:
 kyeotic asked for a page of its own for each income, to see how it will behave when it's received: which envelopes it
 funds next, and with how much.
 
+At first the total stood under the income's name with only a small line below it, and he didn't find it on the page. So
+a label right above the number says that it's the total taken from the next deposit.
+
+He also asked for the last deposit and what's expected to be safe to spend after the next one, to see whether he has
+committed more than he earns.
+
 Chosen while building it:
 
 - A click on the income's name on `/envelopes` leads there. The panel on top looks like [an envelope's](#one-envelope),
   with what the next deposit adds as the large number. Its pencil opens what Edit does on `/envelopes`.
+- What's left of the last deposit after funding has a line of its own, red when the envelopes take more than it brought.
+  Safe to spend alone wouldn't show that, as money from before can cover it.
 - Envelopes that get nothing come last, under a heading of their own, and each says why.
 - One can choose the day the deposit arrives, because it changes the amounts: a deposit that is the last before a bill
   brings all that's missing. It starts with the day the deposit is expected. The choice is in the address, so a reload

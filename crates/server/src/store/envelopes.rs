@@ -1110,10 +1110,10 @@ impl Database {
         self.db
             .query(Stmt::new(
                 format!(
-                    "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name, \
-                       (SELECT MAX(t.date) {DEPOSITS} AND NOT {TRANSFER} AND m.id = s.merchant_id \
-                          AND t.amount_cents >= s.min_cents) \
+                    "SELECT s.id, s.name, s.frequency, s.min_cents, m.id, m.name, d.date, d.amount_cents \
                      FROM funding_schedules s LEFT JOIN merchants m ON m.id = s.merchant_id \
+                     LEFT JOIN transactions d ON d.id = (SELECT t.id {DEPOSITS} AND NOT {TRANSFER} \
+                       AND m.id = s.merchant_id AND t.amount_cents >= s.min_cents ORDER BY t.date DESC, t.id DESC LIMIT 1) \
                      WHERE s.user_id = ?1 AND s.deleted = 0 ORDER BY s.name, s.id"
                 ),
                 params![user_id],
@@ -1124,8 +1124,13 @@ impl Database {
                 let id = r.str(0)?;
                 let frequency = frequency(&r.str(2)?);
                 let fundings = fundings.remove(&id).unwrap_or_default();
-                let last = fundings.first().map(|f| f.date.clone()).or(r.opt_str(6)?);
-                let last = last.as_deref().and_then(funding::parse);
+                let last_deposit = match (r.opt_str(6)?, r.opt_i64(7)?) {
+                    (Some(date), Some(cents)) => Some(Deposit { date, cents }),
+                    _ => None,
+                };
+                let last = fundings.first().map(|f| &f.date);
+                let last = last.or(last_deposit.as_ref().map(|d| &d.date));
+                let last = last.and_then(|date| funding::parse(date));
                 let next = last.map(|d| funding::expected_after(d, frequency));
                 Ok(Schedule {
                     id,
@@ -1133,6 +1138,7 @@ impl Database {
                     frequency,
                     payer: label(r, 4)?,
                     min_cents: r.i64(3)?,
+                    last_deposit,
                     fundings,
                     next: next.map(|d| d.to_string()),
                     on: on.or(next).unwrap_or(today).max(today).to_string(),
@@ -1636,12 +1642,15 @@ mod tests {
                 db.set_envelope(&user, &id, &set).await.unwrap();
             }
             rows.push(row("shop", "2026-03-02", -800, "Cafe", "Food"));
+            rows.push(row("small", "2026-03-02", 4_000, "Acme", FREE_TO_SPEND));
             import(&db, &user, rows.clone()).await;
 
             let list = async |on| db.envelopes(&user, "2026-03-03", on).await.unwrap();
             let before = list(on).await;
             assert_eq!(before.schedules[0].on, day);
             assert!(before.schedules[0].fundings.is_empty(), "it only looks");
+            let last = before.schedules[0].last_deposit.as_ref().unwrap();
+            assert_eq!((last.date.as_str(), last.cents), ("2026-02-20", 200_000));
             let said = before.envelopes.iter();
             let said: Vec<_> = said
                 .map(|e| (e.name.as_str(), e.next_cents, e.nothing))

@@ -9,6 +9,8 @@ use finances_api::envelopes::{
     Rule, Schedule, ScheduleSettings, Target, ToGroup,
 };
 use finances_api::ledger::{Label, LabelName, LabelRef};
+use finances_api::spending::SafeToSpend;
+use futures_util::future::try_join;
 use leptos::ev::{MouseEvent, PointerEvent};
 use leptos::prelude::*;
 use leptos_router::NavigateOptions;
@@ -1505,9 +1507,12 @@ pub fn IncomePage() -> impl IntoView {
         async move {
             let on = Some(on).filter(|on| !on.is_empty());
             let on = on.map(|on| format!("&on={on}")).unwrap_or_default();
-            let url = format!("/api/envelopes?day={}{on}", when::today());
-            let all = api::get::<Envelopes>(&url).await?;
-            Ok::<_, String>((all, when::now()))
+            let today = when::today();
+            let url = format!("/api/envelopes?day={today}{on}");
+            let safe = format!("/api/safe-to-spend?day={today}");
+            let (all, safe) =
+                try_join(api::get::<Envelopes>(&url), api::get::<SafeToSpend>(&safe)).await?;
+            Ok::<_, String>((all, safe.cents, when::now()))
         }
     });
     let refresh = move || list.refetch();
@@ -1533,14 +1538,14 @@ pub fn IncomePage() -> impl IntoView {
             {move || match list.get() {
                 None => view! { <section class="one-envelope"><p class="safe unsure">"…"</p></section> }.into_any(),
                 Some(Err(e)) => view! { <p role="alert">{e}</p> }.into_any(),
-                Some(Ok((all, now))) => {
+                Some(Ok((all, safe, now))) => {
                     let id = id.read();
                     let its = |e: &Envelope| e.funding.as_ref().is_some_and(|f| f.schedule_id == *id);
                     let envelopes = all.envelopes.into_iter().filter(its).collect();
                     match all.schedules.into_iter().find(|s| s.id == *id) {
                         Some(s) => {
                             let chosen = !on.read().is_empty();
-                            view! { <Income s envelopes now chosen choose editing refresh /> }.into_any()
+                            view! { <Income s envelopes safe now chosen choose editing refresh /> }.into_any()
                         }
                         None => {
                             view! {
@@ -1560,7 +1565,9 @@ fn Income(
     s: Schedule,
     /// Those it funds.
     envelopes: Vec<Envelope>,
-    /// When they were loaded, in UTC.
+    /// What's safe to spend now, if it's known.
+    safe: Option<i64>,
+    /// When all this was loaded, in UTC.
     now: String,
     /// The user chose the day of the deposit.
     chosen: bool,
@@ -1571,11 +1578,51 @@ fn Income(
 ) -> impl IntoView {
     let total: i64 = envelopes.iter().map(|e| e.next_cents).sum();
     let all = envelopes.len();
+    // Less than the total, if some of that goes to what an overspent envelope lacks: safe to spend
+    // counts one as zero already.
+    let kept: i64 = envelopes
+        .iter()
+        .filter_map(|e| Some((e.balance_cents?, e.next_cents)))
+        .map(|(had, adds)| (had + adds).max(0) - had.max(0))
+        .sum();
+    let after = s.last_deposit.clone().map(|d| {
+        let left = d.cents - total;
+        let safe_after = safe.map(|now| now + d.cents - kept);
+        let row = |name: &'static str, more: Option<String>, cents: Option<i64>| {
+            view! {
+                <div>
+                    <dt>{name} {more.map(|more| view! { <small>{more}</small> })}</dt>
+                    <dd class:out=cents.is_some_and(|c| c < 0)>{cents.map_or("Not known yet".into(), money)}</dd>
+                </div>
+            }
+        };
+        let over = (left < 0).then(|| "The envelopes take more than it brought".to_string());
+        let now = safe.map(|now| {
+            // Without this, the sum looks wrong next to the one above it.
+            let lacked = (kept < total).then(|| {
+                let lacked = money(total - kept);
+                format!(". {lacked} of the funding covers overspending, which is off it already")
+            });
+            let lacked = lacked.unwrap_or_default();
+            format!("{} now, if the next deposit is as large{lacked}", money(now))
+        });
+        view! {
+            <dl class="parts">
+                {row("Last deposit", Some(when::short(&d.date)), Some(d.cents))}
+                {row("Left of it after funding", over, Some(left))}
+                {row("Safe to spend afterwards", now, safe_after)}
+            </dl>
+        }
+    });
     let (funded, rest): (Vec<_>, Vec<_>) = envelopes.into_iter().partition(|e| e.next_cents > 0);
     let how_many = match (funded.len(), all) {
         (_, 0) => "No envelope is funded by this income yet".to_string(),
         (n, 1) => format!("into {n} of 1 envelope"),
         (n, all) => format!("into {n} of {all} envelopes"),
+    };
+    let total_name = match s.payer {
+        Some(_) => "Total taken from the next deposit",
+        None => "Total added when you fund it",
     };
     let min = (s.min_cents > 0).then(|| format!(", {} or more", money(s.min_cents)));
     let from = s
@@ -1663,12 +1710,14 @@ fn Income(
                     <path d="M4 16l.7-3.3L13.4 4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
                 </svg>
             </button>
+            <p class="total">{total_name}</p>
             <p class="safe">{money(total)}</p>
-            <small>{how_many} {(all > 0).then_some(", with the next deposit")}</small>
+            <small>{how_many}</small>
+            {after}
             <dl>
                 <div><dt>"From"</dt><dd>{from}</dd></div>
                 <div><dt>"Expected"</dt><dd>{frequency_name(s.frequency)} {next}</dd></div>
-                <div><dt>"Last"</dt><dd>{last.unwrap_or("Hasn't funded anything yet".into())}</dd></div>
+                <div><dt>"Funded"</dt><dd>{last.unwrap_or("Hasn't funded anything yet".into())}</dd></div>
             </dl>
             {move || {
                 editing

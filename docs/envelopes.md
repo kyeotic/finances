@@ -152,6 +152,10 @@ number of deposits before a target's day depends on it: the day asked for with `
 expected on. That goes by the schedule's last funding or, before the first, by the payer's last deposit. A day too
 close to another funding adds nothing, as a deposit wouldn't then.
 
+The page of an income also shows what would be [safe to spend](safe-to-spend.md) afterwards: what is now, plus a
+deposit as large as the payer's last, less what envelopes then hold more. What an overspent envelope lacks doesn't
+count, as it's off already.
+
 The balances are today's, so what is spent or moved before the deposit comes changes the amounts.
 
 ## Beacon's buckets

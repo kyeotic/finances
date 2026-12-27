@@ -287,6 +287,8 @@ pub struct Schedule {
     /// Who pays: a deposit from this merchant funds the envelopes.
     pub payer: Option<LabelRef>,
     pub min_cents: i64,
+    /// The payer's latest of `min_cents` or more, also from before this was an income.
+    pub last_deposit: Option<Deposit>,
     /// The latest first, without those undone.
     pub fundings: Vec<Funding>,
     /// When the next one is expected, going by the last funding or, before the first, by the payer's last
